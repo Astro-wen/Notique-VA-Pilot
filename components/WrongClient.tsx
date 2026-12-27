@@ -19,7 +19,7 @@ interface MisfiledConversation {
  * A conversation that was added to the wrong client: move it to the right one, or delete it. Open while there is one.
  * With `deleting` it only asks whether to delete it. Where that cannot be, it says why and offers nothing.
  */
-export function WrongClientDialog({ event, canDelete, deleting = false, checker, onClose, onMoved, onDeleted }: { event: MisfiledConversation | null; canDelete?: boolean; deleting?: boolean; /** For the User: who checks a verified one again after the move. Null where nobody is assigned. */ checker?: string | null; onClose: () => void; onMoved: (event: MisfiledConversation, client: string) => void; onDeleted?: (event: MisfiledConversation) => void }) {
+export function WrongClientDialog({ event, canDelete, deleting = false, unread, checker, onClose, onMoved, onDeleted }: { event: MisfiledConversation | null; canDelete?: boolean; deleting?: boolean; /** The name of a file that could not be read. It is no conversation to anybody and has no notes, so it is only removed. */ unread?: string; /** For the User: who checks a verified one again after the move. Null where nobody is assigned. */ checker?: string | null; onClose: () => void; onMoved: (event: MisfiledConversation, client: string) => void; onDeleted?: (event: MisfiledConversation) => void }) {
   const [clients, setClients] = useState<Pick<ProjectListItem, "id" | "client_name">[] | null>(null);
   const [to, setTo] = useState("");
   const [name, setName] = useState("");
@@ -106,7 +106,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
     <Modal
       open={!!event}
       onClose={busy ? () => {} : onClose}
-      title={asking ? (why ? "This cannot be deleted" : "Delete this conversation?") : checker !== undefined && canDelete ? "Move or delete" : "Wrong client"}
+      title={asking ? (why ? `This cannot be ${unread ? "removed" : "deleted"}` : unread ? `Remove "${unread}"?` : "Delete this conversation?") : checker !== undefined && canDelete ? "Move or delete" : "Wrong client"}
       footer={
         asking ? (
           <>
@@ -122,7 +122,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
             </Button>
             {why ? null : (
               <Button variant="danger" busy={busy} disabled={why === undefined} onClick={remove}>
-                Delete
+                {unread ? "Remove" : "Delete"}
               </Button>
             )}
           </>
@@ -152,7 +152,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, checker,
       }
     >
       {asking ? (
-        <p className="text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">{why ?? `${event?.duration_sec ? "The recording" : "The conversation"} and its notes are deleted for good.${cancels ? ` ${cancels === 1 ? "1 request that came from it is" : `${cancels} requests that came from it are`} ${checker !== undefined ? "deleted too" : "cancelled"}.` : ""}`}</p>
+        <p className="text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">{why ?? `${unread ? "" : `${event?.duration_sec ? "The recording" : "The conversation"} and its notes are deleted for good.`}${cancels ? ` ${cancels === 1 ? "1 request that came from it is" : `${cancels} requests that came from it are`} ${checker !== undefined ? "deleted too" : "cancelled"}.` : ""}`.trim()}</p>
       ) : (
         <div className="space-y-4">
           <Field label="Move to" error={checked && !to ? "Choose the client." : null}>

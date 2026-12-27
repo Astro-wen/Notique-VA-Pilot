@@ -368,7 +368,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const toast = useToast();
   const [misfiled, setMisfiled] = useState<EventRow | null>(null);
   // One that nobody could read, which she takes away.
-  const [dropping, setDropping] = useState<string | null>(null);
+  const [dropping, setDropping] = useState<{ id: string; title: string } | null>(null);
   // A conversation that was moved or deleted folds away before the list drops it.
   const [leftId, setLeftId] = useState<string | null>(null);
   const left = (id: string, said: string) => {
@@ -662,7 +662,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
                 <Button size="sm" onClick={() => setAdd(true)}>
                   Add again
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setDropping(f.id)}>
+                <Button size="sm" variant="ghost" onClick={() => setDropping({ id: f.id, title: f.title })}>
                   Remove
                 </Button>
               </div>
@@ -950,15 +950,16 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
       />
       <WrongClientDialog event={misfiled} canDelete={!!misfiled?.by_user} checker={vaName} onClose={() => setMisfiled(null)} onMoved={(e, client) => left(e.id, `Moved to ${client}.`)} onDeleted={(e) => left(e.id, "Conversation deleted.")} />
       <WrongClientDialog
-        event={dropping ? { id: dropping, project_id: projectId, agent_id: data.agent.id } : null}
+        event={dropping ? { id: dropping.id, project_id: projectId, agent_id: data.agent.id } : null}
         canDelete
         deleting
+        unread={dropping?.title}
         checker={vaName}
         onClose={() => setDropping(null)}
         onMoved={() => {}}
         onDeleted={() => {
           setDropping(null);
-          toast("Conversation deleted.");
+          toast("Removed.");
           void reload(true);
         }}
       />
