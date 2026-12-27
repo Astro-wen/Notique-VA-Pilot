@@ -69,6 +69,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   // What goes with a new request. Once the request is made only what is missing is sent again, never the request.
   const [files, setFiles] = useState<File[]>([]);
   const [fileProblem, setFileProblem] = useState<string | null>(null);
+  // Which photos to choose again for the words that came back. It stands as long as they are those words.
+  const [again, setAgain] = useState<string | null>(null);
   const [made, setMade] = useState<Task | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   // The button keeps the name it was pressed under, and with it its place.
@@ -122,8 +124,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     const draft = found && start && found.title === start && !found.description.trim() && !found.needed ? null : found;
     tried.current = draft?.tried ?? null;
     // The words came back and the photo that went with them could not.
-    const photos = draft?.tried ? (readFilesLeft(user, draft.tried.id)?.left ?? []) : [];
-    if (photos.length) setFileProblem(photos.length === 1 ? `Choose "${photos[0].name}" again.` : `Choose the ${photos.length} files again.`);
+    const photos = draft?.tried && sameTry(draft.tried, tryOf(draft)).id === draft.tried.id ? (readFilesLeft(user, draft.tried.id)?.left ?? []) : [];
+    setAgain(!photos.length ? null : photos.length === 1 ? `Choose "${photos[0].name}" again.` : `Choose the ${photos.length} files again.`);
     setRestored(!!draft);
     if (draft) {
       if (projects && (draft.pid === NONE || clients.some((c) => c.id === draft.pid))) setPid(draft.pid);
@@ -207,16 +209,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     setFailed(notThrough(missing, assistant));
     setRetry(true);
   }
-  /** What is chosen now is what may be missing on the request that the last try may have made. */
-  function choose(chosen: File[]) {
-    setFiles(chosen);
-    if (tried.current && readFilesLeft(user, tried.current.id)) keepFilesLeft(user, tried.current.id, filesLeft(chosen, sent.current));
-  }
   async function save() {
     const marks = files.map(fileMark);
     // The same again after a lost answer may have arrived in time, so its hour is not asked for anew.
     const next = task ? null : sameTry(tried.current, tryOf({ pid, title, description, needed, hour }));
-    const again = !!next && next.id === tried.current?.id && needed >= today;
+    const repeat = !!next && next.id === tried.current?.id && needed >= today;
     // Details nobody touched here are the ones that stand on the request now.
     const stands = !task ? description : description === began.description ? task.description : details();
     // What is longer than the name of a request goes on in its details, under the line that says what changed.
@@ -231,7 +228,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       client: !task && !pid ? "Choose a client." : undefined,
       title: !name ? "Say what you need." : rest && (theirs || (fits(typed) && !fits(text))) ? TOO_LONG : undefined,
       details: theirs || fits(typed) ? undefined : TOO_LONG,
-      day: again ? undefined : gone(),
+      day: repeat ? undefined : gone(),
     };
     setMissing(gaps);
     if (Object.values(gaps).some(Boolean)) return;
@@ -439,7 +436,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
               }} placeholder="What it should cover, tone, anything to avoid" />
           </Field>
         )}
-        {task ? null : <RequestFiles files={files} assistant={assistant} busy={busy} problem={fileProblem} onChange={choose} onProblem={setFileProblem} />}
+        {task ? null : <RequestFiles files={files} assistant={assistant} busy={busy} problem={fileProblem ?? (restored ? again : null)} onChange={setFiles} onProblem={(p) => {
+              setAgain(null);
+              setFileProblem(p);
+            }} />}
         {dated ? (
           <div>
             <div className="flex flex-wrap items-end gap-3">
