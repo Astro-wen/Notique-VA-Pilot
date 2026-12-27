@@ -18,7 +18,7 @@ import { deliveredSince, doneSince, type Finished } from "./done";
 import { leadAnswers } from "./escalation";
 import { vasInOrder } from "./assistant";
 import { correctedNotes } from "./correctedNotes";
-import { DAILY_LATE } from "./service";
+import { DAILY_LATE, serviceRuns } from "./service";
 import { SENT } from "./sentBy";
 import { backAt, lapsedAt, metDays } from "./cameBack";
 import { firstName } from "@/lib/client/who";
@@ -49,7 +49,7 @@ const WRONG: WorkGroupKey[] = ["escalated", "unserved", "late", "failed"];
 const ADMIN_GROUPS: WorkGroupKey[] = [...WRONG, ...GROUPS.filter((key) => !WRONG.includes(key)), "finished"];
 
 /** How much is wrong on the list of an admin. The number beside Today says it. */
-export const wrongOn = (list: Worklist): number => list.groups.reduce((n, g) => n + (WRONG.includes(g.key) ? g.total : 0), list.daily_late ? 1 : 0);
+export const wrongOn = (list: Worklist): number => list.groups.reduce((n, g) => n + (WRONG.includes(g.key) ? g.total : 0), list.daily_late || list.service ? 1 : 0);
 
 /** A message that waits longer than this is late. */
 const WAITED_MS = 24 * 3600 * 1000;
@@ -901,9 +901,10 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       logDetail("worklist of an admin", error);
       return new kit.RpcError("The list did not load. Try again.", 500);
     };
-    const [linkRes, jobRes, finished] = await Promise.all([
+    const [linkRes, runs, finished] = await Promise.all([
       ofUsers(ids, (part) => db().from("assignments").select("agent_id,va_id,created_at,profiles!assignments_va_id_fkey(name)").in("agent_id", part).order("agent_id").order("va_id")),
-      db().from("job_runs").select("ran_at").eq("name", "daily").limit(1),
+      // How the service runs never keeps the list from an admin.
+      serviceRuns(now.getTime()).catch((err): Awaited<ReturnType<typeof serviceRuns>> => (logDetail("the service", err), {})),
       deliveredSince(ids, new Date(now.getTime() - FINISHED_DAYS * DAY_MS).toISOString(), failed),
     ]);
     type Va = { name: string };
@@ -915,12 +916,12 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       if (va) assistants.set(id, firstName((Array.isArray(va) ? va[0] : va).name) ?? "");
     }
     // Not known is not the same as late.
-    if (jobRes.error) logDetail("job runs", jobRes.error);
-    const since = ((jobRes.data ?? []) as { ran_at: string }[])[0]?.ran_at ?? null;
+    const since = runs.daily?.ran_at ?? null;
     // Before the first run the first account counts: on the first evening nothing is wrong yet.
-    const from = since ?? (jobRes.error ? undefined : ((await db().from("profiles").select("created_at").order("created_at", { ascending: true }).limit(1)).data as { created_at: string }[] | null)?.[0]?.created_at);
+    const from = since ?? (runs.daily === undefined ? undefined : ((await db().from("profiles").select("created_at").order("created_at", { ascending: true }).limit(1)).data as { created_at: string }[] | null)?.[0]?.created_at);
     const late = !!from && now.getTime() - Date.parse(from) > DAILY_LATE;
-    return { assistants, finished, daily_late: late ? { since } : undefined };
+    const trouble = !!(runs.notices_since || runs.notices_failed_at || runs.notices_unsent || runs.reading || runs.recordings || (runs.daily && !runs.daily.late && runs.daily.failed.length));
+    return { assistants, finished, ...(late ? { daily_late: { since } } : {}), ...(trouble ? { service: runs } : {}) };
   }
 
   const own: Record<string, KitHandler> = {
@@ -1112,7 +1113,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
       const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news: news.map((n) => (n.kind === "cancelled" && unread.has(n.id) ? { ...n, said: asNew(unread.get(n.id))?.text } : n)), unsettled, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: unopenedNews, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
-      return forAdmin?.daily_late ? { ...list, daily_late: forAdmin.daily_late } : list;
+      return forAdmin ? { ...list, ...(forAdmin.daily_late ? { daily_late: forAdmin.daily_late } : {}), ...(forAdmin.service ? { service: forAdmin.service } : {}) } : list;
     },
   };
   return own;

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, dateOnly, inSentence } from "@/lib/client/format";
+import { serviceTrouble } from "@/lib/client/service";
 import { NO_CLIENT } from "@/lib/ownCard";
 import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { RowTitle } from "../Amounts";
@@ -148,6 +149,7 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
   // Its rows open into place when they are asked for, not when the page comes back.
   const [allCame, setAllCame] = useState(false);
   const [dailyLate, setDailyLate] = useState(mine?.list.daily_late ?? null);
+  const [service, setService] = useState(mine?.list.service ?? null);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -158,6 +160,7 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
       const before = kept?.who === viewerId ? kept : null;
       kept = { who: viewerId, list, open: openNow.current, scroll: before?.scroll, all: before?.all };
       setDailyLate(list.daily_late ?? null);
+      setService(list.service ?? null);
       setShown((before) => merge(before, list, (key) => (openNow.current.includes(key) ? Infinity : FIRST)));
       setError(null);
     } catch (err) {
@@ -223,7 +226,9 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
   const work = (shown ?? []).filter((g) => !admin || WRONG.includes(g.key));
   const rest = admin ? (shown ?? []).filter((g) => !WRONG.includes(g.key) && g.key !== "finished") : [];
   const finished = admin ? shown?.find((g) => g.key === "finished") : undefined;
-  const allDone = shown !== null && work.every((g) => left(g) === 0) && !(admin && dailyLate);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const trouble = admin ? [...(dailyLate ? [dailyLate.since ? `The daily check has not run since ${inSentence(dateOnly(dailyLate.since, zone))}.` : "The daily check has not run yet."] : []), ...(service ? serviceTrouble(service, zone) : [])] : [];
+  const allDone = shown !== null && work.every((g) => left(g) === 0) && trouble.length === 0;
   // What stands above "Coming up" is what there is to do now.
   const nothingDue = shown !== null && !admin && !allDone && shown.slice(0, shown.findIndex((g) => g.key === "dates")).every((g) => left(g) === 0);
 
@@ -267,9 +272,13 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
         <Fold open={nothingDue} enter={leaving}>
           <p className="pt-4 text-sm text-ink-2">Nothing is due right now.</p>
         </Fold>
-        {admin && dailyLate ? (
+        {trouble.length ? (
           <p role="status" className="mt-4 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
-            {dailyLate.since ? `The daily check has not run since ${inSentence(dateOnly(dailyLate.since, Intl.DateTimeFormat().resolvedOptions().timeZone))}.` : "The daily check has not run yet."}
+            {trouble.map((words) => (
+              <span key={words} className="block">
+                {words}
+              </span>
+            ))}
           </p>
         ) : null}
         {work.map((g) => part(g))}

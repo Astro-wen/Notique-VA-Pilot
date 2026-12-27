@@ -984,6 +984,9 @@ test("an admin's list has what is late with the VA it is with, the longest first
   // What was finished is not wrong. A daily check that did not run is.
   assert.equal(wrongOn(list), 6);
   assert.equal(wrongOn({ ...list, daily_late: { since: null } }), 7);
+  // One line on Today, however much of the service does not work.
+  assert.equal(wrongOn({ ...list, service: { reading: "stopped" } }), 7);
+  assert.equal(wrongOn({ ...list, daily_late: { since: null }, service: { reading: "stopped" } }), 7);
   // The VA's own list has none of it.
   assert.ok(!buildWorklist(input({}), NOW).groups.some((g) => ["late", "unserved", "finished"].includes(g.key)));
 });

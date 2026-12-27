@@ -77,11 +77,17 @@ async function readingState(): Promise<Pick<ServiceState, "reading" | "recording
 
 /** For the admin: did the jobs run, do notices go out, is reading possible, and what does it cost. */
 export async function serviceState(now = Date.now()): Promise<ServiceState> {
-  const [jobs, cost, notices_unsent, reads] = await Promise.all([db().from("job_runs").select("name,ran_at,failed").in("name", ["daily", "notices"]), readingCost(), unsent(now), readingState()]);
+  const [runs, cost] = await Promise.all([serviceRuns(now), readingCost()]);
+  return { ...runs, cost };
+}
+
+/** The same without the cost, for a page that is read again all the time: this asks nobody outside. */
+export async function serviceRuns(now = Date.now()): Promise<Omit<ServiceState, "cost">> {
+  const [jobs, notices_unsent, reads] = await Promise.all([db().from("job_runs").select("name,ran_at,failed").in("name", ["daily", "notices"]), unsent(now), readingState()]);
   if (jobs.error) {
     // Not known is not the same as never.
     logDetail("job runs", jobs.error);
-    return { notices_unsent, ...reads, cost };
+    return { notices_unsent, ...reads };
   }
   const rows = (jobs.data ?? []) as { name: string; ran_at: string; failed: string[] | null }[];
   const daily = rows.find((r) => r.name === "daily");
@@ -93,6 +99,5 @@ export async function serviceState(now = Date.now()): Promise<ServiceState> {
     notices_failed_at: notices?.failed?.length ? notices.ran_at : null,
     notices_unsent,
     ...reads,
-    cost,
   };
 }

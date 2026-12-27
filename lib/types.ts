@@ -824,6 +824,8 @@ export interface Worklist {
   groups: WorkGroup[];
   /** For an admin: the daily check has not run for 26 hours. since: when it ran last, null when it never did. */
   daily_late?: { since: string | null };
+  /** For an admin: how the service runs, only when something of it does not. */
+  service?: Omit<ServiceState, "cost">;
 }
 
 /** One thing that was finished: a ticket that was delivered or a conversation that was verified. */

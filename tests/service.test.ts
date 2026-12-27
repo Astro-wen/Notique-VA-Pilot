@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, test } from "node:test";
-import { serviceRows } from "@/lib/client/service";
+import { serviceRows, serviceTrouble } from "@/lib/client/service";
 import type { Profile, ServiceState } from "@/lib/types";
 
 // What the owner reads at the bottom of Admin: did the jobs run, and what does the reading cost.
@@ -173,6 +173,23 @@ test("hm2-4: recordings are judged by themselves, and a text that was read does 
   assert.deepEqual(await rows(), []);
   failures.push(recording(SLIP, 3));
   assert.deepEqual(await rows(), ["! Recordings: The last 3 recordings could not be read."]);
+});
+
+test("ep2-2: Today says in one sentence each what does not work, and nothing of what does", () => {
+  const now = hoursAgo(0);
+  const daily = { ran_at: now, late: false, failed: [] as string[] };
+  const at = /\d{1,2}:\d\d [AP]M/g;
+  const said = (state: Omit<ServiceState, "cost">) => serviceTrouble(state, TZ).map((words) => words.replace(at, "9:00 AM"));
+  assert.deepEqual(said({ daily, notices_since: null, notices_failed_at: null, notices_unsent: 0 }), []);
+  assert.deepEqual(said({}), []);
+  assert.deepEqual(said({ daily, reading: "stopped", recordings: "stopped" }), ["Reading stopped. Check the account at OpenRouter.", "Recordings stopped. Check the account at AssemblyAI."]);
+  assert.deepEqual(said({ daily, reading: "failing", recordings: "failing" }), ["The last 3 conversations could not be read.", "The last 3 recordings could not be read."]);
+  assert.deepEqual(said({ notices_since: hoursAgo(100) })[0].replace(/\w{3}, \w{3} \d+/, "Mon, Dec 21"), "Notices have not gone out since Mon, Dec 21, 9:00 AM.");
+  assert.deepEqual(said({ notices_failed_at: now }), ["Notices did not go out today at 9:00 AM."]);
+  assert.deepEqual([said({ notices_unsent: 1 }), said({ notices_unsent: 3 })], [["1 notice did not go out in the last 24 hours."], ["3 notices did not go out in the last 24 hours."]]);
+  assert.deepEqual(said({ daily: { ...daily, failed: ["mail"] } }), ["The daily check ran today at 9:00 AM. Email did not work."]);
+  // Late or never run: Today has its own sentence for that.
+  assert.deepEqual([said({ daily: { ...daily, late: true } }), said({ daily: null })], [[], []]);
 });
 
 test("the cost comes from the answer about the key, with what its limit leaves", async () => {

@@ -3797,6 +3797,24 @@ test("d8: the daily check is late 26 hours after the first account or the last r
   assert.equal(await late(), true);
 });
 
+test("ep2-2: an admin's Today has how the service runs only when something of it does not, and a VA's never", async () => {
+  const lena = person("admin" as "va", "Lena Hart");
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600000).toISOString();
+  tables.profiles.push({ ...(lena as unknown as Row), created_at: ago(20) });
+  tables.notifications = [];
+  tables.job_runs = [{ name: "daily", ran_at: ago(2), failed: [] }, { name: "notices", ran_at: ago(0), failed: [] }];
+  const list = async (who = lena) => await as(who)("vaWorklist", {});
+  assert.equal("service" in (await list()), false);
+  const before = (await as(lena)("vaMessages", {})).waiting;
+  tables.job_runs[1].ran_at = ago(5);
+  tables.events.push({ id: randomUUID(), project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title: "Call", source: "recording", status: "failed", audio_path: "a/x.m4a", source_path: null, occurred_at: ago(1), created_at: ago(1), status_changed_at: ago(1), error: "This is not working right now. Tell your admin.", settles: [] });
+  const { service } = await list();
+  assert.deepEqual([service.notices_since, service.recordings, service.reading], [tables.job_runs[1].ran_at, "stopped", undefined]);
+  // The line counts once, beside the conversation that failed.
+  assert.equal((await as(lena)("vaMessages", {})).waiting, before + 2);
+  assert.equal("service" in (await list(VA)), false);
+});
+
 test("d23: a time set before the delivery counts no more once changes are asked, nor does a day that has passed", async () => {
   const day = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString("en-CA", { timeZone: USER.timezone ?? "America/Los_Angeles" });
   const { id } = await user("createTask", { project_id: PROJECT, title: "Find a sign", needed_by: day(3) });
