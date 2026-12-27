@@ -38,13 +38,37 @@ const MORE_WORK = new RegExp(`(?:\\b(?:and|or|then)|[,;])\\s+(?:(?:then|also|wil
 export const CLOCK = "(?:noon|midnight|\\d{1,2}(?::\\d{2})?(?:\\s*(?:[ap]\\.m\\.|[ap]m\\b))?)";
 /** A home somebody goes to: "the rambler", "2207 Alder Ct", "the open house". */
 const PLACE = "(?:homes?|houses?|condos?|townhouses?|townhomes?|propert(?:y|ies)|places?|units?|apartments?|duplex(?:es)?|bungalows?|ramblers?|cottages?|lofts?|buildings?|lots?|listings?|open\\s+house|\\d+\\s+(?:[NSEW]{1,2}\\s+)?[A-Z0-9][\\p{L}\\d]*)";
+/** Who a promise is of: "Barbara will", "Barbara and Denise agreed to". */
+const WHO_WILL =
+  "^\\s*\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?(?:\\s+and\\s+(?:the\\s+|her\\s+|his\\s+)?[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?)?\\s+(?:will|agreed\\s+to|promised\\s+to|is\\s+going\\s+to|plans\\s+to)\\s+(?:(?:also|then)\\s+)?";
 /** "Barbara will meet Carl and Joan", "Morgan will tour homes with", "Joyce will show Dale the condo". */
 const ATTENDS = new RegExp(
-  "^\\s*\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?(?:\\s+and\\s+(?:the\\s+|her\\s+|his\\s+)?[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}'’-]+)?)?\\s+(?:will|agreed\\s+to|promised\\s+to|is\\s+going\\s+to|plans\\s+to)\\s+(?:(?:also|then)\\s+)?" +
+  WHO_WILL +
     `(?:meet(?:\\s+(?:up\\s+)?with)?\\s+(?!(?:(?:the|a|an|her|his|their|all|every|any)\\s+(?:[\\p{L}'’-]+\\s+)?|(?:\\p{Lu}[\\p{L}-]+\\s+)?\\p{Lu}[\\p{L}-]*['’]s?\\s+(?:\\p{L}+\\s+)?)(?:deadline|price|terms?|conditions?|requirements?|request|budget|criteria|needs)\\b)\\S|be\\s+(?:there|at)\\b|attend\\s+(?!to\\b)` +
     `|(?:visit|tour|see|walk|show)\\s+(?!if\\b|whether\\b|how\\b|what\\b|that\\b|why\\b|about\\b|to\\b)(?:(?!\\b(?:how|what|that|why|of|about|for|sales|comps|prices|numbers|photos|pictures|lists?|reports?|disclosures|details|she|he|they)\\b)[^.!?;,]){0,60}?\\b${PLACE}(?![\\p{L}\\d])(?!\\s+(?:plans?|presentations?|packets?|sheets?|agreements?|descriptions?|photos?|options|rules)\\b))`,
   "u",
 );
+/** What people do together when somebody comes by. Any other reason to go somewhere is an errand. */
+const TOGETHER = "(?:go\\s+(?:over|through)|talk|speak|discuss|chat|catch\\s+up|meet|see|look|walk|tour|visit|sign|attend|be\\s+there)\\b";
+const WEEKDAY = "(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b";
+/** Where the words for a place end. */
+const ENDS = `(?=\\s*(?:$|[.,])|\\s+(?:(?:on|at|in|to|with|for|and|by|before|after|around|again|this|next|today|tonight|tomorrow)\\b|${WEEKDAY}))`;
+/** A home, somebody's own place, or the appointment itself. */
+const WHERE = `(?:(?:(?!(?:to|for|with|and|by|on|at|of|about)\\b)[\\p{L}'\u2019-]+\\s+){0,4}?(?:${PLACE}(?:\\s+(?!${WEEKDAY})\\p{Lu}[\\p{L}.]*)*|inspection|appraisal|walk-?\\s?through|showing|closing|meeting)|\\p{Lu}[\\p{L}-]*['\u2019]s?(?:\\s+(?:office|work))?)`;
+/** "Donna will come by the house", "stop by Raymond's", "come over on Tuesday", "come to the open house". Nobody of the client is at the title company, and "go over the offer" is no visit. */
+const COMES_BY = new RegExp(
+  `${WHO_WILL}(?:(?:come|stop|drop|swing|pop|go)\\s+by|(?:stop|drop|pop)\\s+in|come\\s+over)(?:\\s+(?:to|at))?(?:\\s+${WHERE})?${ENDS}|${WHO_WILL}(?:come|go)\\s+(?:over\\s+|out\\s+)?to\\s+${WHERE}${ENDS}`,
+  "u",
+);
+/** A reason to come by that is work of its own: "to drop off the check", "for the keys", "with the signed papers", "and leave the sign". */
+const ERRAND = new RegExp(
+  `\\bto\\s+(?!(?:the|an?|her|his|their|your|my|our)\\b|${TOGETHER})\\p{Ll}` +
+    `|\\bfor\\s+(?!(?:an?|the)\\s+(?:\\p{Ll}+\\s+)?(?:visit|talk|chat|look|tour|walk-?\\s?through|inspection|appraisal|showing|meeting|coffee)\\b|\\d|${WEEKDAY})` +
+    `|\\bwith\\s+(?!\\p{Lu}[\\p{L}-]*(?!['\u2019\\p{L}])|(?:her|his|their|the|an?)\\s+(?:husband|wife|partner|family|mother|father|son|daughter|inspector|appraiser|photographer|stager|contractor|clients?|buyers?|sellers?|lender)\\b(?!['\u2019])|(?:them|him|her|you)\\b(?!\\s+\\p{Ll}))` +
+    `|\\b(?:and|then)\\s+(?!${TOGETHER}|(?:the|an?|her|his|their)\\b)\\p{Ll}|\\b(?:so|bring(?:s|ing)?)\\b`,
+  "u",
+);
+
 /** Something she brings along has to be made: "will meet them with the comps". What they go through together there does not count. */
 const BRINGS = /\b(?:with|bring(?:ing)?|and)\s+(?:[^.!?;,\s]+\s+){0,4}?(?:comps|comparables|lists?|sheets?|reports?|disclosures?|paperwork|papers|contracts?|offers?|CMA|packets?|summar(?:y|ies)|comparisons?|documents?|flyers?|brochures?|copies|details|numbers|figures|estimates?|quotes?|pricing|analysis|checklists?)\b/i;
 /** The same with what only counts when she comes with it: "with three homes picked out", "with the letter ready", "with new photos". Not "with Hal about the letter". */
@@ -60,14 +84,18 @@ const TO_BE_MADE = new RegExp(`\\b(?:will|to|must|should)\\s+(?:be\\s+)?(?:${ARR
  * True when a promise is only to be somewhere: to meet somebody, to show or to visit a home, or the tour itself. That is an appointment, so
  * no work was promised. With other work in the same sentence it is a promise of work, and so it is in doubt.
  */
-export function attends(statement: string): boolean {
+export const attends = (statement: string): boolean => keepsAppointment(statement, COMES_BY.test(statement) && !ERRAND.test(statement.replace(COMES_BY, " ")));
+
+/** comesBy: "come by the house" counts as well. What its day is, is not read from that: "will drop by 14 Elm St after the inspection at 3 PM". */
+function keepsAppointment(statement: string, comesBy = false): boolean {
   if (MEETING.test(statement)) {
     const rest = statement.replace(MEETING, "");
     return !BRINGS.test(rest) && !COMES_WITH.test(rest) && !MORE_WORK.test(rest) && !TO_BE_MADE.test(rest) && !HANGS_ON.test(rest);
   }
-  if (!ATTENDS.test(statement) || BRINGS.test(statement) || COMES_WITH.test(statement)) return false;
+  if (!(comesBy || ATTENDS.test(statement)) || BRINGS.test(statement) || COMES_WITH.test(statement)) return false;
   const rest = statement.replace(/^[^.!?;,]*?\s(?:will|to)\s+(?:(?:also|then)\s+)?\S+/, "");
-  return !MORE_WORK.test(rest.replace(/\b(?:and|then)\s+(?:then\s+)?(?:tour|visit|walk|see|show|talk|meet|look|go)\b/gi, " "));
+  // "At 4 PM on Tuesday, to go over the offer" is said of the visit too.
+  return !MORE_WORK.test(rest.replace(/,(?=\s+to\s+(?:go\s+over|talk|discuss|meet|see|look|walk|tour|visit|sign)\b)/g, "").replace(/\b(?:and|then)\s+(?:then\s+)?(?:tour|visit|walk|see|show|talk|meet|look|go)\b/gi, " "));
 }
 
 /** What may stand between the word that says which day it is and the date: "the morning of", "next", "10 AM". */
@@ -121,7 +149,7 @@ function kindAt(statement: string, from: number, to: number): DayKind | null {
   if (DEADLINE.test(before) || TIME_BEFORE.test(before)) return BY;
   if (BEFORE.test(before)) return { day_kind: "before", day_time: null };
   // An appointment is on its day, and the hour beside it is the hour of the appointment.
-  if (attends(statement.slice(sentenceStart(statement.slice(0, from))))) return { day_kind: "for", day_time: timeBehind(statement.slice(to)) ?? TIME_IN_FRONT.exec(before)?.[1] ?? null };
+  if (keepsAppointment(statement.slice(sentenceStart(statement.slice(0, from))))) return { day_kind: "for", day_time: timeBehind(statement.slice(to)) ?? TIME_IN_FRONT.exec(before)?.[1] ?? null };
   if (!ON.test(before) && !TO.test(before)) return null;
   // The last thing to arrange in front of the date is the one the date belongs to.
   const arrange = [...before.matchAll(TO_ARRANGE)].at(-1) ?? null;

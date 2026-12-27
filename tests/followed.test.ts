@@ -2194,6 +2194,24 @@ test("ed2-7: the ticket keeps the day of a promise that a later talk only repeat
   }
 });
 
+test("ub2s-1: what could be prepared for a visit is only suggested, and an errand opens its work", async () => {
+  const packet = { title: "Prepare the seller disclosure packet", description: "For the visit.", category: "Document prep" };
+  for (const [statement, status] of [
+    ["Diane will come by the house on Tuesday, December 29 at 4 PM to go over the seller disclosures with Connie.", "suggested"],
+    ["Diane will visit Connie at the house on Tuesday, December 29 at 4 PM to go over the seller disclosures.", "suggested"],
+    ["Diane will stop by the title company to drop off the check on Tuesday, December 29.", "received"],
+    ["Diane will come by the house on Tuesday, December 29 with the seller disclosures.", "received"],
+  ]) {
+    clean();
+    await add(user, "Texts with Connie", "text_upload", [{ section: "next_steps", tag: "User", subject: "Diane", statement, follow_up_date: "2026-12-29", suggested_task: packet }]);
+    assert.deepEqual(tables.tasks.map((t) => t.status), [status], statement);
+  }
+  // What the User asks the assistant for is work, whatever its words.
+  clean();
+  await add(user, "Note", "note", [{ section: "next_steps", tag: "Request", subject: "Diane", statement: "Diane will come by the house on Tuesday, December 29.", suggested_task: packet }]);
+  assert.deepEqual(tables.tasks.map((t) => t.status), ["received"]);
+});
+
 test("vp-1: Ruth has the new day for the letter, and the letter keeps January 4", async () => {
   const letter = { ...COMPS, statement: "Diane will send the stager a letter saying the photos are on Thursday, January 14, by Monday, January 4.", follow_up_date: "2027-01-04" as string | null, suggested_task: { title: "Draft the letter to the stager confirming the photo date", description: "", category: "Follow-up draft" } };
   for (const [reply, day] of [["Thanks, I have the new day for the letter to the stager.", "2027-01-04"], ["Ok, I will tell the stager January 19 in the letter.", "2027-01-04"], ["I need until Wednesday for the letter.", null]]) {
