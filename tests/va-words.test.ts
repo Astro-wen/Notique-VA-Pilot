@@ -281,6 +281,24 @@ test("va12j-2 (R20): a next Friday with no date beside it is no clear note, and 
     ["The answer is due January 8, next Friday.", null],
     ["Offers are due January 8. The photos are next Friday.", "next Friday"],
     ["The photos are next Friday, and offers are due January 20.", "next Friday"],
+    ["The inspection is next Friday morning, January 8.", null],
+    ["The walk through is next Friday from 10 to 12, January 8.", null],
+    ["The walk through is next Friday 10-12, January 8.", null],
+    ["The walk through is next Friday before noon, January 8.", null],
+    ["The walk through is next Friday at 1 PM Pacific, January 8.", null],
+    ["The walk through is next Friday at 12 Oak Street, January 8.", null],
+    ["The closing is next Friday, which is January 8.", null],
+    ["On January 8, which is next Friday, they sign.", null],
+    ["The open house is next Saturday and Sunday, January 9 and 10.", null],
+    ["The open house is next weekend, January 9 and 10.", null],
+    ["The open house is the weekend of January 9 (next weekend).", null],
+    // The date belongs to something else, or it is one of two days.
+    ["The buyers answer next Friday. January 20 is the closing.", "next Friday"],
+    ["The buyers answer next Friday and close Wednesday, January 20.", "next Friday"],
+    ["The buyers answer next Friday and Monday, January 11.", "next Friday"],
+    ["The buyers answer next Friday or January 8.", "next Friday"],
+    ["The buyers can answer from next Friday until January 20.", "next Friday"],
+    ["Next weekend they visit, and offers are due January 20.", "next weekend"],
     ["The closing is next month.", null],
     ["The Fridays next door are friendly.", null],
   ] as const) assert.equal(dayMissing(statement), words, statement);
@@ -290,6 +308,12 @@ test("va12j-2 (R20): a next Friday with no date beside it is no clear note, and 
   assert.equal(passingIn(summary, []), "next Friday");
   assert.equal(passingIn(summary, [question]), null);
   for (const over of [{ verdict: "declined" }, { resolved_at: "2026-12-26T00:00:00Z" }, { section: "timeline" }, { statement: "Is it Tuesday, January 5 or Tuesday, January 12?" }]) assert.equal(passingIn(summary, [{ ...question, ...over } as Fact]), "next Friday");
+  // Another word that only begins like the day is no question about it.
+  for (const [day, words] of [["Monday", "How much money does Phyllis have, and what is the monthly fee?"], ["Sunday", "Does the sunroom have heat?"], ["Friday", "Can a friend see the home?"], ["Saturday", "Is Phyllis satisfied?"], ["Wednesday", "Where is the wedding?"]]) assert.equal(passingIn(`Phyllis signs next ${day}.`, [{ ...question, statement: words }]), `next ${day}`);
+  const two = "The buyers answer next Friday. Phyllis signs next Monday.";
+  assert.equal(passingIn(two, [question]), "next Monday");
+  assert.equal(passingIn(two, [question, { ...question, statement: "Which Monday is it?" }]), null);
+  assert.equal(passingIn("The inspection is next Friday morning, January 8.", []), null);
   assert.equal(passingIn("Today they met.", [question]), "today");
   assert.equal(passingIn("They met.", []), null);
 });
@@ -310,6 +334,7 @@ test("va12j-6 and rd-5 (R28): a note to look at closely says why wherever it can
   assert.equal(other("The roofer comes on Thursday.", "He comes Thursday", { follow_up_date: "2026-12-31" }), null);
   assert.equal(other("The roofer comes on Wednesday, December 31.", "He comes Wednesday the 31st"), "The weekday and the date do not match.");
   assert.equal(other("Ida visits on Saturday, January 2.", "Ida visits next weekend"), 'The quote says "next weekend" and no date.');
+  assert.equal(other("The inspection is next Friday morning, January 8.", "The inspection is next Friday morning, January 8."), null);
   assert.equal(other("The price is $489,000.", "The price is 498"), "The quote does not say $489,000.");
   assert.equal(other("The walk through is at 3:30 PM.", "The walk through is at 2"), "The quote does not say 3:30 PM.");
   assert.equal(other("The price is right, says Teri.", "The price is right"), "The quote does not name Teri.");

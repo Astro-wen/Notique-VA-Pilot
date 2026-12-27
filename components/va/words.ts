@@ -209,32 +209,53 @@ function clockTimes(quote: string): Clock[] {
 /** A day that two people can take for two dates. */
 const WHICH_DAY = /\bnext\s+(?:weekend|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)\b/i;
 const FULL_DATE = new RegExp(`\\b${MONTH}\\s+\\d{1,2}\\b|\\b\\d{1,2}/\\d{1,2}\\b`);
-/** The date of such a day directly behind it, "next Friday at noon, January 8", or in front of it, "January 8 (next Friday)". */
-const A_DATE = `(?:${FULL_DATE.source}|\\bthe\\s+\\d{1,2}(?:st|nd|rd|th)\\b)`;
-const DATED_AFTER = new RegExp(`^(?:,?\\s+(?:at|by|around)\\s+(?:noon|midnight|[\\w:]+(?:\\s?[ap]\\.?m\\b\\.?)?))?[\\s,(]*(?:on\\s+)?${A_DATE}`, "i");
-const DATED_BEFORE = new RegExp(`${A_DATE}(?:,?\\s+20\\d{2})?[\\s,(]*$`, "i");
+/** The date of such a day behind it, "next Friday at noon, January 8", or in front of it, "January 8 (next Friday)". */
+const A_DATE = `(?:${FULL_DATE.source}|\\b20\\d{2}-\\d{2}-\\d{2}\\b|\\bthe\\s+\\d{1,2}(?:st|nd|rd|th)\\b)`;
+const WEEKDAY_WORD = "(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\\b";
+const HOUR = `(?:noon\\b|midnight\\b|(?:${HOURS.join("|")})\\b|\\d{1,2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\b\\.?)?)(?:\\s+o['’]clock)?`;
+/** What can stand between the day and its date and belongs to the same day: a part of it, its hours, a place up to the comma. */
+const SAME_DAY = `(?:${[
+  ",?\\s+(?:in\\s+the\\s+)?(?:morning|afternoon|evening|night)\\b",
+  `,?\\s+(?:at|by|around|about|from|before|after|between|until|till|to|and|or)\\s+${HOUR}`,
+  `,?\\s+${HOUR}(?=\\s?[-–])`,
+  `\\s?[-–]\\s?${HOUR}`,
+  "\\s+(?:(?:Pacific|Mountain|Central|Eastern)(?:\\s+time)?|[PMCE][SD]?T)\\b",
+  `,?\\s+(?:at|in|with)\\s+(?:(?!(?:and|or|but|then|so|if|until|before|after)\\b|${WEEKDAY_WORD})[\\w'’#&-]+(?:\\s+|(?=,))){1,6}(?=,)`,
+].join("|")})*[\\s,(]*`;
+const AND_DAY = "\\s*(?:and|or|to|through|&|[-–])\\s*";
+const DATED_AFTER = new RegExp(`^${SAME_DAY}(?:(?:which|that)\\s+is\\s+)?(?:on\\s+)?${A_DATE}`, "i");
+/** "next Saturday and Sunday, January 9 and 10": two days with two dates. */
+const BOTH_DATED = new RegExp(`^${AND_DAY}(?:next\\s+)?${WEEKDAY_WORD}${SAME_DAY}(?:on\\s+)?${A_DATE}${AND_DAY}(?:the\\s+)?(?:${MONTH}\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\b(?!\\s?[ap]\\.?m\\b|:)`, "i");
+const DATED_BEFORE = new RegExp(`${A_DATE}(?:${AND_DAY}\\d{1,2})?(?:,?\\s+20\\d{2})?[\\s,(]*(?:(?:which|that)\\s+is\\s+)?$`, "i");
 
-/** The first "next Friday" of a text that has no date beside it, as it stands inside a sentence. Read a week later it is another day. */
-export function undatedNext(text: string): string | null {
-  const bare = [...text.matchAll(new RegExp(WHICH_DAY.source, "gi"))].find((m) => !DATED_AFTER.test(text.slice(m.index + m[0].length)) && !DATED_BEFORE.test(text.slice(0, m.index)));
-  return bare ? inside(bare[0]) : null;
-}
+/** Every "next Friday" and "next weekend" of a text that has no date beside it, as it stands inside a sentence. Read a week later it is another day. */
+const undatedAll = (text: string): string[] =>
+  [...text.matchAll(new RegExp(WHICH_DAY.source, "gi"))]
+    .filter((m) => {
+      const after = text.slice(m.index + m[0].length);
+      return !DATED_AFTER.test(after) && !BOTH_DATED.test(after) && !DATED_BEFORE.test(text.slice(0, m.index));
+    })
+    .map((m) => inside(m[0]));
+export const undatedNext = (text: string): string | null => undatedAll(text)[0] ?? null;
+
+/** "Tomorrow" and its like. "Next weekend" can have its date beside it, so it is looked at with "next Friday". */
+const passingWord = (text: string): string | null => {
+  const word = relativeDay(text.replace(/\bnext\s+weekend\b/gi, ""));
+  return word && inside(word);
+};
 
 /** What a note asks to have a day written for: "tomorrow", "next Friday". */
-export const dayMissing = (statement: string): string | null => {
-  const passing = relativeDay(statement);
-  return passing ? inside(passing) : undatedNext(statement);
-};
+export const dayMissing = (statement: string): string | null => passingWord(statement) ?? undatedNext(statement);
 export const writeTheDay = (words: string) => `Write the day in place of "${words}".`;
 
+const WEEKDAYS = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
 /** The word of the summary that is wrong on another day. "Next Friday" waits while a question about that day is still open among the notes. */
 export function passingIn(summary: string, notes: Pick<Fact, "section" | "verdict" | "resolved_at" | "statement">[]): string | null {
-  const passing = relativeDay(summary);
-  if (passing) return inside(passing);
-  const next = undatedNext(summary);
-  const day = next?.split(/\s+/)[1].slice(0, 3).toLowerCase();
-  const asked = notes.some((f) => f.section === "questions" && f.verdict !== "declined" && !f.resolved_at && new RegExp(`\\b${day}`, "i").test(f.statement));
-  return asked ? null : next;
+  const asked = (words: string) => {
+    const day = WEEKDAYS.find((d) => d.slice(0, 3) === words.split(/\s+/)[1].slice(0, 3).toLowerCase());
+    return !!day && notes.some((f) => f.section === "questions" && f.verdict !== "declined" && !f.resolved_at && new RegExp(`\\b${day}s?\\b`, "i").test(f.statement));
+  };
+  return passingWord(summary) ?? undatedAll(summary).find((words) => !asked(words)) ?? null;
 }
 
 /**
@@ -247,8 +268,8 @@ type Quoted = Pick<Fact, "statement"> & { evidence: { speaker: string; quote: st
 
 /** The first thing of a note that its quotes do not carry, as Verify says it. */
 function notCarried(note: Quoted, context: NoteContext): string | null {
-  const which = FULL_DATE.test(note.statement) ? note.evidence.map((q) => q.quote.match(WHICH_DAY)?.[0]).find(Boolean) : null;
-  if (which) return `The quote says "${inside(which)}" and no date.`;
+  const which = FULL_DATE.test(note.statement) ? note.evidence.map((q) => undatedNext(q.quote)).find(Boolean) : null;
+  if (which) return `The quote says "${which}" and no date.`;
   const quotes = quotesFor(note.evidence, note.statement).map((q) => ({ ...q, quote: shownOf(q.quote, note.statement, context) }));
   const text = quotes.map((q) => q.quote).join("\n");
   const numbers = Array.from(text.matchAll(NUMBER)).map(worth);
