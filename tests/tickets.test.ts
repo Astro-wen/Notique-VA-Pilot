@@ -773,7 +773,7 @@ test("R35 re3-1 ed3-1 eu3-F3 ed3-5: finished work is marked by its own words, an
     // The day of another thing, and a day that is not written out.
     [signing, "The appraisal is on Tuesday, January 12 at 9 AM."], [signing, "The appraisal is on Tuesday, Jan. 12 at 10 a.m."], [closing, "The photos are on Friday, January 8."], [signing, "The roofer sends his invoice next month."], [signing, "The painter will paint the front door blue next week."],
     [open, "Lunch is at 1 PM on Sunday, January 17."], [closing, "The bank is closed on New Year's Day."], [["next_steps", "Gerald will send Nadia the tax forms by Monday, January 4.", "Gerald will send Nadia the tax forms by Thursday, January 14."], "The bank is closed on New Year's Day."], [door, "The offer came out of the blue."], [closing, "I will call you next week about the next steps. Have a good weekend."], [signing, "Bring 5 copies of the deed."], [closing, "It was good to see you. Have a nice weekend."],
-    [weekends, "Thank you, and have a good weekend."],
+    [weekends, "Thank you, and have a good weekend."], [weekends, "Enjoy your long weekend!"], [weekends, "I hope you had a restful weekend."],
   ] as [Said, string][]) assert.equal(list(note, text), 0, `${note[1]} | ${text}`);
   // The VA is told of a changed person in the same work, and a file nobody can read stays quiet about people.
   assert.deepEqual([list(phone, "The number is 206 555 0142.", changedAfter), list(phone, "Thank you for your time.", changedAfter)], [1, 0]);

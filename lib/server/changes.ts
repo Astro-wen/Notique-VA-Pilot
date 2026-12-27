@@ -811,7 +811,7 @@ const dateOf = (said: string) => {
   return named ? `${SHORT_MONTHS.indexOf(named[1]) + 1}/${Number(named[2])}` : slash ? `${Number(slash[1])}/${Number(slash[2])}` : "";
 };
 /** A wish that names no day: "Have a good weekend." */
-const GREETS = /\b(?:(?:a|your)\s+(?:good|great|nice|lovely|wonderful|happy|safe)|enjoy\s+(?:the|your))\s+(?:rest\s+of\s+(?:the|your)\s+)?(?:day|week|weekend)\b/gi;
+const GREETS = /\b(?:(?:a|your)\s+(?:good|great|nice|lovely|wonderful|happy|safe|long|restful|relaxing)|enjoy\s+(?:the|your)(?:\s+long)?)\s+(?:rest\s+of\s+(?:the|your)\s+)?(?:day|week|weekend)\b/gi;
 /** One word for what is said in several. */
 const asOne = (w: string) => (/^(?:photo|picture|shoot)/.test(w) ? "photo" : /^(?:list|market)/.test(w) ? "list" : /^(?:inspect|apprais)/.exec(w)?.[0] ?? stemOf(w));
 /** The words by which a sentence is known to speak of a thing. known: the names that stand in every work. */
