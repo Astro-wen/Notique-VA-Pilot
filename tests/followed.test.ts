@@ -5127,6 +5127,28 @@ stillDay("eo-o4: the checklist for the closing is told the day it was moved to, 
   assert.deepEqual([await told("The closing is on Friday, January 22."), await told("The closing checklist is due by Friday, January 22.")], [[["Friday, January 22", "Wednesday, January 27"]], [["Friday, January 22", "Thursday, January 28"]]]);
 });
 
+stillDay("eo-o5: Deal status, the User's page and the shared page give one day for a thing that moved, also in a note about a person", async () => {
+  const people = (statement: string): Row => ({ section: "people", tag: "Vendor", statement });
+  const DOES = "will inspect 9 Elm Way on Tuesday, January 5 at 9 AM.";
+  const DALE = people(`Dale Voss ${DOES}`);
+  const stay = ["Grace Lee will do the appraisal on Tuesday, January 5.", "Nora Lind needs the inspection report by Tuesday, January 5.", "Rex Hall and the roofer are both at the inspection on Tuesday, January 5.", "Rex Hall cannot come to the inspection on Tuesday, January 5."].map(people);
+  await movedIn([CHECKUP, DALE, ...stay, PLUMBERS], [[CHECKUP, "The home inspection is on Friday, January 8 at 2 PM.", "decisions"]]);
+  await user("updateTask", { task_id: (tables.tasks.find((t) => t.title === PLUMBERS.suggested_task.title) as Row).id, needed_by: "2026-12-30" });
+  const statements = async (who: typeof user) => ((await who("getProject", { project_id: PROJECT })).facts as Row[]).map((f) => (f.statement_parts ?? [{ text: f.statement }]).map((p: Row) => (p.now === undefined ? p.text : `~${p.text}~${p.now}`)).join(""));
+  const inspects = "Dale Voss will inspect 9 Elm Way on ~Tuesday, January 5 at 9 AM~Friday, January 8 at 2 PM.";
+  const list = "Diane will email Connie a list of three plumbers by ~Monday, December 28~Wednesday, December 30.";
+  const hers = await statements(user);
+  assert.ok(hers.includes(inspects) && hers.includes(PLUMBERS.statement), "the User's page marks the day of a promise by itself");
+  const theirs = await statements(va);
+  for (const x of [inspects, list, ...stay.map((n) => n.statement)]) assert.ok(theirs.includes(x), x);
+  const { token } = await va("createShareLink", { project_id: PROJECT });
+  const shared = ((await va("shareView", { token })) as Row).facts.map((f: Row) => f.statement);
+  for (const x of ["Dale Voss will inspect 9 Elm Way on Friday, January 8 at 2 PM.", `Diane will email Connie a list of three plumbers by ${NEW_DAY}.`]) assert.ok(shared.includes(x), x);
+  // Moved back, the sentence is right again.
+  await user("updateTask", { task_id: (tables.tasks.find((t) => t.title === PLUMBERS.suggested_task.title) as Row).id, needed_by: "2026-12-28" });
+  assert.ok((await statements(va)).includes(PLUMBERS.statement));
+});
+
 const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };
 stillDay("f25: a promise made anew with another day for the thing it is for strikes the old one in the instruction and names it in the draft", async () => {
   const first = await add(user, "First call", "text_upload", [CHECKLIST]);

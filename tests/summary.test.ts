@@ -69,7 +69,7 @@ test("e18: an amount or a day of the summary that is in no note", () => {
   assert.deepEqual(names("Ruth talked with Dora on Friday, December 25.", top), []);
 });
 
-test("e22 H37: a promise marks an older amount by any checked change, and a day by the correction of the User", () => {
+test("e22 H37: a promise marks an older amount by any checked change, and so is a day of the same thing", () => {
   const promise = { id: "p", section: "next_steps", tag: "User", event_occurred_at: "2026-12-25T18:00:00Z", follow_up_date: "2026-12-28", day_kind: "by", follow_up_condition: null, statement: "Ruth will write the offer for 14 Birch Lane with $450,000 and closing on Friday, January 29." } as Fact;
   const change = (before: string, statement: string, by_user = true, checked = true) => ({ before, statement, at: "2026-12-25T19:00:00Z", by_user, checked });
   const price = (by_user = true, checked = true) => change("Leo wants to offer $450,000 for 14 Birch Lane.", "Leo wants to offer $440,000 for 14 Birch Lane.", by_user, checked);
@@ -77,11 +77,15 @@ test("e22 H37: a promise marks an older amount by any checked change, and a day 
   const marks = (changes: ReturnType<typeof change>[], statement = promise.statement) => promiseParts({ ...promise, statement }, changes)?.filter((p) => p.now !== undefined).map((p) => [p.text, p.now]) ?? [];
   const [PRICE, CLOSING] = [["$450,000", "$440,000"], ["Friday, January 29", "Friday, February 5"]];
   assert.deepEqual(marks([price(), closing()]), [PRICE, CLOSING]);
-  // A correction of the User counts before the VA has settled it. What nobody has checked otherwise does not, and a day only when the User moved it.
+  // A correction of the User counts before the VA has settled it. What nobody has checked otherwise does not.
   assert.deepEqual(marks([price(true, false)]), [PRICE]);
   assert.deepEqual(marks([price(false)]), [PRICE]);
   assert.deepEqual(marks([price(false, false)]), []);
-  assert.deepEqual(marks([price(false), closing(false)]), [PRICE]);
+  assert.deepEqual(marks([price(false), closing(false)]), [PRICE, CLOSING]);
+  // eo-o5: a day that a newer note moved is marked where the same thing carries it, and nowhere else.
+  const moved = change("The home inspection is on Tuesday, January 5 at 9 AM.", "The home inspection is on Friday, January 8 at 2 PM.", false);
+  assert.deepEqual(marks([moved], "Connie will let the inspector in for the home inspection on Tuesday, January 5 at 9 AM."), [["Tuesday, January 5 at 9 AM", "Friday, January 8 at 2 PM"]]);
+  for (const other of ["Ruth will meet the stager on Tuesday, January 5 at 9 AM.", "Ruth will send the forms by Tuesday, January 5."]) assert.deepEqual(marks([moved], other), [], other);
   // Another figure stays.
   assert.deepEqual(marks([price()], "Ruth will send three homes under $500,000."), []);
   assert.equal(promiseParts(promise, []), null);

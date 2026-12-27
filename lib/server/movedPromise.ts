@@ -3,9 +3,11 @@
  * draft writer, and the day of another thing in it that a newer conversation moved. Pure functions, and only what is
  * certain: in doubt a sentence stays as it was said.
  */
-import { carrier, sameThing, withoutPlaces } from "@/lib/client/amounts";
+import { carrier, correctedAway, sameThing, withoutPlaces, type AmountPart } from "@/lib/client/amounts";
 import { saidDays } from "@/lib/client/figures";
 import { ownThings, thingsIn } from "@/lib/client/years";
+import type { ChangedSince } from "@/lib/types";
+import { withoutLeftDay } from "./changes";
 import { CLOCK, NOT_HERS, WHICH_ONES, dayKind, sentenceStart, timeBehind } from "./daykind";
 import { addresses, dayForm, longDay, samePlace } from "./work";
 
@@ -131,6 +133,29 @@ export function eachOfItsOwn(things: { thing: DayThing | null; now: string | nul
     return { of, but: Array.from(new Set(but)), also: alsoOf(sure[i]) };
   });
   return found.every((x) => x) ? (found as { of: string[]; but: string[]; also: string[] }[]) : null;
+}
+
+/** With this in it a sentence about a person tells of the day itself, and not only when the thing is: "cannot make", "moved the inspection to", "asked for". */
+const OF_THE_DAY = /\b(?:not|no|never|cannot|only|both|either|or|unless|if|until|instead|away|free|available|moved|changed|cancell?ed|asked|wants?|wanted|prefers?|hoped)\b|n['\u2019]t\b/i;
+/**
+ * A note about a person who does something on a day, in parts, with that day struck once a newer note gives the very same thing
+ * another one: "Dale Voss will inspect 62 Quarry Lane on Tuesday, January 5". read: the day the words were written on. Null when nothing is certain.
+ */
+export function personParts(statement: string, read: string, changes: ChangedSince[]): AmountPart[] | null {
+  for (const c of changes.filter((x) => x.before && (x.checked || x.by_user))) {
+    const newer = withoutLeftDay(c.statement);
+    for (const { was, now } of correctedAway(c.before!, newer, c.at.slice(0, 10))) {
+      const [d, second] = (saidDays(statement, read) ?? []).filter((x) => x.day === was);
+      const come = (saidDays(newer, c.at.slice(0, 10)) ?? []).find((x) => longDay(x.day) === now);
+      if (!d || second || !come || typeof was !== "string") continue;
+      const front = statement.slice(sentenceStart(statement.slice(0, d.start)), d.start);
+      const [mine, theirs] = [thingOf(statement, was, read), thingOf(c.before!, was, c.at.slice(0, 10)) ?? thingOf(newer, come.day, c.at.slice(0, 10))];
+      if (!mine?.word || !theirs?.word || otherThing(theirs, mine) || anotherOne(statement, mine, `${c.before} ${newer}`)) continue;
+      if (DEADLINE.test(front) || AHEAD_OF.test(front) || /\band\b/i.test(front) || OF_THE_DAY.test(front)) continue;
+      return [{ text: statement.slice(0, d.start) }, { text: statement.slice(d.start, d.end), now: newer.slice(come.start, come.end) }, { text: statement.slice(d.end) }].filter((p) => p.text);
+    }
+  }
+  return null;
 }
 
 /**

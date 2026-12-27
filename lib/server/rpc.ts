@@ -55,13 +55,13 @@ import { mayMove, olderDay } from "@/lib/client/otherDay";
 import { WORDS, changedAfter, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
-import { alsoOf, anotherOne, eachOfItsOwn, otherThing, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
+import { alsoOf, anotherOne, eachOfItsOwn, otherThing, personParts, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, withoutThingsDays, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, repeatsOlder, stillThere, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
-import { asNow, promiseParts } from "@/lib/client/promises";
+import { asNow, promiseParts, withDayNow } from "@/lib/client/promises";
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -3163,9 +3163,9 @@ async function struckTitles(tasks: Task[], forHer: boolean): Promise<Map<string,
   }));
 }
 
-/** The open promises among these notes that name an older amount, in parts, from the changes that strike it in their ticket. A promise without a ticket is read as one that asks for it. */
+/** The open promises and the notes about a person among these that name an older amount or day, in parts, from the changes that strike it in their ticket. One without a ticket is read as one that asks for it. */
 async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | "description" | "status" | "origin_fact_id">[], of: (fact: Fact) => { agent_id: string; tz: string }): Promise<Map<string, AmountPart[]>> {
-  const named = facts.filter((f) => f.section === "next_steps" && hasFigures(f.statement));
+  const named = facts.filter((f) => ["next_steps", "people"].includes(f.section) && hasFigures(f.statement));
   const asked = named.map((f): ChangeTask => {
     const ticket = tasks.find((t) => t.origin_fact_id === f.id && !["cancelled", "dismissed"].includes(t.status));
     // The promise stands also when its work is delivered, so what changed since then counts.
@@ -3173,9 +3173,23 @@ async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | 
   });
   const changes = await changesOn(asked);
   return new Map(named.flatMap((f, i) => {
-    const parts = promiseParts(f, changes.get(asked[i].id) ?? [], of(f).tz);
+    const [found, { tz }] = [changes.get(asked[i].id) ?? [], of(f)];
+    const parts = f.section === "people" ? personParts(f.statement, userDay(new Date(f.event_occurred_at ?? f.created_at), tz), found) : promiseParts(f, found, tz);
     return parts ? [[f.id, parts] as const] : [];
   }));
+}
+
+/** The same with the older day of each promise that somebody gave another one by hand: for the assistant, the copy and the shared page. The User's own page marks that by itself. */
+async function struckForAll(projectId: string, ...args: Parameters<typeof struckPromises>): Promise<Map<string, AmountPart[]>> {
+  const [facts, , of] = args;
+  const [struck, moved] = await Promise.all([struckPromises(...args), movedPromises(projectId)]);
+  for (const m of moved) {
+    const f = facts.find((x) => x.id === m.note && x.statement === m.statement);
+    const [d, second] = f ? (saidDays(f.statement, userDay(new Date(f.event_occurred_at ?? f.created_at), of(f).tz)) ?? []).filter((x) => x.day === m.from) : [];
+    const parts = f && d && !second ? withDayNow(f.statement, m.now, d, struck.get(f.id)) : null;
+    if (parts) struck.set(m.note, parts);
+  }
+  return struck;
 }
 
 /** The sentences of the promises among these notes that name an older amount, as Copy deal status writes them, for the days that come up. */
@@ -4043,7 +4057,7 @@ export const handlers: Record<string, Handler> = {
     const asUser = p.role === "agent" || args.as_agent === true;
     // Contacts and what a note said before a correction are read here and not in buildProject, which the public share page also uses.
     const [detail, contacts, allNews] = await Promise.all([buildProject(project, asUser, asUser), projectContacts(project.id), asUser ? [] : newsFrom([project.agent_id], p, unread, true)]);
-    const [struck, { tasks, ...off }, facts, last_talk] = await Promise.all([struckPromises(detail.facts, detail.tasks, () => ({ agent_id: project.agent_id, tz: detail.agent.timezone })), asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts).then((notes) => (asUser ? notes : withLateDays(notes))), asUser ? null : lastTalk(detail.events, unread)]);
+    const [struck, { tasks, ...off }, facts, last_talk] = await Promise.all([(asUser ? struckPromises : struckForAll.bind(null, project.id))(detail.facts, detail.tasks, () => ({ agent_id: project.agent_id, tz: detail.agent.timezone })), asUser ? forHerPage(detail.tasks, project) : withMarks(p, detail.tasks).then(withNewMessages).then((tasks) => ({ tasks })), withCorrectedFrom(detail.facts).then((notes) => (asUser ? notes : withLateDays(notes))), asUser ? null : lastTalk(detail.events, unread)]);
     const news = allNews.filter((n) => n.project_id === project.id);
     const unopened = [...new Set([...news.map(placeOf), ...tasks.filter((t) => t.mark).map((t) => `task:${t.id}`)])];
     const empty = !project.is_own && detail.events.length + detail.tasks.length + detail.files.length === 0 && contacts?.length === 0 && (await hasNothing(project.id));
@@ -6117,7 +6131,7 @@ export const handlers: Record<string, Handler> = {
     if (await closedAccount(project.agent_id)) throw new RpcError(LINK_OVER, 404);
     const detail = await buildProject(project, true);
     // What she put in other words has lost its label, and an old value that is right again is no change: as on her own page.
-    const [facts, struck] = await Promise.all([withCorrectedFrom(detail.facts), struckPromises(detail.facts, detail.tasks, () => ({ agent_id: project.agent_id, tz: detail.agent.timezone }))]);
+    const [facts, struck] = await Promise.all([withCorrectedFrom(detail.facts), struckForAll(project.id, detail.facts, detail.tasks, () => ({ agent_id: project.agent_id, tz: detail.agent.timezone }))]);
     // Public page: send only the fields it renders.
     return {
       project: { client_name: project.client_name, deal_type: project.deal_type, area: project.area, budget: project.budget } as Project,
@@ -6132,7 +6146,7 @@ export const handlers: Record<string, Handler> = {
             // Which home a note is about, and whether a criterion is a must have or a deal breaker. Without them the page cannot be read.
             tag: f.section === "needs" && f.confirmed_by_user && f.corrected_from && f.corrected_from !== f.statement ? null : f.tag,
             subject: f.subject,
-            // A promise that names an older amount says the one that stands now, as in Copy deal status.
+            // A note that names an older amount or day says the one that stands now, as in Copy deal status.
             statement: struck.has(f.id) ? asNow(struck.get(f.id)!) : f.statement,
             verdict: f.verdict,
             change_type: f.change_type,
