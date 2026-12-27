@@ -869,10 +869,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
     // A failed save reopens the editor with what was typed, instead of throwing it away. One that is open again already goes on.
     // It is made on what it was made on before, unless the VA has just been told what the note says now.
-    editing.current = { id: fact.id, ...(base ?? seen.current[fact.id] ?? seenOf(fact)), ...told.current[fact.id], day: base ? base.day : (fact.follow_up_date ?? null) };
-    if (openEditId.current) return;
+    const [now, had] = [told.current[fact.id], base ? base.day : (fact.follow_up_date ?? null)];
+    editing.current = { id: fact.id, ...(base ?? seen.current[fact.id] ?? seenOf(fact)), ...now, day: now ? now.from_follow_up_date : had };
+    // The day in the form is the one the VA was told, unless the VA had chosen another. The old one would be saved over it.
+    const withDay = (d: Draft) => (now && d.follow_up_date === (had ?? "") ? { ...d, follow_up_date: now.from_follow_up_date ?? "" } : d);
+    if (openEditId.current) return setDraft((d) => d && withDay(d));
     setEditId(fact.id);
-    setDraft(kept);
+    setDraft(withDay(kept));
   }
 
   /** Sets the day of a promise and leaves the decision on the note as it is. */
