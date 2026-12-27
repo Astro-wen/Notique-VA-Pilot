@@ -614,7 +614,7 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
 }
 
 /** Whether somebody only is at the thing the sentence names: "Diane will meet Dale for the inspection", "Connie will be home for it". No work is lost without it. */
-const onlyThere = (statement: string) => attends(statement) || (/^[^.!?;,]*?\swill\s+(?:also\s+)?be\s+(?:there|at|home|present)\b/.test(statement) && !/\b(?:and|with|then)\b|;|,\s+(?!\p{Lu}|\d|at\b)/u.test(statement));
+export const onlyThere = (statement: string) => attends(statement) || (/^[^.!?;,]*?\swill\s+(?:also\s+)?be\s+(?:there|at|home|present)\b/.test(statement) && !/\b(?:and|with|then)\b|;|,\s+(?!\p{Lu}|\d|at\b)/u.test(statement));
 
 /** The one day that a correction of the User names, as its words read. */
 const saidDay = (n: Pick<NoteIn, "statement" | "section" | "had_day" | "said_at">, tz: string) => dayOf(oneDay(n.statement, new Date(localDay(new Date(n.said_at), tz) * DAY_MS).toISOString().slice(0, 10), n.had_day || OF_A_DAY.includes(n.section)));

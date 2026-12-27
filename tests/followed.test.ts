@@ -5839,6 +5839,47 @@ stillDay("rf-4: a question nobody has checked is not on home by its day, and the
   assert.deepEqual(await coming(), [["2026-12-29", "The painter comes on Tuesday, December 29."], ["2026-12-31", ASKS_AGAIN.statement]]);
 });
 
+stillDay("re-6: a day set by hand back to the one in the words is right again everywhere, and only a newer note takes it", async () => {
+  const [A, B, C] = ["Tuesday, January 5 at 9 AM", "Friday, January 8 at 2 PM", "Saturday, January 9 at 1 PM"];
+  const thing: Row = { section: "timeline", tag: "Milestone", statement: `The home inspection is on ${A}.` };
+  const run = async (says: (day: string) => string, acts: string[]) => {
+    clean();
+    await submit(await add(user, "First call", "text_upload", [thing, { ...HER_WORD, statement: says(A), follow_up_date: "2027-01-05", suggested_task: { title: "Prepare the questions for Dale", description: "For the inspection.", category: "Research" } }]));
+    // The day somebody sets counts on the lists while the work is only suggested.
+    tables.tasks[0].status = "suggested";
+    let last = thing.statement;
+    for (const act of acts) {
+      mock.timers.setTime((clock += 60000));
+      if (/^20/.test(act)) await user("updateTask", { task_id: tables.tasks[0].id, needed_by: act });
+      else {
+        const now = `The home inspection is on ${act}.`;
+        await submit(await add(user, "A call", "text_upload", [{ ...thing, statement: now, supersedes_id: (tables.facts.find((f) => f.statement === last) as Row).id, change_type: "changed" }]));
+        last = now;
+      }
+    }
+    mock.timers.setTime((clock += 60000));
+    const { token } = await va("createShareLink", { project_id: PROJECT });
+    const shared = (await as(USER)("shareView", { token })).facts.map((f: Row) => f.statement).find((x: string) => x.startsWith("Diane will"));
+    const parts = async (who: typeof user) => ((await who("getProject", { project_id: PROJECT })).facts.find((f: Row) => f.statement === says(A)).statement_parts ?? []).filter((p: Row) => p.now).map((p: Row) => p.now).join();
+    const marks = [await parts(va), await parts(user)];
+    mock.timers.setTime((clock = Date.parse("2027-01-04T17:00:00Z")));
+    const home = (await herCard()).coming.map((c: Row) => `${c.day} ${c.text}`).filter((x: string) => x.includes("Diane will"));
+    const today = (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note" && i.title.startsWith("Diane will")).map((i: Row) => i.title);
+    return { shared, marks, home, today };
+  };
+  const meets = (day: string) => `Diane will meet Dale for the home inspection on ${day}.`;
+  const comes = (day: string) => `Diane will come by the house for the home inspection on ${day}.`;
+  for (const says of [meets, comes]) {
+    assert.deepEqual(await run(says, [B, "2027-01-11", "2027-01-05"]), { shared: says(A), marks: ["", ""], home: [`2027-01-05 ${says(A)}`], today: [says(A)] });
+    // A note that is newer than the hand has the last word, and then the note about the inspection has the day.
+    assert.deepEqual(await run(says, [B, "2027-01-11", "2027-01-05", C]), { shared: says(C), marks: [C, C], home: [], today: [] });
+  }
+  assert.deepEqual(await run(meets, ["2027-01-11", B]), { shared: meets(B), marks: [B, B], home: [], today: [] });
+  // The keys can be due on January 5, and still the inspection is on January 8.
+  const keys = (day: string) => `Diane will bring the keys for the home inspection on ${day}.`;
+  assert.deepEqual(await run(keys, [B, "2027-01-11", "2027-01-05"]), { shared: keys(B), marks: [B, B], home: [`2027-01-05 ${keys(B)}`], today: [keys(B)] });
+});
+
 stillDay("R9 also-p6: every note that changed after a draft was written is told once before the work goes out, also a right day with the older hour", async () => {
   const roof: Row = { section: "properties", tag: "Detail", subject: "9 Elm Way", statement: "The furnace is from 2016." };
   const now = "The home inspection is on Tuesday, January 5 at 2 PM.";

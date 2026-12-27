@@ -67,7 +67,7 @@ import { asNow, promiseParts, withDayNow, withoutOlderDay } from "@/lib/client/p
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
-import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
+import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, namesMore, onlyThere, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
 import { ANSWERED, ASKED, asNew, asWaiting, askerIn, firstWords, newMessagesOn, questionIn, withAsks, type Said } from "./unread";
 import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
 import { FEEDBACK, answersSince, keepOpened, knownFromStart, marksOn, newsFrom, placeOf } from "./news";
@@ -2889,8 +2889,8 @@ interface MovedPromise {
 /** through: its other earlier days, where it was moved more than once. */
 type HandNote = DatedNote & { through?: MovedPromise[] };
 
-/** Every such promise of a client that stands. The notes learn the day each promise has by hand. One whose sentence does not certainly give that day to the promise itself is not among them. See sentenceNow. */
-async function movedPromises(projectId: string, known?: HandNote[]): Promise<MovedPromise[]> {
+/** Every such promise of a client that stands. The notes learn the day each promise has by hand. One whose sentence does not certainly give that day to the promise itself is not among them. See sentenceNow. back: also the ones moved back by hand to the day their own words name, with that day as from and as to. */
+async function movedPromises(projectId: string, known?: HandNote[], back = false): Promise<MovedPromise[]> {
   const notes: HandNote[] = (known ?? (await datedNotes(projectId))).filter((n) => (n.stands || n.kept) && n.section === "next_steps");
   if (notes.length === 0) return [];
   const tasks = (await everyRow((from, to) => db().from("tasks").select("*").eq("project_id", projectId).in("status", [...OPEN_WORK, "suggested", "delivered"]).not("origin_fact_id", "is", null).order("id").range(from, to))) as Task[];
@@ -2915,7 +2915,9 @@ async function movedPromises(projectId: string, known?: HandNote[]): Promise<Mov
     // The days in between, each with the sentence as it read then. Moved back, the sentence is right again.
     const named = were.length === 1 && now ? were[0] : were.length === 0 && namesDay(n.statement, to) ? to : null;
     n.through = named && !last.changed ? Array.from(new Set(had)).flatMap((from) => { const statement = from && from !== to && from !== named ? sentenceNow(n.statement, named, from, null) : null; return statement ? [{ ...move, from: from as string, statement, chain }] : []; }) : [];
-    return now ? [{ ...move, from: were[0], statement: n.statement, now }] : [];
+    // The keys for an inspection can be due on the day it was on before. Only the day of the promise itself is right again.
+    const again = back && !were.length && namesDay(n.statement, to) && (attends(n.statement) || !!sentenceNow(n.statement, to, "1970-01-01", null));
+    return now ? [{ ...move, from: were[0], statement: n.statement, now }] : again ? [{ ...move, from: to, statement: n.statement }] : [];
   });
 }
 
@@ -3243,7 +3245,7 @@ async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | 
     const parts = f.section === "people" ? personParts(f.statement, read, found) : promiseParts(f, ofItsThings(f.statement, read, found).map((c) => ({ ...c, statement: withoutLeftDay(c.statement), before: c.before && withoutLeftDay(c.before) })), tz) ?? (LETS_IN.test(f.statement) ? personParts(f.statement, read, found) : null);
     return parts ? [{ f, parts, found, read }] : [];
   });
-  const hands = await (moved ?? Promise.all(Array.from(new Set(struck.filter((x) => x.f.section === "next_steps").map((x) => x.f.project_id))).map((id) => movedPromises(id))).then((all) => all.flat()));
+  const hands = await (moved ?? Promise.all(Array.from(new Set(struck.filter((x) => x.f.section === "next_steps").map((x) => x.f.project_id))).map((id) => movedPromises(id, undefined, true))).then((all) => all.flat()));
   return new Map(struck.flatMap(({ f, parts, found, read }) => {
     const hand = hands.find((m) => m.note === f.id && m.statement === f.statement);
     const left = hand ? withoutOlderDay(f.statement, parts, hand, found, read) : parts;
@@ -3254,14 +3256,14 @@ async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | 
 /** The same with the older day of each promise that somebody gave another one by hand: for the assistant, the copy and the shared page. The User's own page marks that by itself. */
 async function struckForAll(projectId: string, ...args: Parameters<typeof struckPromises>): Promise<Map<string, AmountPart[]>> {
   const [facts, , of] = args;
-  const known = movedPromises(projectId);
+  const known = movedPromises(projectId, undefined, true);
   const [struck, moved] = await Promise.all([struckPromises(facts, args[1], of, known), known]);
   return withHandDays(struck, moved, facts, of);
 }
 
 /** Puts the day that somebody gave each of these promises by hand behind the older one. */
 function withHandDays(struck: Map<string, AmountPart[]>, moved: MovedPromise[], facts: Fact[], of: (fact: Fact) => { tz: string }): Map<string, AmountPart[]> {
-  for (const m of moved) {
+  for (const m of moved.filter((x) => x.from !== x.to)) {
     const f = facts.find((x) => x.id === m.note && x.statement === m.statement);
     const [d, second] = f ? (saidDays(f.statement, userDay(new Date(f.event_occurred_at ?? f.created_at), of(f).tz)) ?? []).filter((x) => x.day === m.from) : [];
     const parts = f && d && !second ? withDayNow(f.statement, m.now, d, struck.get(f.id)) : null;
@@ -3270,7 +3272,7 @@ function withHandDays(struck: Map<string, AmountPart[]>, moved: MovedPromise[], 
   return struck;
 }
 
-/** The sentences of the promises among these notes that name an older amount or day, as Copy deal status writes them, for the days that come up (noteDay). Empty for a note about a person whose own day is over: the note that moved it has the new one. */
+/** The sentences of the promises among these notes that name an older amount or day, as Copy deal status writes them, for the days that come up (noteDay). Empty for a note about a person whose own day is over, and for an appointment that a newer note moved from the day set by hand: the note that moved it has the new one. */
 async function promisesNow(notes: { id: string; section: string; statement: string; verdict: string }[]): Promise<Map<string, string>> {
   const ids = notes.filter((n) => ["next_steps", "people"].includes(n.section) && n.verdict !== "insufficient" && hasFigures(n.statement)).map((n) => n.id);
   if (ids.length === 0) return new Map();
@@ -3284,9 +3286,11 @@ async function promisesNow(notes: { id: string; section: string; statement: stri
   const of = (f: Fact) => ({ agent_id: (f as Row).events.agent_id, tz: zones.find((z) => z.id === (f as Row).events.agent_id)!.timezone });
   // A suggestion that somebody gave a day comes up under it, so its promise says that day.
   const set = await daysSet(tasks.filter((t) => t.status === "suggested").map((t) => t.id), unread);
-  const known = (await Promise.all(Array.from(new Set(tasks.flatMap((t) => (set.has(t.id) ? facts.filter((f) => f.id === t.origin_fact_id).map((f) => f.project_id) : [])))).map((id) => movedPromises(id)))).flat();
+  const known = (await Promise.all(Array.from(new Set(tasks.flatMap((t) => (set.has(t.id) ? facts.filter((f) => f.id === t.origin_fact_id).map((f) => f.project_id) : [])))).map((id) => movedPromises(id, undefined, true)))).flat();
   const struck = withHandDays(await struckPromises(heard, tasks, of), known, heard, of);
-  return new Map([...struck].map(([id, parts]): [string, string] => [id, facts.find((f) => f.id === id)!.section === "people" ? "" : asNow(parts)]));
+  // A note that is newer than the day set by hand gave the appointment another one.
+  const beaten = (f: Fact, now: string) => known.some((m) => m.note === f.id && m.statement === f.statement && ![m.from, m.to].some((day) => namesDay(now, day))) && !namesMore(f.statement) && onlyThere(f.statement);
+  return new Map([...struck].map(([id, parts]): [string, string] => { const f = facts.find((x) => x.id === id)!; return [id, f.section === "people" || beaten(f, asNow(parts)) ? "" : asNow(parts)]; }));
 }
 
 /** The same for rows of the VA's Today, which hold less of a ticket than the opened one needs. */
