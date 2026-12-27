@@ -55,7 +55,7 @@ import { mayMove, olderDay } from "@/lib/client/otherDay";
 import { WORDS, changedAfter, changedAfterForUser, changedAll, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
-import { alsoOf, anotherOne, eachOfItsOwn, otherThing, personParts, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
+import { alsoOf, anotherOne, eachOfItsOwn, otherThing, ofItsThings, personParts, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, withoutThingsDays, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
@@ -3175,7 +3175,8 @@ async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | 
   const changes = await changesOn(asked);
   return new Map(named.flatMap((f, i) => {
     const [found, { tz }] = [changes.get(asked[i].id) ?? [], of(f)];
-    const parts = f.section === "people" ? personParts(f.statement, userDay(new Date(f.event_occurred_at ?? f.created_at), tz), found) : promiseParts(f, found, tz);
+    const read = userDay(new Date(f.event_occurred_at ?? f.created_at), tz);
+    const parts = f.section === "people" ? personParts(f.statement, read, found) : promiseParts(f, ofItsThings(f.statement, read, found), tz);
     return parts ? [[f.id, parts] as const] : [];
   }));
 }

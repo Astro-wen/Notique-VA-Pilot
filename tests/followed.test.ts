@@ -5153,6 +5153,16 @@ stillDay("eo-o5: Deal status, the User's page and the shared page give one day f
   assert.ok((await statements(va)).includes(PLUMBERS.statement));
 });
 
+stillDay("eo-o5: two things that left one day for different ones are each marked with their own, also where the reader kept only the older day", async () => {
+  const photo: Row = { ...SHOOT, statement: "The photo session is on Tuesday, January 5 at 11 AM." };
+  const say = (statement: string, section = "next_steps"): Row => ({ section, tag: section === "people" ? "Other" : "User", statement });
+  const [dale, movers, set, both] = [say("Dale Voss will do the home inspection on Tuesday, January 5 at 9 AM.", "people"), say("Diane will send Connie two movers by Monday, January 4, a day before the home inspection on Tuesday, January 5."), say("Diane will bring flowers to the photo session on Tuesday, January 5 at 11 AM."), say("Diane will be there on Tuesday, January 5.")];
+  await movedIn([CHECKUP, photo, dale, movers, set, both], [[CHECKUP, "The home inspection is on Friday, January 8 at 9 AM."], [photo, "The photo session is on Monday, January 11 at 11 AM."]]);
+  for (const f of tables.facts) if (f.supersedes_id) f.changed_from = f.statement.includes("photo") ? "Tuesday, January 5 at 11 AM" : "Tuesday, January 5 at 9 AM";
+  const marks = ((await va("getProject", { project_id: PROJECT })).facts as Row[]).flatMap((f) => (f.statement_parts ?? []).filter((p: Row) => p.now).map((p: Row) => [f.statement, p.now]));
+  assert.deepEqual(marks.sort(), [[dale.statement, "Friday, January 8 at 9 AM"], [movers.statement, "Friday, January 8 at 9 AM"], [set.statement, "Monday, January 11 at 11 AM"]].sort());
+});
+
 stillDay("also-p6: what comes up leaves out a note about a person whose day moved, and a promise names the new day of another thing", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };
   const RULE: Row = { section: "people", tag: "Vendor", statement: "Dale Voss will do the home inspection on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };
