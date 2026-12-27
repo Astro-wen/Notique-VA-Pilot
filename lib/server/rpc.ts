@@ -2467,6 +2467,9 @@ async function recentTwin<T>(table: string, match: Record<string, unknown>): Pro
 /** The id a form made for what it sends (lib/client/tries.ts). A page from before that sends none. */
 const triedId = (v: unknown): string => (typeof v === "string" && UUID.test(v) ? v : randomUUID());
 
+/** The id that comes after this one, always the same. */
+const nextId = (id: string): string => createHash("sha256").update(id.toLowerCase()).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, "$1-$2-5$3-8$4-$5");
+
 /** The row that the first try with this id made. `match` says whose it has to be, so an id never opens the row of somebody else. */
 async function sentBefore<T>(table: string, id: string, match: Record<string, string | null>): Promise<T | null> {
   let query = db().from(table).select("*").eq("id", id);
@@ -5695,8 +5698,10 @@ export const handlers: Record<string, Handler> = {
     const details = optLongText(args.description, "Details", 2000);
     const needed = neededIn(args);
     const hour = needed ? neededTimeIn(args) : undefined;
-    const id = triedId(args.id);
-    const first = await sentBefore<Task>("tasks", id, { created_by: p.id });
+    let id = triedId(args.id);
+    let first = await sentBefore<Task>("tasks", id, { created_by: p.id });
+    // Cancelled since and sent again in the same words: it is asked for anew. The new id follows from the old one, so that a second press finds this one.
+    while (first && ["cancelled", "dismissed"].includes(first.status)) first = await sentBefore<Task>("tasks", (id = nextId(id)), { created_by: p.id });
     const twinTask = first ?? await recentTwin<Task>("tasks", { project_id: project.id, title: str(args.title, "Title", 140), created_by: p.id, status });
     const files = Array.isArray(args.files) && args.files.length ? printOf(args.files.map(String).join("\n")) : null;
     if (twinTask && (first || (twinTask.description === details && (await sameFiles(twinTask.id, files))))) {

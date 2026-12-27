@@ -499,3 +499,24 @@ test("hu2-05: a move pressed again after a lost answer says what the first one d
   await assert.rejects(move({ client_name: "Max Orr" }, grace), { status: 409 });
   await assert.rejects(move({ client_name: "Somebody" }), { status: 409 });
 });
+
+test("rb-6: a request that was cancelled is asked for anew when it is sent again, once", async () => {
+  const id = randomUUID();
+  const send = (over: Row = {}) => as(ruth, "createTask", { id, project_id: client, title: "Order a sign", description: "For the yard.", files, ...over });
+  await send();
+  await as(ruth, "cancelTask", { task_id: id });
+  const anew = await send();
+  assert.notEqual(anew.id, id);
+  assert.match(String(anew.id), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+  later("tasks");
+  assert.equal((await send()).id, anew.id);
+  const made = () => rows("tasks").filter((t) => t.title === "Order a sign").map((t) => t.status);
+  assert.deepEqual([anew.status, made()], ["received", ["cancelled", "received"]]);
+  // Cancelled once more.
+  await as(ruth, "cancelTask", { task_id: anew.id });
+  const third = await send();
+  assert.deepEqual([third.status, made()], ["received", ["cancelled", "cancelled", "received"]]);
+  // One that was delivered is still the one that was sent.
+  rows("tasks").find((t) => t.id === third.id)!.status = "delivered";
+  assert.equal((await send()).id, third.id);
+});
