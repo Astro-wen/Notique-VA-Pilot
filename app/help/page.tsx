@@ -42,7 +42,7 @@ function forUser(assistant: string | null, mail: boolean, address: string | null
   return {
     questions: [
       ["When are my notes ready?", `In a few minutes.${assistant ? ` ${assistant} checks them by 9:00 AM the next business day.` : ""}`],
-      ["Are my notes checked?", `${assistant ?? "Your assistant"} checks every note against what was said. Until then the page says "Not checked yet". After that it says "Verified${assistant ? ` by ${assistant}` : ""}".`],
+      ["Are my notes checked?", `${assistant ? `${assistant} checks every note` : "Every note is checked"} against what was said. Until then the page says "Not checked yet". After that it says "Verified${assistant ? ` by ${assistant}` : ""}".`],
       ["Why is there a request I did not send?", `It came from a conversation, or you asked ${assistant ? `${assistant} another way` : "for it another way"}. Cancel it if you do not need it.`],
       [`Does ${assistant ?? "Notique"} contact my clients?`, "Never. You send everything yourself."],
       ...(assistant ? [["How do I get an update to send to a client?", `Tap New request and ask ${assistant} to write it. You send it yourself.`] satisfies QA] : []),

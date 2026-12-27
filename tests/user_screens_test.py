@@ -777,6 +777,16 @@ def main():
         # 10. Whom she can reach, and her own details
         page.goto(f"{BASE}/help")
         page.wait_for_selector("text=Who can see what I add?")
+        page.click("text=Are my notes checked?")
+        check("Help says who checks the notes", "VA1 checks every note against what was said. Until then" in " ".join(text().split()), text())
+        ME.update(assistant=None)
+        page.reload()
+        page.click("text=Are my notes checked?")
+        page.wait_for_selector("text=Every note is checked against what was said.")
+        check("ra-4: with nobody assigned Help speaks of no assistant there", "Your assistant checks" not in text(), text())
+        ME.update(assistant="VA1")
+        page.reload()
+        page.wait_for_selector("text=Who can see what I add?")
         check("Help names nobody until the admin has", "Not happy with something?" not in text() and "How do I stop" not in text())
         S["contact"] = {"name": "Dora", "phone": "+13105550123", "email": None}
         ME.update(assistant_phone="+13105550147")
