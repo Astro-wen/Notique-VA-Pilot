@@ -12,10 +12,14 @@ export function promiseParts(promise: Pick<Fact, "statement" | "event_occurred_a
   const counts = changes.filter((c) => c.checked || c.by_user).map(({ statement, before, at, by_user, promised_at }) => ({ statement, before, at, by_user, checked: true, promised_at }));
   const parts = amountParts(promise.statement, counts, [], promise.event_occurred_at ? toLocalInput(promise.event_occurred_at, tz).slice(0, 10) : undefined);
   // "Will call Dale about the home inspection on Tuesday, January 5": the call can be on that day, and it did not move.
+  // "Will meet the roofer for the inspection on": a change that names no roofer may be of another visit.
+  const trade = /\b(?:inspector|appraiser|photographer)\b/i.test(promise.statement) ? undefined : MEETS_A_TRADE.exec(promise.statement)?.[1].toLowerCase().replace(/(?:er|ian)$/, "");
+  const another = !!trade && !counts.some((c) => `${c.before ?? ""} ${c.statement}`.toLowerCase().includes(trade));
   let front = "";
-  const sure = parts.map((p) => { const own = p.now !== undefined && CALLS_ABOUT.test(front); front += p.text; return own ? { text: p.text } : p; });
+  const sure = parts.map((p) => { const own = p.now !== undefined && (CALLS_ABOUT.test(front) || (another && !p.text.includes("$"))); front += p.text; return own ? { text: p.text } : p; });
   return sure.some((p) => p.now) ? sure : null;
 }
+const MEETS_A_TRADE = /\bwill\s+(?:also\s+)?(?:meet|let|be\s+(?:there|home|at\s+the\s+(?:house|home))\s+(?:with|for))\b[^.;]*?\b(roofer|plumber|electrician|chimney\s+sweep|exterminator|contractor|handyman)s?\b/i;
 export const CALLS_ABOUT = /\bwill\s+(?:also\s+|then\s+)?(?:call|phone|ring|text|e-?mail|message|write|ask|tell|remind|talk|speak|check|update)\b[^.]*\babout\b[^.,;]*\bon\s+$/i;
 
 /** The same with the day the promise itself had before marked as well. Its new day stands under it. */
