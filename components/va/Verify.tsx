@@ -153,6 +153,9 @@ function toDraft(f: Fact): Draft {
 /** Whether the edit form opens with all its fields: this draft has something in them. */
 const fillsMore = (d: Draft) => !!d.follow_up_date || !!d.follow_up_condition || (d.withTask && TASK_SECTIONS.includes(d.section));
 
+/** Said in the submit box while a tick or untick under earlier notes has not reached the server. */
+const TICKS_NOT_SAVED = "What you ticked under earlier notes was not saved. Submit again.";
+
 /** What the server says to a day it cannot keep. In the edit form it stands under the field. */
 const NO_DATE = "Choose a day.";
 
@@ -341,7 +344,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   useBackGuard(!!editId || summaryDraft !== null || !!adding || !!day?.value || askingOpen, () => openEdit());
   const checkQueue = useRef<Promise<unknown>>(Promise.resolve());
   const settleQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const settleFailed = useRef(false);
+  // The ticks under earlier notes that have not reached the server, by note. They stand on the screen and are sent again with the next one, and before Submit.
+  const unsentTicks = useRef(new Map<string, { on: boolean; over?: string }>());
+  const withTicks = (settles: string[]) => {
+    const waiting = unsentTicks.current;
+    return [...settles.filter((id) => !waiting.has(id)), ...Array.from(waiting).flatMap(([id, t]) => (t.on ? [id] : []))];
+  };
   const lastInput = useRef<"key" | "mouse">("mouse");
   useEffect(() => {
     const onKey = () => (lastInput.current = "key");
@@ -405,8 +413,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     checksRef.current = data.event.checks ?? {};
     for (const f of data.facts) if (isCorrectedBy(f, data.event.agent_id)) corrected.current[f.id] = f.statement;
     for (const f of data.facts) seen.current[f.id] = seenOf(f);
+    // Submitted meanwhile, so no tick can follow.
+    if (!["ready", "in_review"].includes(data.event.status)) unsentTicks.current.clear();
+    const settles = withTicks(data.event.settles ?? []);
     // The minutes of this visit are counted here already, so they are not taken once more from the server.
-    setDetail((d) => (d?.event.id === data.event.id ? { ...data, event: { ...data.event, review_ms: d.event.review_ms } } : data));
+    setDetail((d) => ({ ...data, event: { ...data.event, settles, ...(d?.event.id === data.event.id ? { review_ms: d.event.review_ms } : {}) } }));
     // Opened from an address that names nobody, or the wrong User.
     serving.current(data.event.agent_id);
     setError(null);
@@ -436,6 +447,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setBulk(null);
     setOwnSummary(false);
     setProblems({});
+    unsentTicks.current = new Map();
     unsent.current = 0;
     load();
   }, [load]);
@@ -750,7 +762,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         const ticked = settlesRef.current;
         const { settles, ...saved } = await rpc<Fact & { settles?: string[] }>("setVerdict", { fact_id: fact.id, verdict, from: before.verdict, ...(seen.current[fact.id] ?? seenOf(before)), ...extra });
         // A declined note answers nothing, so the server has unticked the note it replaced. What the VA ticked meanwhile stands.
-        if (settles) setDetail((d) => (d ? { ...d, event: { ...d.event, settles: settlesAfter(d.event.settles ?? [], ticked, settles) } } : d));
+        if (settles) setDetail((d) => (d ? { ...d, event: { ...d.event, settles: withTicks(settlesAfter(d.event.settles ?? [], ticked, settles)) } } : d));
         if (event && isCorrectedBy(saved, event.agent_id)) corrected.current[saved.id] = saved.statement;
         seen.current[saved.id] = seenOf(saved);
         // This VA's own save changed the note under an edit that was already open.
@@ -975,6 +987,27 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     );
   }
 
+  /** Sends the ticks that wait, one after another. One leaves the list only when it was saved itself and not changed meanwhile. */
+  function sendTicks(): Promise<unknown> {
+    const waiting = unsentTicks.current;
+    settleQueue.current = settleQueue.current.then(async () => {
+      let failed: string | null = null;
+      for (const [id, tick] of Array.from(waiting)) {
+        try {
+          await rpc("updateEventMeta", { event_id: eventId, tick: id, ...tick });
+          if (waiting.get(id) === tick) waiting.delete(id);
+        } catch (err) {
+          failed = (err as Error).message;
+        }
+      }
+      // Another conversation is open by now.
+      if (waiting !== unsentTicks.current) return;
+      say("settles", waiting.size ? failed : null);
+      if (failed) await load();
+    });
+    return settleQueue.current;
+  }
+
   function editSummary(from: string) {
     summaryFrom.current = from;
     setSummaryDraft(from);
@@ -1097,7 +1130,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       // Everything done here must have reached the server first. What did not says so on its own note.
       const [, , ...saved] = await Promise.all([checkQueue.current, settleQueue.current, bulkRun.current, ...Object.values(saving.current)]);
       if (saved.includes(false)) throw new Error("A decision was not saved. Check the notes and submit again.");
-      if (settleFailed.current) throw new Error("An answered question was not saved. Tick it again.");
+      if (unsentTicks.current.size) {
+        // The box was shown without them. What they cancel is looked up again, and the next press submits.
+        await lookUpCancels();
+        throw new Error(unsentTicks.current.size ? TICKS_NOT_SAVED : "What you ticked under earlier notes is saved now. Submit again.");
+      }
       // A note that was removed a moment ago must be gone before the rest is submitted.
       await commitHeld("fact:").catch(() => {
         throw new Error("The removed note could not be deleted. Try again.");
@@ -1265,12 +1302,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setCancels(null);
     let titles: string[] = [];
     try {
-      await Promise.all([settleQueue.current, bulkRun.current, ...Object.values(saving.current)]);
+      await Promise.all([unsentTicks.current.size ? sendTicks() : settleQueue.current, bulkRun.current, ...Object.values(saving.current)]);
+      if (unsentTicks.current.size) throw new Error(TICKS_NOT_SAVED);
       const ticked = settlesRef.current;
       const now = await rpc<{ titles: string[]; settles?: string[]; openItems?: OpenItem[] }>("submitCancels", { event_id: eventId });
       titles = now.titles;
       // The User may have said meanwhile that a request is still needed.
-      if (mine === lookedUp.current && now.openItems) setDetail((d) => (d ? { ...d, event: { ...d.event, settles: settlesAfter(d.event.settles ?? [], ticked, now.settles ?? []) }, openItems: now.openItems } : d));
+      if (mine === lookedUp.current && now.openItems) setDetail((d) => (d ? { ...d, event: { ...d.event, settles: withTicks(settlesAfter(d.event.settles ?? [], ticked, now.settles ?? [])) }, openItems: now.openItems } : d));
     } catch (err) {
       if (mine === lookedUp.current) say("submit", (err as Error).message);
     }
@@ -2240,19 +2278,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 onChange={(id, on) => {
                   const over = on && detail.openItems?.some((i) => i.id === id && i.kept) ? id : undefined;
                   setDetail((d) => (d ? { ...d, event: { ...d.event, settles: [...(d.event.settles ?? []).filter((x) => x !== id), ...(on ? [id] : [])] } } : d));
-                  settleQueue.current = settleQueue.current.then(() =>
-                    rpc("updateEventMeta", { event_id: eventId, tick: id, on, over }).then(
-                      () => {
-                        settleFailed.current = false;
-                        say("settles", null);
-                      },
-                      (err) => {
-                        settleFailed.current = true;
-                        say("settles", (err as Error).message);
-                        load();
-                      },
-                    ),
-                  );
+                  unsentTicks.current.set(id, { on, over });
+                  void sendTicks();
                 }}
               />
             ) : null}
