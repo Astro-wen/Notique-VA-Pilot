@@ -542,7 +542,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
             <div className={cx(canSend && "border-t border-line pt-4")}>
               {/* Under the buttons that send, it is the other way to do it. */}
-              <p className="mb-2 text-[13px] text-ink-2">{canSend ? "Send it yourself, then log it." : sendStep(first, !!data.reach.smsTo, !!data.reach.emailTo)}</p>
+              {over || how === "call" ? null : <p className="mb-2 text-[13px] text-ink-2">{canSend ? "Send it yourself, then log it." : sendStep(first, !!data.reach.smsTo, !!data.reach.emailTo)}</p>}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <CopyButton
                   label="Copy message"
