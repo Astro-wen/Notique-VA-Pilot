@@ -643,6 +643,8 @@ export interface CorrectedAway {
   also?: string[];
   /** An amount of another note than the one the request was written from. The price of another house does not count. */
   noted?: true;
+  /** Other houses that a note which stands gives this very amount. A sentence that names only them does not count. */
+  houses?: House[];
   /** It was the deadline of another promise. Only a sentence that promises this thing, with every word of it, by that day counts. */
   due?: true;
 }
@@ -743,13 +745,41 @@ function priceElsewhere(text: string, start: number, end: number, said: string):
   return housesIn(before.slice(sentenceStart(before.slice(0, -1)))).length === 1;
 }
 
+interface House {
+  number: string;
+  /** Every word of its street. */
+  words: string[];
+}
+/** The houses a sentence names with their number, "12 Fern Street", each with all the words of its street. */
+const numbered = (text: string): House[] => housesIn(text).flatMap((h) => {
+  const words = h.number && new RegExp(`(?<!\\d)${h.number}\\s+((?:\\p{Lu}[\\p{L}'\u2019-]*\\s*)+)`, "u").exec(text.slice(0, h.end))?.[1].trim().split(/\s+/).filter((w) => !new RegExp(`^${STREET}$`).test(w));
+  return words && words.length ? [{ number: h.number as string, words }] : [];
+});
+/** The houses that other notes give this amount, each note one house and no other amount: "The list price of 12 Fern Street is $629,000". None of them is a house of the change itself, and a change that names no house has none. */
+export function sameElsewhere(c: CorrectedAway, notes: string[]): House[] {
+  const own = numbered(c.said);
+  if (typeof c.was !== "number" || !own.length) return [];
+  return notes.flatMap((n) => {
+    const [house, second] = numbered(n);
+    const all = amounts(n);
+    return house && !second && all.size === 1 && all.has(c.was as number) && !own.some((h) => h.number === house.number || h.words.some((w) => house.words.includes(w))) ? [house] : [];
+  });
+}
+/** Whether the sentence around an amount names only such a house, and no word of the street the change is about. */
+function atOneOf(text: string, at: number, c: CorrectedAway): boolean {
+  if (!c.houses?.length) return false;
+  const sentence = sentenceAt(text, at);
+  const [here, any] = [numbered(sentence), housesIn(sentence)];
+  return here.length > 0 && here.length === any.length && here.every((h) => c.houses!.some((x) => x.number === h.number && x.words.some((w) => h.words.includes(w)))) && !numbered(c.said).some((h) => h.words.some((w) => new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, "u").test(sentence)));
+}
+
 /** Whether a text itself says that this amount is the older one. */
 const leftIn = (text: string, at: number) => [...text.matchAll(LEFT_AMOUNT)].some((m) => at > m.index && at < m.index + m[0].length);
 
 /** Those of them that a text still holds. is: as the text writes it. */
 export function stillThere(text: string, away: CorrectedAway[] | undefined): (CorrectedAway & { is: string })[] {
   return (away ?? []).flatMap((c) => {
-    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !leftIn(text, m.index) && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
+    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !leftIn(text, m.index) && !atOneOf(text, m.index, c) && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
     return found ? [{ ...c, is: found }] : [];
   });
 }

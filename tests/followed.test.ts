@@ -5470,6 +5470,20 @@ stillDay("ed2-11: a promise moved by hand has one day where the hour stood in fr
   }
 });
 
+stillDay("ed2-5: the price a note gives another house is right in a draft about that house", async () => {
+  const say = (section: string, statement: string): Row => ({ section, tag: "Decision", statement });
+  const [bend, fern] = [say("decisions", "The list price of 418 Larkspur Bend is $629,000."), say("decisions", "The list price of 12 Fern Street is $629,000.")];
+  const over = async (notes: Row[], body: string, now = "The list price of 418 Larkspur Bend is $625,000.") => {
+    await movedIn(notes, [[notes[0], now]], "Write the email about the $629,000 list price");
+    return (await toldOf(tables.tasks[0].id, body)).length;
+  };
+  for (const body of ["List price of 12 Fern Street: $629,000.", "The list price of 12 Fern Street is $629,000.", "We ask $629,000 for 12 Fern Street."]) assert.deepEqual([await over([bend, fern], body), await over([bend], "The list price is $629,000. " + body)], [0, 1], body);
+  for (const body of ["List price of 418 Larkspur Bend: $629,000.", "The list price is $629,000.", "The Larkspur home near 12 Fern Street lists at $629,000.", "12 Fern Street and 418 Larkspur Bend list at $629,000.", "We ask $629,000 for 7 Oak Street."]) assert.equal(await over([bend, fern], body), 1, body);
+  // A note that names no house may speak of this very one.
+  const plain = say("decisions", "The list price is $629,000.");
+  assert.equal(await over([plain, fern], "We ask $629,000 for 12 Fern Street.", "The list price is $625,000."), 1);
+});
+
 stillDay("ed2-3: one day for one inspection, also where the newer note names the day it moved from", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const be: Row = { section: "next_steps", tag: "User", statement: "Diane will be at 62 Quarry Lane for the home inspection on Tuesday, January 5 at 9 AM." };
