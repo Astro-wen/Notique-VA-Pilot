@@ -195,6 +195,12 @@ test("rd3-3: a number the talk takes back is not written into the note, the VA l
   for (const lines of [["The inspector is Paul Reyes, 206-555-0190."], [N], [`${N}.`, "Thanks, I will call him on Monday."], [`${N}. He is very good.`, "Great.", "The house needs a new roof."], [`${N}, call him after five.`], ["Is that Ken's number?", "a"].reverse().map((l) => (l === "a" ? `${N}.` : "When can he come?"))]) assert.equal(left(...lines), "Phone 206-555-0190.", lines.join(" / "));
 });
 
+test("rd3-5: a number somebody gave the User is not the User's own", () => {
+  const left = (text: string) => numbersLeftOut([{ subject: "Paul Reyes", statement: "Paul Reyes is the inspector.", lineIdx: [0] }], [{ speaker: "Harold Quist", text }], ["Paul Reyes is the inspector."], "Harold Quist").get(0);
+  for (const text of ["Paul Reyes does my inspections, 206-555-0190.", "Paul Reyes gave me this number, 206-555-0190.", "Paul Reyes called me from a new cell, 206-555-0190.", "Paul sent me the new number, it is 206-555-0190."]) assert.equal(left(text), null, text);
+  for (const text of ["My number is 206-555-0190, Paul Reyes has it too.", "Paul Reyes can call me any time at 206-555-0190.", "I gave Paul Reyes my new cell, 206-555-0190.", "Paul Reyes called my cell, 206-555-0190.", "Paul told me you lost my number, it is 206-555-0190."]) assert.equal(left(text), undefined, text);
+});
+
 test("ec2-2: the later day stands in the sentence as a person writes it", () => {
   const { write } = laterDays(["Not this Friday, that's New Year's Day. Next Friday at one?"], "2026-12-26");
   for (const [text, want] of [

@@ -320,6 +320,8 @@ function ownNumber(before: string, after: string): boolean {
   if (/^[),\s]*(?:and\s+)?ask\s+for\b/i.test(after)) return false;
   if (MY_OWN.test(before)) return true;
   const m = /^([^]*)(?<!\p{L})(?:my|me)(?!\p{L})([^]*)$/iu.exec(before);
+  // "Paul Reyes gave me this number,", "Paul Reyes does my inspections,": it is Paul's.
+  if (m && /(?<!\p{L})\p{Lu}[\p{L}'’-]+\s+(?:does|gave|sent|texted|told|called)\s+$/u.test(m[1])) return false;
   // "My cell, for Mark, is".
   const between = m?.[2].replace(/,\s*for\s+\p{Lu}[\p{L}'’-]+\s*,/gu, " ") ?? "";
   return !!m && !/\p{Lu}[\p{L}'’-]*,?\s+(?:is|was)\s+$/u.test(m[1].replace(/^\W*(?:This|That|Here|It)\s/, "")) && !PARTY.test(between) && !SOMEBODY.test(between) && ![...between.matchAll(/(?<![\p{L}\d])\p{Lu}[\p{L}-]*/gu)].some((w) => !/^(?:I|It|WhatsApp|[AP]M)$/.test(w[0]) && !THING.test(w[0]));
