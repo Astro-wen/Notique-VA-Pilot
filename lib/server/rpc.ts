@@ -4556,8 +4556,8 @@ export const handlers: Record<string, Handler> = {
   async moveEvent(ctx, args): Promise<{ project_id: string; client_name: string }> {
     const p = me(ctx);
     const event = await loadEvent(p, args.event_id);
-    // Pressed again after a lost answer: it is there already. A new client has no id in the window, so the record of the move says it.
-    const there = args.project_id === event.project_id || (!args.project_id && (await movedTo(p, event.id)) === event.project_id) ? (q(await db().from("projects").select("id,client_name").eq("id", event.project_id).single()) as Pick<Project, "id" | "client_name">) : null;
+    // Pressed again after a lost answer: this person moved it there already, as the record of the move says.
+    const there = (!args.project_id || args.project_id === event.project_id) && (await movedTo(p, event.id)) === event.project_id ? (q(await db().from("projects").select("id,client_name").eq("id", event.project_id).single()) as Pick<Project, "id" | "client_name">) : null;
     if (there && (args.project_id || there.client_name === String(args.client_name ?? "").trim())) return { project_id: there.id, client_name: there.client_name };
     const ask = p.role === "agent" ? `Ask ${await assistantOf(event, "Notique")} to move it.` : "";
     // One the VA has verified goes back to the VA, who checks it again where it belongs.
