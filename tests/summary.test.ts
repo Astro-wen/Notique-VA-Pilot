@@ -243,6 +243,14 @@ test("ra-2: two things with the same kind of amount are not both struck", () => 
   assert.deepEqual(now("The condo is listed at $500,000.", condo, fact("Margaret will email the $500,000 list price.")), [["$500,000 > $520,000"], false]);
 });
 
+test("a struck day that another thing takes its day from has the line", () => {
+  const inspection = fact(`The home inspection is on ${J6} at 10 AM.`, `The home inspection is on ${J4} at 10 AM.`);
+  const appraisal = fact(`The appraisal of 31 Alder Lane is set for ${J4} at 2 PM.`);
+  const said = (rest: string) => now(`The home inspection is ${J4} at 10 AM${rest}`, inspection, appraisal);
+  for (const rest of [", and the appraisal is the same day at 2 PM.", ". Ruth will send the code by that day.", ". The appraisal is the day after."]) assert.deepEqual(said(rest), [[`${J4} > ${J6}`], true], rest);
+  for (const rest of [" with Abe Lowe.", ". Photos are Friday, January 15, and Tom comes that day."]) assert.deepEqual(said(rest), [[`${J4} > ${J6}`], false], rest);
+});
+
 test("es2-1: what is struck in the note is not said any more", () => {
   const WAS = "27 Fernwood Lane is to be listed at $640,000.";
   const fixed = fact(WAS.replace("640", "645"), WAS);

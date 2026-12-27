@@ -116,6 +116,9 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
   return whereNamed(text, c).map((p) => ({ start: p.start, end: p.end, about: about(p) }));
 }
 
+/** Whether words of a text take their day from this place: "the appraisal is the same day". Behind another date they mean that one. */
+const sameDay = (text: string, p: Place) => /\bsame\s+day\s+as\b/i.test(text) || /\b(?:same\s+(?:day|date|morning|afternoon|evening)|that\s+(?:day|morning|afternoon|evening)|the\s+(?:next|following)\s+day|(?:the|a)\s+day\s+(?:before|after|earlier|later))\b/i.test(text.slice(p.end).split(new RegExp(`\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d`))[0]);
+
 type Reworded = Pick<Fact, "id" | "event_id" | "statement" | "verdict" | "corrected_from" | "summary_newer">;
 
 /** The words of a sentence without what a correction took out of it. */
@@ -155,6 +158,7 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
       // What the summary itself calls the older one is right as it stands, and so is what it surely says of another note.
       const places = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start)) && !(p.about === "other" && ofAnother(p)));
       if (places.length ? !places.every(sure) : !named.length && (typeof c.was === "number" ? numbers(summary).some((x) => same((c.was as number) / 100, x)) : mayMean(summary, c.was, read))) older = true;
+      if (typeof c.was === "string" && places.some((p) => sure(p) && sameDay(summary, p))) older = true;
       for (const p of places.filter(sure)) if (!marks.some((m) => m.start < p.end && p.start < m.end)) marks.push({ start: p.start, end: p.end, now: c.now as string });
     }
   }
