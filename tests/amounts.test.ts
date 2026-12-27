@@ -69,6 +69,16 @@ test("hd2-2: a small amount typed without its sign was not taken out", () => {
   assert.deepEqual(away("The rent is $1,200.", "The house has 1200 sq ft."), [[120000, null]]);
 });
 
+test("re-8: a price typed as $1.2 mil is a million", () => {
+  const LIST = "The list price is $1.1 million.";
+  for (const typed of ["$1.2 mil", "$1.2mil", "$1.2 mill", "$1.2 mm", "$1.2 MM", "$1.2 Mil", "$1.2M", "$1.2 million"]) {
+    assert.deepEqual(correctedAway(LIST, `The list price is ${typed}.`, "2026-12-26").map((c) => [c.was, c.now]), [[110000000, typed]], typed);
+    assert.deepEqual(correctedAway(`The list price is ${typed}.`, "The list price is $1,200,000.", "2026-12-26"), [], typed);
+  }
+  // A mill is no unit.
+  assert.deepEqual(correctedAway("The $400,000 mill house is gone.", "The $420,000 mill house is gone.", "2026-12-26").map((c) => c.now), ["$420,000"]);
+});
+
 test("a match that is not certain marks nothing", () => {
   const same = (text: string, ...changes: ChangedSince[]) => assert.equal(read(text, ...changes), text);
   // Two amounts differ, or none.

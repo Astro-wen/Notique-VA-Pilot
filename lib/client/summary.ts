@@ -8,9 +8,9 @@ import { thingsIn } from "./years";
 
 type Note = Pick<Fact, "statement" | "ai_statement"> & { section: string; verdict: string } & Partial<Pick<Fact, "follow_up_date" | "day_was">>;
 
-const NUMBER = /\d[\d,]*(?:\.\d+)?(?:\s?(?:million|thousand|k|m)\b)?/gi;
+const NUMBER = /\d[\d,]*(?:\.\d+)?(?:\s?(?:million|thousand|mill?|mm|k|m)\b)?/gi;
 /** What the numbers of a text are worth, also without the sign: "660", "1.2 million". */
-const numbers = (text: string) => [...text.matchAll(NUMBER)].map((m) => parseFloat(m[0].replace(/,/g, "")) * (/m(?:illion)?$/i.test(m[0]) ? 1e6 : /(?:k|thousand)$/i.test(m[0]) ? 1e3 : 1));
+const numbers = (text: string) => [...text.matchAll(NUMBER)].map((m) => parseFloat(m[0].replace(/,/g, "")) * (/m(?:ill?(?:ion)?|m)?$/i.test(m[0]) ? 1e6 : /(?:k|thousand)$/i.test(m[0]) ? 1e3 : 1));
 const same = (a: number, b: number) => [a, a * 1000, a / 1000].some((x) => Math.abs(x - b) < 0.01);
 
 /** What the summary itself calls the older one: "moved from January 5 to January 7", "instead of $610,000". */

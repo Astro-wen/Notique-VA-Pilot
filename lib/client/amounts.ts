@@ -6,12 +6,12 @@ import { bareAmounts, saidDays } from "./figures";
 import { olderDayMarks } from "./otherDay";
 import { bareYears, ownThings, thingsIn } from "./years";
 
-/** $615,000   $1.2 million   $615K */
-const AMOUNT = /\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:million|thousand)\b|\s?[kKmM]\b)?/g;
+/** $615,000   $1.2 million   $615K   $1.2 mil */
+const AMOUNT = /\$\s?\d{1,3}(?:\.\d+)?\s?(?:[mM]ill?|[mM]{2})\b|\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:million|thousand)\b|\s?[kKmM]\b)?/g;
 
 /** The same number for "$615,000" and "$615K". */
 function worth(amount: string): number {
-  const times = /m(?:illion)?$/i.test(amount) ? 1e6 : /(?:k|thousand)$/i.test(amount) ? 1e3 : 1;
+  const times = /m(?:ill?(?:ion)?|m)?$/i.test(amount) ? 1e6 : /(?:k|thousand)$/i.test(amount) ? 1e3 : 1;
   return Math.round(parseFloat(amount.replace(/[$,\s]/g, "")) * times * 100);
 }
 
@@ -69,7 +69,6 @@ const TYPED = new RegExp(`${AMOUNT.source}|\\b\\d{1,3}(?:,\\d{3})+\\b|\\b\\d+\\s
 
 /** What the User types on a phone, "1.3M", "1.3 mil", "640 thousand" and "640000", is worth. It only tells that an amount was not taken out. */
 const typedShort = (text: string) => [...text.matchAll(/(?<![\d.,])(\d+(?:\.\d+)?)\s?(mm?|mil|million|k|thousand)\b|(?<![\d.,$])(\d{5,})\b(?![.,]\d)/gi)].map((m) => Math.round(parseFloat(m[1] ?? m[3]) * (!m[2] ? 1 : /^m/i.test(m[2]) ? 1e6 : 1e3) * 100));
-
 /** A number of three or four digits without a sign: "a 5000 credit", "450 a month". A house or unit number, a part of a telephone number, a year behind "in" and a measure are none. */
 const SMALL = /(?<![\d.,$#/:-]|\d\s|\b(?:unit|apt\.?|suite|number|no\.)\s)(?<!\b(?:in|since|from|until|built|year)\s(?=(?:19|20)\d\d\b))\d{3,4}\b(?![.,/:-]?\d|\s\d|%|\s?(?:sq|square|feet|foot|ft|acres?|miles?|percent|homes|houses|units|people)\b|\s+(?:[NSEW]{1,2}\.?\s+)?(?:\p{Lu}\p{Ll}|\d+(?:st|nd|rd|th)\b))/gu;
 /** What was typed anew in the place of an amount. A number that stood there before is nothing new. */
