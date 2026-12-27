@@ -5088,6 +5088,16 @@ stillDay("eo-o2: a day that stood only in a note about a person is told once a d
   assert.deepEqual((await ticketOf(va, tables.tasks[0].id)).changed_since, []);
 });
 
+stillDay("eo-o3: a note about a person that still says the older day keeps no line away, and one about another thing keeps its day", async () => {
+  const DALE: Row = { section: "people", tag: "Vendor", subject: "Dale Voss", statement: "Dale Voss from Keystone Home Inspections will inspect 9 Elm Way on Tuesday, January 5 at 9 AM." };
+  const GRACE: Row = { section: "people", tag: "Vendor", subject: "Grace Lee", statement: "Grace Lee will do the appraisal on Tuesday, January 5." };
+  const now = "The home inspection is on Friday, January 8 at 2 PM.";
+  const [line, said] = ["Home inspection: Tuesday, January 5 at 9 AM.", [["Tuesday, January 5", "Friday, January 8"]]];
+  assert.deepEqual(await (await movedIn([CHECKUP, DALE], [[CHECKUP, now]]))(line), said);
+  const told = await movedIn([CHECKUP, DALE, GRACE], [[CHECKUP, now]]);
+  assert.deepEqual([await told(line), await told("The appraisal is on Tuesday, January 5.")], [said, []]);
+});
+
 const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };
 stillDay("f25: a promise made anew with another day for the thing it is for strikes the old one in the instruction and names it in the draft", async () => {
   const first = await add(user, "First call", "text_upload", [CHECKLIST]);

@@ -3007,13 +3007,15 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     const come = saidDays(c.by?.statement ?? "", today) ?? [];
     const thing = [...[c.by?.before, ...(c.by?.earlier ?? []), ...(c.by ? [] : [c.said])].map((x) => thingOf(x ?? "", day, today)), come.length === 1 ? thingOf(c.by!.statement, come[0].day, today) : null].find((x) => x?.word) ?? null;
     if (!thing) return null;
-    const theirs = on.map((n) => {
+    const theirs = on.flatMap((n) => {
       // Of a promise moved by hand, the sentence with the day it has now.
       const said = moved.find((m) => m.note === n.id && m.to === day)?.now ?? n.statement;
       const x = thingOf(said, day, n.created_at.slice(0, 10));
-      if (x?.word && !x.loose) return otherThing(thing, x) ? [...wordsOf(x), ...(/\bwill\s+call\b/i.test(said) ? ["call"] : [])] : null;
-      return (x?.loose || n.section === "next_steps") && saysNothingOf(thing, said) ? thingsIn(said) : null;
+      const other = x?.word && !x.loose ? (otherThing(thing, x) ? [...wordsOf(x), ...(/\bwill\s+call\b/i.test(said) ? ["call"] : [])] : null) : (x?.loose || n.section === "next_steps") && saysNothingOf(thing, said) ? thingsIn(said) : null;
+      // Who somebody is stays as it was said when the day moves. Only one that certainly speaks of another thing keeps the day.
+      return other || n.section !== "people" ? [other] : [];
     });
+    if (theirs.length === 0) return {};
     return theirs.every((x) => x) ? { of: wordsOf(thing), but: theirs.flatMap((x) => x!), also: alsoOf(thing) } : null;
   };
   const corrected = away
