@@ -899,7 +899,7 @@ export function plainly(text: string, first: string | null | undefined): string 
     .replace(/\brequest\s+and\s+facts\b/g, "request and the notes")
     .replace(/\b(un)?verified[\s_]+facts\b/gi, (_, un?: string) => (un ? "unverified notes" : "notes"))
     .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+(?:the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)|[^.;,\\d]{0,60}\\bin\\s+the\\s+${NOTES}\\b${NOT_HERS})\\b[^.;,]*`, "gi"), "")
-    .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b${NOT_HERS}(?:\\s+(?:known|given|provided|available|yet|so\\s+far)(?=\\s+(?:yet|so\\s+far)\\b|\\s*(?:[.;,)]|$)))*`, "gi"), "not known yet")
+    .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b${NOT_HERS}(?:\\s+(?:known|given|provided|available|yet|so\\s+far)(?=\\s+(?:yet|so\\s+far)\\b|(?:\\s+(?:known|given|provided|available))?\\s*(?:[.;,)]|$)))*`, "gi"), "not known yet")
     .replace(/\bbut\s+not\s+known\s+yet\b/gi, "but not in the notes")
     // "Confirm which home it is for; the notes do not state it": the half in front says it all.
     .replace(new RegExp(`(^|[.;]\\s+|\\(|:\\s+)the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)\\s+(?:say|give|state|name|include|mention|show|list|tell)\\s+(?:it|one|them)(?:\\s+yet)?(?=\\s*(?:([.;,)])|$))([.;](?=\\s|$))?`, "gi"), (_, lead: string, end = "", stop = "") => (/^[.;]/.test(lead) && end !== "," ? (lead[0] === "." || !end ? "." : end) : `${lead}${/[(:;]/.test(lead) ? "not" : "Not"} known yet${stop}`))

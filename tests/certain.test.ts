@@ -243,6 +243,7 @@ test("va13j-10: words behind what is not known yet go with it", () => {
   for (const [text, want] of [
     ["The mason's full name, which Adele fills in (not in the facts known so far).", "The mason's full name, which Adele fills in (not known yet)."],
     ["The rooms are not in the notes yet; placeholders are in the draft.", "The rooms are not known yet; placeholders are in the draft."],
+    ["The price is not in the facts yet known.", "The price is not known yet."],
     ["The roof year is not in the facts given, so ask.", "The roof year is not known yet, so ask."],
     ["The fee is not in the notes and must be read.", "The fee is not known yet and must be read."],
   ]) assert.equal(plainly(text, "Adele"), want);
