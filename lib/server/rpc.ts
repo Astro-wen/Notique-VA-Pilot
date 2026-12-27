@@ -5241,8 +5241,14 @@ export const handlers: Record<string, Handler> = {
     const moved = day !== undefined && day !== held && !args.remove;
     const verdict = args.remove ? "declined" : moved || statement !== fact.statement ? "edited" : "approved";
     // One write, so nothing is half saved. The database allows it on a submitted conversation because a note left for the User is decided.
-    const saved = await db().from("facts").update({ verdict, statement, verified_by: p.id, verified_at: new Date().toISOString(), resolved_at: null, ...(moved ? { follow_up_date: day } : {}) }).eq("id", fact.id).eq("verdict", "insufficient").eq("statement", fact.statement).not("resolved_at", "is", null).select("id");
-    if ((wrote(saved) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
+    const put = async (label: { tag?: null }) => {
+      const saved = await db().from("facts").update({ verdict, statement, ...label, verified_by: p.id, verified_at: new Date().toISOString(), resolved_at: null, ...(moved ? { follow_up_date: day } : {}) }).eq("id", fact.id).eq("verdict", "insufficient").eq("statement", fact.statement).not("resolved_at", "is", null).select("id");
+      if ((wrote(saved) as { id: string }[]).length === 0) throw new RpcError(NOTE_CHANGED, 409);
+    };
+    // How firm a criterion is was said of the words before these, so the label goes with them. The database keeps the label
+    // of a submitted conversation, so for this one write it is open.
+    if (fact.section === "needs" && fact.tag && verdict !== "declined" && statement !== fact.statement) await whileOpen([event.id], () => put({ tag: null }));
+    else await put({});
     const settled = { verdict, statement, before_statement: fact.statement };
     if (moved) await audit(p, "fact.day", "fact", fact.id, { day, before: fact.follow_up_date ?? null, only: false, same: false });
     if (verdict === "declined") {
@@ -5255,9 +5261,9 @@ export const handlers: Record<string, Handler> = {
     // It counts like a note approved at submit: what it replaces is closed, and its work is suggested once.
     const over = await earlierNotes([fact]);
     const closed = over.length ? (wrote(await db().from("facts").update({ resolved_at: new Date().toISOString() }).in("id", over).is("resolved_at", null).select("id")) as { id: string }[]) : [];
-    const put = closed.length ? (wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", closed.map((f) => f.id)).eq("status", "suggested").select("id")) as { id: string }[]) : [];
+    const off = closed.length ? (wrote(await db().from("tasks").update({ status: "dismissed" }).in("origin_fact_id", closed.map((f) => f.id)).eq("status", "suggested").select("id")) as { id: string }[]) : [];
     // What this closed is kept with it, so that it stands again when the conversation is opened again, moved or deleted.
-    await audit(p, "fact.settle", "fact", fact.id, { ...settled, resolved: closed.map((f) => f.id), dismissed: put.map((t) => t.id) });
+    await audit(p, "fact.settle", "fact", fact.id, { ...settled, resolved: closed.map((f) => f.id), dismissed: off.map((t) => t.id) });
     if (fact.suggested_task && TASK_SECTIONS.includes(fact.section) && (await ticketedNotes([fact], await ticketsOf(fact.project_id, [fact.id]))).length === 0) {
       const task = fact.suggested_task as SuggestedTask;
       const made = await db().from("tasks").insert({ project_id: fact.project_id, agent_id: event.agent_id, title: task.title, description: task.description || statement, category: task.category || "Research", est_minutes: task.est_minutes ?? null, status: "suggested", origin_fact_id: fact.id, origin_event_id: fact.event_id, created_by: p.id }).select("id").single();
