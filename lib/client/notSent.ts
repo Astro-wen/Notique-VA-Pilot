@@ -83,11 +83,12 @@ export function onItsWay(id: string): () => void {
   let end = () => {};
   const ended = new Promise<void>((resolve) => (end = resolve));
   // The browser lets go of it when the page goes away.
-  void navigator.locks?.request(LOCK + id, () => ended).catch(() => {});
+  const held = Promise.resolve(navigator.locks?.request(LOCK + id, () => ended)).catch(() => {});
   return () => {
     going.delete(id);
     end();
-    window.dispatchEvent(new Event(CHANGED));
+    // Until the browser let go of it, this page would still find it on its way.
+    void held.then(() => window.dispatchEvent(new Event(CHANGED)));
   };
 }
 
@@ -105,7 +106,9 @@ export async function notArrived(user: string, use = LIVE): Promise<NotSent[]> {
   for (const mark of marks) {
     if (going.has(mark.id) || others.includes(mark.id)) continue;
     let left = mark.left;
-    if (mark.asked) {
+    // One that was never uploaded cannot be there.
+    const maybe = () => !!mark.asked && left.some((l) => l.path);
+    if (maybe()) {
       const paths = left.flatMap((l) => (l.path ? [l.path] : []));
       const here = await use.rpc({ paths, task: mark.task }).catch(() => null);
       if (!here) continue;
@@ -118,7 +121,7 @@ export async function notArrived(user: string, use = LIVE): Promise<NotSent[]> {
     if (!left.length) dropNotSent(mark.id);
     else if (left.length < mark.left.length) keepNotSent({ ...mark, left });
     // The last call may still be at work on the server.
-    if (left.length && (!mark.asked || Date.now() - mark.asked > SEND_MS)) told.push({ ...mark, left });
+    if (left.length && (!maybe() || Date.now() - mark.asked! > SEND_MS)) told.push({ ...mark, left });
   }
   return told;
 }

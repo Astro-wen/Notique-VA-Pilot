@@ -64,7 +64,12 @@ test("hu3-02: nothing is told while it is on its way from this page, and it is o
   const end = onItsWay("m");
   keepNotSent(mark());
   assert.deepEqual(await notArrived("u", server()), []);
+  let heard = 0;
+  window.addEventListener("notique:not-sent", () => (heard += 1));
   end();
+  // The page looks again once the browser let go of it.
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(heard, 1);
   assert.equal((await notArrived("u", server())).length, 1);
 });
 
@@ -89,6 +94,11 @@ test("hu3-02: files of a client arrive one by one, a conversation as a whole", a
   const use = server({ paths: ["u/p/1"] });
   assert.deepEqual(names(await notArrived("u", use)), [["2.jpg", "3.jpg"]]);
   assert.deepEqual(marksOf("u").map((m) => [m.id, m.left.length]), [["files", 2]]);
+});
+
+test("hu3-02: of two photos the first arrived and the second never left, which is certain at once", async () => {
+  keepNotSent(mark({ kind: "files", left: [{ name: "b.jpg" }], asked: Date.now() }));
+  assert.deepEqual(names(await notArrived("u", server("down"))), [["b.jpg"]]);
 });
 
 test("hu3-02: once the request for several clients is there, the request itself says what is missing", async () => {
