@@ -1114,6 +1114,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : null}
               </div>
             ) : null}
+            {task.status === "waiting" ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-ink">{first} has not answered your question yet.</p> : null}
             {outdated ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-ink">The request changed after this draft was written.</p> : null}
             {(fromDraft ? draftFile?.old ?? [] : []).map((o) => (
               <p key={o} className="rounded-lg bg-warn-soft px-3 py-2 text-ink">{o}</p>
