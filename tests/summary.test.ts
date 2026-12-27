@@ -288,6 +288,19 @@ test("ed3-2, ra3-2 (R36): an amount or a day of another thing is not struck, and
   ]) assert.deepEqual(now(summary, fact(before!.replace(was!, is!), before), ...(other ? [fact(other)] : [])), [[`${was} > ${is}`], false], summary);
 });
 
+test("ra3-3 (R36): one day behind two things to do is struck for neither, whichever moved", () => {
+  const promise = (what: string, to: string = J4) => fact(`Walter will ${what} by ${to}.`, to === J4 ? undefined : `Walter will ${what} by ${J4}.`);
+  for (const [a, b] of [["send comps", "call the lender"], ["send the net sheet", "call Dale"], ["email the net sheet", "schedule photos"]])
+    for (const said of [`Walter will ${a} and ${b} by ${J4}.`, `Walter will ${b} and ${a} by ${J4}.`, `Walter will ${a}, then ${b} by ${J4}.`, `Walter promised to ${a} and ${b} by ${J4}.`])
+      for (const notes of [[promise(a, J6), promise(b)], [promise(a), promise(b, J6)], [promise(a, J6)], [promise(b, J6)]]) assert.deepEqual(now(said, ...notes), LINE, said);
+  // The other way: a note that says both, a day of its own for each, and a part of its own behind "and".
+  const both = "send comps and call the lender";
+  assert.deepEqual(now(`Walter will ${both} by ${J4}.`, promise(both, J6)), [[`${J4} > ${J6}`], false]);
+  assert.deepEqual(now(`Walter will send comps by ${J5} and call the lender by ${J4}.`, promise("call the lender", J6)), [[`${J4} > ${J6}`], false]);
+  assert.deepEqual(now(`Walter will send comps by ${J4} and call the lender.`, promise("send comps", J6)), [[`${J4} > ${J6}`], false]);
+  assert.deepEqual(now(`They want to sell the condo, and the inspection is on ${J4}.`, fact(`The inspection is on ${J6}.`, `The inspection is on ${J4}.`)), [[`${J4} > ${J6}`], false]);
+});
+
 test("a struck day that another thing takes its day from has the line", () => {
   const inspection = fact(`The home inspection is on ${J6} at 10 AM.`, `The home inspection is on ${J4} at 10 AM.`);
   const appraisal = fact(`The appraisal of 31 Alder Lane is set for ${J4} at 2 PM.`);

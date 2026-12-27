@@ -101,6 +101,15 @@ function forTwo(front: string, before: string): boolean {
   const [a, b, mine] = [both[1], both[3], before].map(thingsIn);
   return a.length > 0 && b.length > 0 && !(a.some((w) => !b.includes(w) && mine.includes(w)) && b.some((w) => !a.includes(w) && mine.includes(w)));
 }
+/** One day behind two things to do: "Walter will send comps and call the lender by". Who closes on a day does only that on it, and "and booked the inspection for" tells of something else. */
+const TWO_TO_DO = /\b(?:will|can|should|must|has\s+to|have\s+to|needs?\s+to|wants?\s+to|to|\p{Lu}[\p{L}-]*\s+(?=\p{Ll}+s\s))\s*([^;]*?),?\s+(?:and|then|&)\s+((?:then\s+|also\s+)?(?!(?:the|an?|his|her|their|its|our|two|three|four|five|clos\p{L}*|\p{L}+ed)\s)\p{Ll}[^;,]*?)\s+(?:(?:on|by|for|before|until)\s+)?$/u;
+/** Whether the words in front of a day give it to two things to do, and the corrected sentence does not say both. In doubt it does. */
+function twoToDo(front: string, before: string): boolean {
+  const both = TWO_TO_DO.exec(front.split(new RegExp(`[.;!?]\\s|\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d{1,2}\\b`)).at(-1)!);
+  // What has a verb of its own behind it is a part of its own: "and inspectors will come on".
+  if (!both || /\b(?:is|are|was|were|will|has|have|had|can)\b/.test(both[2])) return false;
+  return !both.slice(1).every((part) => (part.match(/\p{L}{4,}/gu) ?? []).every((w) => before.toLowerCase().includes(w.toLowerCase())));
+}
 /** "After the inspection Colleen will send the net sheet on": the inspection only says when. */
 const onlyWhen = (front: string, word: string) => new RegExp(`\\b(?:after|before|following|once)\\s+(?:\\p{L}+\\s+){0,3}?${word}(?!\\p{L})`, "iu").test(front);
 
@@ -118,6 +127,7 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
       const thing = (words: string) => thingOf(closing(words), c.was as string, read);
       const [mine, theirs] = [thing(before), thing(text)];
       if (!mine?.word || !theirs?.word) return "unsure";
+      if (twoToDo(text.slice(0, p.start), before)) return "shared";
       const part = partAround(text, p.start, p.end);
       // Of a sentence with several parts the one the day stands in says whose it is: "After the inspection, Colleen will send the net sheet on".
       const from = [...text.slice(0, p.start).matchAll(/[,;]\s|\b(?:and|but|while)\s/g)].at(-1);
