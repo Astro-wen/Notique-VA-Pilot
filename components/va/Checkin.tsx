@@ -19,8 +19,8 @@ const GROUPS: CheckinItem["kind"][][] = [["waiting", "confirm"], ["suggested"], 
 const FIRST = 5;
 /** The same for what came back. It stands on top, so it stays short. */
 const NEWS = 3;
-/* The message being written survives a look at a ticket and back. It is kept per user, for the day. */
-const draftKey = (agentId: string) => `notique.checkin.${agentId}`;
+/* The message being written survives a look at a ticket and back. It is kept for the VA who writes it, per user, for the day. */
+const draftKey = (vaId: string, agentId: string) => `notique.checkin.${vaId}.${agentId}`;
 const today = () => new Date().toDateString();
 /** The words are kept once the VA has changed them or said how they go. Without them the message follows what it asks. */
 interface Draft {
@@ -33,19 +33,19 @@ interface Draft {
   /** What those words ask, as the VA took them up. */
   took?: CheckinItem[] | null;
 }
-function readDraft(agentId: string): Draft | null {
+function readDraft(vaId: string, agentId: string): Draft | null {
   try {
-    const raw = window.sessionStorage.getItem(draftKey(agentId));
+    const raw = window.sessionStorage.getItem(draftKey(vaId, agentId));
     const kept = raw ? (JSON.parse(raw) as { day?: string; text?: unknown; asks?: unknown; how?: unknown; tried?: Try | null; took?: unknown }) : null;
     return kept && kept.day === today() ? { text: typeof kept.text === "string" ? kept.text : null, asks: Array.isArray(kept.asks) ? kept.asks.filter((k) => typeof k === "string") : null, how: typeof kept.how === "string" ? kept.how : null, tried: kept.tried ?? null, took: Array.isArray(kept.took) ? kept.took.filter((it) => typeof it?.id === "string" && typeof it.title === "string") : null } : null;
   } catch {
     return null;
   }
 }
-function keepDraft(agentId: string, value: Draft | null) {
+function keepDraft(vaId: string, agentId: string, value: Draft | null) {
   try {
-    if (value) window.sessionStorage.setItem(draftKey(agentId), JSON.stringify({ day: today(), ...value }));
-    else window.sessionStorage.removeItem(draftKey(agentId));
+    if (value) window.sessionStorage.setItem(draftKey(vaId, agentId), JSON.stringify({ day: today(), ...value }));
+    else window.sessionStorage.removeItem(draftKey(vaId, agentId));
   } catch {
     /* Storage is off. The message still lives on this screen. */
   }
@@ -111,6 +111,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const area = useRef<HTMLDivElement>(null);
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
+  const vaId = me?.profile.id ?? "";
   const mine = (me?.profile.name ?? "").split(" ")[0] || "your assistant";
   const current = useRef(nav.agent.id);
   current.current = nav.agent.id;
@@ -138,7 +139,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   useEffect(() => {
     whose.current = nav.agent.id;
     heard.current = null;
-    const kept = readDraft(nav.agent.id);
+    const kept = readDraft(vaId, nav.agent.id);
     setTouched(typeof kept?.text === "string");
     setTyped(kept?.text ?? "");
     setAsks(kept?.asks ?? null);
@@ -148,7 +149,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setFail(null);
     setSent(null);
     setLeaving([]);
-  }, [nav.agent.id]);
+  }, [vaId, nav.agent.id]);
 
   if (!data)
     return (
@@ -167,7 +168,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setTouched(true);
     setTyped(text);
     setAsks(keys);
-    keepDraft(nav.agent.id, { text, asks: keys, how: way, tried: tried.current, took: items });
+    keepDraft(vaId, nav.agent.id, { text, asks: keys, how: way, tried: tried.current, took: items });
   }
 
   function edit(next: string) {
@@ -178,7 +179,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   /** From here on the words in the box are the ones that go out, whatever a refresh brings: the VA has said how they go, or they are on their way. Where nothing is asked there are none to hold. */
   function hold(way = how) {
     if (message.trim()) keep(message, asked(), way);
-    else keepDraft(nav.agent.id, { text: touched ? typed : null, asks, how: way, tried: tried.current });
+    else keepDraft(vaId, nav.agent.id, { text: touched ? typed : null, asks, how: way, tried: tried.current });
   }
 
   holdNow.current = () => hold();
@@ -208,7 +209,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setTyped(text ?? "");
     setAsks(next.map(keyOf));
     setSent(null);
-    keepDraft(nav.agent.id, { text, asks: next.map(keyOf), how, tried: tried.current, took: items });
+    keepDraft(vaId, nav.agent.id, { text, asks: next.map(keyOf), how, tried: tried.current, took: items });
   }
 
   /** What the message asked is on record. The next item is up, and its message is ready. */
@@ -220,7 +221,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setTouched(false);
     setTyped("");
     setAsks(null);
-    keepDraft(forUser, null);
+    keepDraft(vaId, forUser, null);
   }
 
   /** The same words the same way are the same check-in, also when a question in them was answered since the first try. */

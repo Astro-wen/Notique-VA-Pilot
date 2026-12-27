@@ -14,6 +14,7 @@ import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMes
 import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Amounts } from "../Amounts";
 import { ChangedAfter } from "../ChangedAfter";
+import { useSession } from "../Session";
 import { TaskThread, Linked } from "../TaskThread";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
 import type { VaNav } from "./Console";
@@ -80,7 +81,9 @@ export function NewTicketDialog({ open, suggest = false, onClose, projectId, age
   const [failed, setFailed] = useState<string | null>(null);
   const proofRef = useRef<HTMLInputElement>(null);
   const tried = useRef<Try | null>(null);
-  const scope = `${agentId}.${projectId}${suggest ? ".suggest" : ""}`;
+  // Two VAs can use one browser tab, one after the other.
+  const { me } = useSession();
+  const scope = `${me?.profile.id ?? ""}.${agentId}.${projectId}${suggest ? ".suggest" : ""}`;
   useEffect(() => {
     if (!open) return;
     // Closed by accident: what was typed is there again.
