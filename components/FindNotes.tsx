@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { hasWords } from "@/lib/client/words";
 import { PROFILE_GROUPS, type Fact } from "@/lib/types";
-import { FactRow } from "./DealFacts";
+import { FactRow, stillIn } from "./DealFacts";
 import { Card, Input } from "./ui";
 
 /** A search is offered from this many notes on. */
@@ -48,7 +48,7 @@ export function FindNotes({ notes, earlier, tz, asUser, userName, children }: { 
                 return (
                   <div key={`${f.id}:${inQuote}`}>
                     {about ? <p className={`-mb-2 pt-3 ${small}`}>{about}</p> : null}
-                    <FactRow fact={f} tz={tz} asUser={asUser} userName={userName} opened={inQuote} />
+                    <FactRow fact={f} tz={tz} asUser={asUser} userName={userName} still={asUser ? stillIn(f, notes, tz) : null} opened={inQuote} />
                   </div>
                 );
               })}
