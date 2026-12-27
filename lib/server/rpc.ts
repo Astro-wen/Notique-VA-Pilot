@@ -595,11 +595,12 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
 const SENT_BACK = "task.sent_back";
 
 /**
- * When the work came that this ticket was sent back for, while the press that did it broke off halfway: its last step, the
- * record above, is missing. Then the same press can finish it. Null in every other case, also when it is not known.
+ * When the work came that this ticket is sent back for: it is delivered, or the press that sent it back broke off halfway or
+ * is still running, because its last step, the record above, is missing. Then the same press can finish it. Null in every
+ * other case, also when it is not known.
  */
-async function halfSentBack(task: Task): Promise<string | null> {
-  if (task.status !== "in_progress" || task.agent_feedback !== "revision_requested") return null;
+async function cameForChanges(task: Task): Promise<string | null> {
+  if (task.status !== "delivered" && (task.status !== "in_progress" || task.agent_feedback !== "revision_requested")) return null;
   const last = (await logOf([SENT_BACK, "task.deliver"], [task.id])).at(-1);
   return last?.action === "task.deliver" ? last.at : null;
 }
@@ -980,8 +981,9 @@ async function bringBack(projectId: string, noteId: string, said: string): Promi
 // The doubts know it, see doubt.ts.
 const openAgain = (p: Profile, title: string) => `${p.name.split(" ")[0]} is checking "${title}" again. This request is open again.`;
 
-async function systemMessage(taskId: string, body: string) {
-  await db().from("task_messages").insert({ task_id: taskId, sender_role: "system", channel: "in_app", body });
+/** id: for a line that two presses may write. The second one is refused by the database. */
+async function systemMessage(taskId: string, body: string, id?: string) {
+  await db().from("task_messages").insert({ id, task_id: taskId, sender_role: "system", channel: "in_app", body });
 }
 
 const IMAGE = /\.(png|jpe?g|webp|gif|heic)$/i;
@@ -6230,7 +6232,11 @@ export const handlers: Record<string, Handler> = {
     // Read before anything changes, so words that are too long leave the work as it was.
     const note = optLongText(args.note, "Your note", 20000);
     // Her first press opened the work again and broke off. This one goes on from there, as if it were still delivered.
-    const half = p.role === "agent" && args.feedback === "revision_requested" && note ? await halfSentBack(found) : null;
+    const came = p.role === "agent" && args.feedback === "revision_requested" && note ? await cameForChanges(found) : null;
+    const half = found.status === "delivered" ? null : came;
+    // Work that came once is sent back once: both presses write the words and the line under the same ids, so each stands once.
+    const wordsId = came ? nextId(`${found.id}:${came}`) : undefined;
+    const lineId = wordsId && nextId(wordsId);
     const task: Task = half ? { ...found, status: "delivered", delivered_at: half } : found;
     // Sent again after a lost answer: what she asked for stands as her last message already.
     if (p.role === "agent" && args.feedback === "revision_requested" && OPEN_WORK.includes(task.status) && note) {
@@ -6249,7 +6255,13 @@ export const handlers: Record<string, Handler> = {
     }
     // Asked for in the words of a message that the VA still has as new: it is not written a second time.
     const last = p.role === "agent" && feedback === "revision_requested" && note ? (await newMessagesOn([task.id], unread)).get(task.id)?.at(-1) : undefined;
-    const written = !!last && last.sender_id === p.id && last.body === note && !!task.delivered_at && Date.parse(last.created_at) > Date.parse(task.delivered_at);
+    let written = !!last && last.sender_id === p.id && last.body === note && !!task.delivered_at && Date.parse(last.created_at) > Date.parse(task.delivered_at);
+    if (half) {
+      // What the first press wrote stands, also when the VA has answered it since. Other words are no second try.
+      const said = q(await db().from("task_messages").select("id,sender_id,body").eq("task_id", task.id).gt("created_at", half)) as { id: string; sender_id: string | null; body: string }[];
+      written = said.some((m) => m.sender_id === p.id && m.body === note);
+      if (!written && said.some((m) => m.id === wordsId || m.id === lineId)) throw new RpcError("This request is not delivered yet.");
+    }
     const marked = feedback === "revision_requested" && !!(await changesOn([task], changedAfterForUser)).get(task.id)?.length;
     // The User's screen says this when she copies, saves or sends the work. It never takes the place of "Edited it", which somebody chose.
     const took = p.role === "agent" && feedback === "used_as_is";
@@ -6263,14 +6275,20 @@ export const handlers: Record<string, Handler> = {
     if (feedback === "revision_requested") {
       // The words come first: whatever fails after them, the VA knows what to change.
       if (note && !written) {
-        const said = await db().from("task_messages").insert({ task_id: task.id, sender_id: p.role === "agent" ? p.id : null, sender_role: "agent", channel: p.role === "agent" ? "in_app" : "text", body: note }).select("id");
+        const words = { task_id: task.id, sender_id: p.role === "agent" ? p.id : null, sender_role: "agent", channel: p.role === "agent" ? "in_app" : "text", body: note };
+        let said = await db().from("task_messages").insert({ id: wordsId, ...words }).select("id");
+        // Another press was faster. The same words stand then, and other words of this one are still said.
+        if (said.error?.code === "23505") {
+          said = await db().from("task_messages").select("id").eq("id", wordsId as string).eq("body", note);
+          if (!said.error && !said.data?.length) said = await db().from("task_messages").insert(words).select("id");
+        }
         // Open again without the words, nobody would know what to change. It is put back, so the same words can be sent again.
         if (said.error && !half) await db().from("tasks").update({ status: "delivered", delivered_at: task.delivered_at, agent_feedback: task.agent_feedback, eta: task.eta }).eq("id", task.id).eq("status", "in_progress");
         wrote(said);
       }
       // While it was delivered its day may have moved. Now its first line can say so.
       await settleTickets(await heldBy([row]), { since: task.delivered_at });
-      await systemMessage(task.id, `${p.name.split(" ")[0]} ${p.role === "agent" ? "asked for changes" : "reopened this request"}.`);
+      await systemMessage(task.id, `${p.name.split(" ")[0]} ${p.role === "agent" ? "asked for changes" : "reopened this request"}.`, lineId);
       // The last step for the User: without it the next press goes on.
       await audit(p, SENT_BACK, "task", task.id, { changed: marked });
       if (isStaff(p)) await audit(p, REOPENED, "task", task.id);

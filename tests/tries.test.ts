@@ -311,6 +311,85 @@ test("rb3-4: whatever call fails once while changes are asked for, the same pres
   }
 });
 
+/** Work that came an hour ago and waits for the User, with the record of its delivery. */
+function cameAnHourAgo() {
+  const came = new Date(Date.now() - 3600000).toISOString();
+  for (const t of ["task_messages", "audit_log"]) rows(t).length = 0;
+  Object.assign(rows("tasks")[0], { status: "delivered", delivered_at: came, agent_feedback: null, eta: null });
+  rows("audit_log").push({ id: randomUUID(), action: "task.deliver", object_type: "task", object_id: request, actor_id: grace.id, at: came, detail: { files: 1 } });
+}
+const wroteOn = (from: string, body: string, ago = 0) => rows("task_messages").push({ id: randomUUID(), task_id: request, sender_id: from === "va" ? grace.id : ruth.id, sender_role: from, channel: "in_app", body, created_at: new Date(Date.now() - ago).toISOString() });
+const changes = (note: string) => as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note });
+
+test("rb3-4: a second press while the first is still at work writes nothing twice", async () => {
+  const words = "Two bedrooms, not three.";
+  const real = globalThis.fetch;
+  let met = 0;
+  // The second press comes just before each call of the first one, and runs to its end there.
+  for (let at = 0; ; at++) {
+    cameAnHourAgo();
+    let [n, second]: [number, Promise<unknown> | null] = [at, null];
+    globalThis.fetch = (async (input, init) => {
+      if (!second && n-- === 0) {
+        second = changes(words).catch((e) => e);
+        await second;
+      }
+      return real(input, init);
+    }) as typeof fetch;
+    try {
+      // One of them may be told that the request just changed.
+      await changes(words).catch((e) => assert.equal(e.status, 409, `${at} ${e.message}`));
+    } finally {
+      globalThis.fetch = real;
+    }
+    if (!second) break;
+    met++;
+    assert.equal(rows("tasks")[0].status, "in_progress");
+    assert.deepEqual(rows("task_messages").map((m) => m.body).sort(), ["Ruth asked for changes.", words], String(at));
+  }
+  assert.ok(met > 10, String(met));
+});
+
+test("rb3-4: a press that broke off after the words is finished without a second copy, also when the VA has answered, and other words are refused", async () => {
+  const words = "The open house ends at 3 PM.";
+  let broke = 0;
+  for (let skip = 0; ; skip++) {
+    cameAnHourAgo();
+    broken = [{ table: "audit_log", method: "GET", skip }];
+    const first = await changes(words).then(() => "ok", () => "failed");
+    const hit = !broken.length;
+    broken = [];
+    if (!hit) break;
+    if (first === "ok" || !rows("task_messages").length) continue;
+    broke++;
+    await new Promise((r) => setTimeout(r, 3));
+    wroteOn("va", "Got it, I am on it.");
+    await assert.rejects(changes("And shorter."), { message: "This request is not delivered yet." });
+    assert.equal((await changes(words)).status, "in_progress");
+    assert.deepEqual(rows("task_messages").map((m) => m.body).sort(), ["Got it, I am on it.", "Ruth asked for changes.", words], String(skip));
+    assert.equal(rows("audit_log").at(-1)?.action, "task.sent_back");
+  }
+  assert.ok(broke > 1, String(broke));
+});
+
+test("rb3-4: a remark on the finished work does not stand in the way of changes that broke off before their words", async () => {
+  cameAnHourAgo();
+  wroteOn("agent", "Thank you, Grace.", 60000);
+  broken = [{ table: "tasks", method: "PATCH", done: true }];
+  await assert.rejects(changes("Make it shorter."));
+  assert.equal(rows("tasks")[0].status, "in_progress");
+  await changes("Make it shorter.");
+  assert.deepEqual(rows("task_messages").map((m) => m.body), ["Thank you, Grace.", "Make it shorter.", "Ruth asked for changes."]);
+  // The next version is another piece of work: the same words ask for changes again.
+  await new Promise((r) => setTimeout(r, 3));
+  Object.assign(rows("tasks")[0], { status: "delivered", delivered_at: new Date().toISOString(), agent_feedback: null });
+  rows("audit_log").push({ id: randomUUID(), action: "task.deliver", object_type: "task", object_id: request, actor_id: grace.id, at: new Date().toISOString(), detail: { files: 1 } });
+  await new Promise((r) => setTimeout(r, 3));
+  await changes("Make it shorter.");
+  assert.equal(rows("task_messages").filter((m) => m.body === "Make it shorter.").length, 2);
+  assert.equal(rows("task_messages").filter((m) => m.body === "Ruth asked for changes.").length, 2);
+});
+
 test("rb3-4: a request that is simply open takes no words as changes", async () => {
   const ask = () => as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note: "Two bedrooms, not three." });
   const deliver = { id: randomUUID(), action: "task.deliver", object_type: "task", object_id: request, actor_id: grace.id, at: "2026-12-21T10:00:00Z", detail: {} };
