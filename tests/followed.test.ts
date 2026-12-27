@@ -5990,6 +5990,33 @@ stillDay("re3-3: the older list price that stands as an offer is told only where
   assert.deepEqual([await over("Your budget is $600,000."), await over("The condo on Fern Street is listed at $600,000.")], [[["$650,000"], []], [[], ["The budget is $650,000."]]]);
 });
 
+stillDay("ed4-1: the list beside Deliver names a note that gave one amount or day to two things and changed it for one of them", async () => {
+  const D = (statement: string): Row => ({ section: "decisions", tag: "Decision", statement });
+  const over = async (body: string) => {
+    const id = tables.tasks[0].id;
+    await toldOf(id, body);
+    (tables.task_drafts.find((d) => d.task_id === id) as Row).body = body;
+    const told = (await toldOf(id, body)).map((c: unknown[]) => c[1]);
+    return [told, ((await va("getTask", { task_id: id })).draft.changed ?? []).map((c: Row) => c.statement)];
+  };
+  const credit = D("Offer terms: the buyers get a $10,000 credit for the roof and put down $10,000 in earnest money.");
+  const less = "Offer terms: the buyers get a $7,500 credit for the roof and put down $10,000 in earnest money.";
+  await movedIn([credit], [[credit, less]], "Write an email to Connie about the offer terms");
+  assert.equal((await va("getTask", { task_id: tables.tasks[0].id })).task.changed_since.length, 1);
+  // The mild line only. Nothing says that the draft is wrong.
+  assert.deepEqual(await over("They ask for a $10,000 credit for the roof."), [[], [less]]);
+  assert.deepEqual(await over("They ask for a credit for the roof."), [[], []]);
+  const both: Row = { ...CHECKUP, statement: "The home inspection and the appraisal are both on Tuesday, January 5." };
+  const apart = "The home inspection is on Friday, January 8, and the appraisal stays on Tuesday, January 5.";
+  await movedIn([both], [[both, apart]]);
+  assert.deepEqual(await over("The home inspection is on Tuesday, January 5."), [[], [apart]]);
+  assert.deepEqual(await struckNotes(), []);
+  // The same day said once instead of twice is no change.
+  const twice: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, January 5. Dale comes on Tuesday, January 5 at 9 AM." };
+  await movedIn([twice], [[twice, "Dale comes for the home inspection on Tuesday, January 5 at 9 AM."]]);
+  assert.deepEqual(await over("The home inspection is on Tuesday, January 5 at 9 AM."), [[], []]);
+});
+
 stillDay("ed3-6: a draft the VA put right by hand is told again when the day or the price changes a second time", async () => {
   const [day, price]: Row[] = [{ ...CHECKUP, statement: "The home inspection is on Tuesday, January 5 at 9 AM." }, { section: "decisions", tag: "Decision", statement: "62 Quarry Lane will be listed at $615,000." }];
   const [day2, price2] = ["The home inspection is on Friday, January 8 at 2 PM.", "62 Quarry Lane will be listed at $619,000."];

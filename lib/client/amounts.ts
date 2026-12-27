@@ -738,6 +738,21 @@ export function correctedAway(before: string, statement: string, today: string):
   return [...[...takenOut(before, statement)].map(([amount, now]) => ({ was: amount, now, said })), ...gone.map((day) => ({ was: day, now: gone.length === 1 && come.length === 1 ? longDay(come[0]) : null, said }))];
 }
 
+/** Two things that have one day: "The inspection and the appraisal are both on". */
+const TWO_ON = /\band\s+(?:the\s+)?\p{Ll}[^.;,]*\b(?:are|were|will(?:\s+both)?\s+be)\s+(?:both\s+)?(?:now\s+)?(?:(?:set|scheduled|booked|planned)\s+)?(?:on|for)\s+$/u;
+/** What stands in both lists and less often in the newer one, where that one has something the older one had not. */
+export function lessOften<T>(was: T[], is: T[], fresh = false): T[] {
+  const times = (all: T[], x: T) => all.filter((y) => y === x).length;
+  return fresh || is.some((x) => times(is, x) > times(was, x)) ? [...new Set(was)].filter((x) => is.includes(x) && times(was, x) > times(is, x)) : [];
+}
+/** An amount or a day that one sentence gave to two things and the newer one gives to one of them only: the roof credit changed, and the earnest money is still $10,000. Nobody can tell which of the two a text means, so nothing is struck by it. */
+export function namedLess(before: string, statement: string, today: string): CorrectedAway[] {
+  const said = `${before} ${statement}`;
+  const [had, has] = [before, statement].map((t) => [...withoutLeftAmount(t).matchAll(TYPED)].map((m) => worth(m[0])));
+  const [on, now] = [before, statement].map((t) => (saidDays(t, today) ?? []).flatMap((d) => (TWO_ON.test(t.slice(0, d.start)) ? [d.day, d.day] : [d.day])));
+  return [...lessOften(had, has, has.length < had.length && typedSmall(before, statement).length > 0), ...lessOften(on, now)].map((was) => ({ was, now: null, said }));
+}
+
 /** Whether a draft gives this amount to another house: "9 Oak Street is listed at $600,000". Beside a list price without an address it may be the client's own. */
 function priceElsewhere(text: string, start: number, end: number, said: string): boolean {
   const budget = LIMIT.test(said) && !LISTED.test(said);

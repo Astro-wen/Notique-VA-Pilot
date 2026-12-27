@@ -1155,3 +1155,29 @@ test("U1: whom the work goes to and by when may both stand behind the day of a t
   // An hour that is not the one of the sending may be the thing's own.
   assert.equal(marked(", for Ruth to send to Abe by Monday, December 28, and meet there at 5:30 PM.")[1], undefined);
 });
+
+test("ed4-1: finished work is marked when two things had one amount, day or hour and one of them changed", () => {
+  const credit = ["decisions", "Offer terms: the buyers get a $10,000 credit for the roof and put down $10,000 in earnest money.", "Offer terms: the buyers get a $7,500 credit for the roof and put down $10,000 in earnest money."] as const;
+  const letter = "The seller gives a $10,000 credit for the roof. Earnest money is $10,000.";
+  assert.deepEqual([markedWith(credit, letter), markedWith(credit, letter, changedAfter), markedWith(credit, "The credit is 10K."), markedWith(credit, "Thank you for your time today.")], [1, 1, 1, 0]);
+  assert.equal(markedWith(["decisions", credit[1], "The roof credit is $7,500 instead of $10,000, and the earnest money is still $10,000."], letter), 1);
+  // Another one that is written with the new amount already.
+  assert.equal(markedWith(["decisions", "The credit is $10,000, the earnest money $10,000 and the repairs $7,500.", "The credit is $7,500, the earnest money $10,000 and the repairs $7,500."], letter), 1);
+  const both = "The inspection and the appraisal are both on Tuesday, January 5.";
+  const apart = ["timeline", both, "The inspection is on Friday, January 8, and the appraisal stays on Tuesday, January 5."] as const;
+  for (const text of ["The inspection is on Tuesday, January 5.", "See you for the inspection on Jan 5."]) for (const before of [both, "The inspection and appraisal are on Tuesday, January 5.", "The inspection is on Tuesday, January 5, and the appraisal is on Tuesday, January 5."]) assert.equal(markedWith([apart[0], before, apart[2]], text), 1, `${before} ${text}`);
+  assert.equal(markedWith(["timeline", "The inspection is on Tuesday, January 5 at 9 AM and the appraisal is on Thursday, January 7 at 9 AM.", "The inspection is on Tuesday, January 5 at 2 PM and the appraisal is on Thursday, January 7 at 9 AM."], "The inspection is on Tuesday, January 5 at 9 AM."), 1);
+  // Work that was used already keeps the mark as well.
+  assert.equal(changedAfter(task({ status: "delivered", delivered_at: at(20), title: "Thank the neighbor", description: "", text: letter, agent_feedback: "used" }), moves(...credit), new Map()).length, 1);
+});
+
+test("ed4-1: a value that did not change marks nothing, however often the older note named it", () => {
+  for (const [before, now, text] of [
+    ["The list price is $615,000. Lou agreed to $615,000.", "The list price is $615,000.", "We list at $615,000."],
+    ["The list price is $615,000.", "Lou agreed to the list price of $615,000. It stays at $615,000.", "We list at $615,000."],
+    ["The inspection is on Tuesday, January 5. Dale comes on Tuesday, January 5 at 9 AM.", "Dale comes for the inspection on Tuesday, January 5 at 9 AM.", "The inspection is on Tuesday, January 5 at 9 AM."],
+    ["The inspection and the appraisal are both on Tuesday, January 5.", "The inspection and the appraisal are on Tuesday, January 5.", "The inspection is on Tuesday, January 5."],
+    ["The credit is $10,000 and the earnest money is $10,000. The fee is $400.", "The credit is $10,000 and the earnest money is $10,000. The fee is $450.", "The credit is $10,000."],
+    ["The inspection is on Tuesday, January 5 at 9 AM and the tour on Thursday, January 7 at 9 AM.", "The inspection is on Tuesday, January 5 at 9 AM and the tour on Thursday, January 7 at 9 AM with Ann Pope.", "The inspection is on Tuesday, January 5 at 9 AM."],
+  ]) assert.equal(markedWith(["decisions", before, now], text), 0, now);
+});

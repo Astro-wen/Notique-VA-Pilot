@@ -3,7 +3,7 @@
  * the ticket and the User's request show this beside them: a corrected price, a requirement that moved.
  */
 import type { ChangedSince } from "@/lib/types";
-import { correctedAway, namesGone, type CorrectedAway } from "@/lib/client/amounts";
+import { correctedAway, lessOften, namedLess, namesGone, type CorrectedAway } from "@/lib/client/amounts";
 import { olderDay } from "@/lib/client/otherDay";
 import { saidDays } from "@/lib/client/figures";
 import { bareYears, ownThings } from "@/lib/client/years";
@@ -397,6 +397,8 @@ export const hours = (text: string) => [...text.matchAll(CLOCK)].map((m) => (m[4
 const inFigures = (h: string) => (h === "noon" ? "12pm" : h === "midnight" ? "12am" : h);
 /** Whether two hours can be the same one: "9" and "9am", "noon" and "12pm". "9am" and "9pm" are not. */
 export const sameHour = (a: string, b: string) => { const [x, y] = [inFigures(a), inFigures(b)]; return x === y || x === y.replace(/[ap]m$/, "") || y === x.replace(/[ap]m$/, ""); };
+/** The hours that two things had in the older sentence and only one of them has in the newer. */
+const hoursLess = (before: string, now: string) => lessOften(hours(before), hours(now));
 const weekdaysIn = (text: string) => (text.match(WEEKDAYS) ?? []).map((d) => d.toLowerCase());
 const readOn = (n: ChangeNote) => n.created_at.slice(0, 10);
 
@@ -623,8 +625,11 @@ export function untold(body: string, c: ChangedSince & { between?: string[] }, t
   const older = [...new Set([...(c.before ? [c.before] : []), ...(c.earlier ?? []), ...(c.between ?? []).map((x) => withoutLeftDay(x))])];
   const gone = [...older.flatMap((x) => correctedAway(x, now, c.at.slice(0, 10))), ...(c.away ?? [])];
   if (gone.some((g) => namesGone(body, [g]) && !told.some((t) => t.was === g.was && (t.now === g.now || !g.now)))) return true;
+  // Two things had this amount or day, and one of them has another now. No line over the draft speaks of that.
+  if (older.some((x) => namesGone(body, namedLess(withoutLeftDay(x), now, c.at.slice(0, 10))))) return true;
   // The day stands, and only its hour is another.
-  return !gone.length && older.flatMap(hours).some((h) => !hours(now).some((x) => sameHour(x, h)) && hours(body).some((x) => sameHour(x, h)));
+  const past = older.flatMap((x) => [...hours(x).filter((h) => !hours(now).some((y) => sameHour(y, h))), ...hoursLess(withoutLeftDay(x), now)]);
+  return !gone.length && past.some((h) => hours(body).some((x) => sameHour(x, h)));
 }
 
 /** The older deadline of another promise, and the note that gives it a new one. */
@@ -966,9 +971,9 @@ function holdsTrace(text: string, c: Found, names: string[], written: string): b
   const now = over ? "" : standing(c.note).statement.replace(OLDER_WORDS, " ");
   const then = c.stood ?? c.before ?? "";
   const turned = over || (person ? /\b(?:no longer|any ?more)\b/i.test(now) : TURNS.test(now) !== TURNS.test(then) || NOT.test(now) !== NOT.test(then) || (STAYS.test(then) && !STAYS.test(now) && GOES.test(now)) || (GOES.test(then) && !GOES.test(now) && STAYS.test(now)));
-  const gone = said.flatMap((x) => correctedAway(x, now, readOn(c.note)));
+  const gone = said.flatMap((x) => [...correctedAway(x, now, readOn(c.note)), ...namedLess(withoutLeftDay(x), now, readOn(c.note))]);
   if (gone.some((x) => mayHold(typeof x.was === "number" ? text : bare, x.was, now, written, loose, soon))) return true;
-  const past = said.flatMap(hours).filter((h) => !hours(now).some((x) => sameHour(x, h)));
+  const past = [...said.flatMap(hours).filter((h) => !hours(now).some((x) => sameHour(x, h))), ...said.flatMap((x) => hoursLess(withoutLeftDay(x), now))];
   if (past.length && (HOUR_IN_WORDS.test(loose) || hours(loose).some((h) => past.some((x) => sameHour(x, h))))) return true;
   // A month without a date, and "on weekends", where the newer sentence says another time.
   if (over || namesWhen(now)) {
@@ -1042,7 +1047,8 @@ function afterDelivery(forUser: boolean, task: AnyTask, notes: ChangeNote[], ste
   const written = task.delivered_at.slice(0, 10);
   // Who somebody is, or a phone number, is told only where the text is known to hold the older one.
   const holds = (c: Found, text = task.text) => !!text && holdsTrace(text, c, names, written);
-  const kept = changesIn(task, notes, steps, from, Infinity, true).filter((c) => (c.note.section === "people" ? !c.early && holds(c, task.text || task.file_words) : (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || (!apart(c) && touches(c)))));
+  const less = (c: Found) => (c.old ?? []).some((x) => namesGone(says, namedLess(withoutLeftDay(x), standing(c.note).statement, readOn(c.note))));
+  const kept = changesIn(task, notes, steps, from, Infinity, true).filter((c) => (c.note.section === "people" ? !c.early && holds(c, task.text || task.file_words) : (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || less(c) || (!apart(c) && touches(c)))));
   return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]).filter((c) => !forUser || !task.text || holds(c)));
 }
 
