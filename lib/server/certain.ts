@@ -386,7 +386,7 @@ const ADDRESS = new RegExp(`(?<!\\p{L})(\\d{1,5}\\s+(?:[NSEW]\\.?\\s+)?((?:\\p{L
  */
 export const withoutGuessedStreets = (given: string) => (text: string) =>
   text.replace(ADDRESS, (all, address: string, name: string) =>
-    new RegExp(`(?<![\\p{Script=Latin}\\d])${esc(name)}\\s*(?:(?<=\\s)${STREET}(?!\\p{Script=Latin})|[街路道巷弄])`, "iu").test(given) || !new RegExp(`(?<![\\p{Script=Latin}\\d])${esc(address)}(?![\\p{Script=Latin}\\d])`, "iu").test(given) ? all : address);
+    new RegExp(`(?<![\\p{Script=Latin}\\d])${esc(name)}\\s*(?:(?<=\\s)${STREET}(?!\\p{Script=Latin})|(?:大|车|林荫)?[街路道巷弄]|胡同)`, "iu").test(given) || !new RegExp(`(?<![\\p{Script=Latin}\\d])${esc(address)}(?![\\p{Script=Latin}\\d])`, "iu").test(given) ? all : address);
 
 /** True when a promise is filed under a name that is the client's: "Desmond" of Desmond Avery. Never when the User has that name too. */
 export function ofClient(subject: unknown, client: string, user: string | null | undefined): boolean {

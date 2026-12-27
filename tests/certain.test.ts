@@ -1055,3 +1055,8 @@ test("also-p3a: a point about next Friday names no two days that are no Fridays"
     "Saturday, December 26 could mean either January 2 or January 9.",
   ]) assert.equal(withoutWrongDays(same, "2026-12-26"), same);
 });
+
+test("hd2-3: a kind said in Chinese, also as 大道, 大街, 车道 or 胡同, stays", () => {
+  for (const [said, note] of [["她想看14 Maple大道那套", "See 14 Maple Ave."], ["她想看14 Maple 大道那套", "See 14 Maple Ave."], ["她想看14 Maple大街那套", "See 14 Maple St."], ["她想看14 Maple车道", "See 14 Maple Dr."], ["她想看14 Maple胡同", "See 14 Maple Ln."], ["她想看14 Maple街那套", "See 14 Maple St."]]) assert.equal(withoutGuessedStreets(said)(note), note, said);
+  assert.equal(withoutGuessedStreets("她想看14 Maple那套大房子")("See 14 Maple St."), "See 14 Maple.");
+});
