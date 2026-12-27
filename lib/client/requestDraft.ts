@@ -1,6 +1,8 @@
 /* Words typed into New request are kept on the device until they are sent, so a reload, an ended session or a
    slip of the finger does not lose them. Chosen files cannot be kept that way. */
 
+import type { Try } from "./tries";
+
 const KEY = "notique.request.draft";
 const KEEP_MS = 3 * 24 * 3600 * 1000;
 
@@ -12,6 +14,8 @@ export interface RequestDraft {
   description: string;
   needed: string;
   hour: string;
+  /** The last try to send it. After a lost answer and a reload the same words are still the same request. */
+  tried?: Try | null;
   at: number;
 }
 

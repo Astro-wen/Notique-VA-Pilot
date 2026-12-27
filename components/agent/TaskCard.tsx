@@ -78,7 +78,6 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
     setFileProblem(null);
     setMade(null);
     sent.current = new Map();
-    tried.current = null;
     // With one client there is nothing to choose, and with none it is about no client.
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
     setTitle(task?.title ?? start ?? "");
@@ -90,8 +89,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
     setLocked(null);
     setMissing({});
     setFailed(null);
-    const draft = task ? null : readRequestDraft(scope);
+    // One that opens with words of its own does not take what was typed for another one.
+    const draft = task || start ? null : readRequestDraft(scope);
     hasDraft.current = !!draft;
+    tried.current = draft?.tried ?? null;
     setRestored(!!draft);
     if (draft) {
       if (projects && (draft.pid === NONE || clients.some((c) => c.id === draft.pid))) setPid(draft.pid);
@@ -111,11 +112,16 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
       return;
     }
     if (!open || task || made) return;
-    if (title.trim() || description.trim()) {
-      writeRequestDraft({ scope, pid, title, description, needed, hour });
-      hasDraft.current = true;
-    } else dropDraft();
-  }, [open, task, made, scope, pid, title, description, needed, hour]);
+    // The words it opened with are not typed, so alone they are not kept.
+    const typed = title.trim() !== (start ?? "").trim() || !!description.trim() || !!(start && needed);
+    if (typed && (title.trim() || description.trim())) keepDraft();
+    else dropDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, task, start, made, scope, pid, title, description, needed, hour]);
+  function keepDraft() {
+    writeRequestDraft({ scope, pid, title, description, needed, hour, tried: tried.current });
+    hasDraft.current = true;
+  }
   /** Sent, cancelled or emptied: nothing of it is kept. */
   function dropDraft() {
     if (hasDraft.current) writeRequestDraft(null);
@@ -159,7 +165,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
     setFailed(null);
     setBusy(true);
     const marks = files.map(fileMark);
-    if (!task) tried.current = sameTry(tried.current, { pid, title, description, marks, needed, hour });
+    if (!task) {
+      tried.current = sameTry(tried.current, { pid, title, description, marks, needed, hour });
+      keepDraft();
+    }
     try {
       const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { id: tried.current?.id, project_id: pid, title, description, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) }, { limitMs: SEND_MS });
       dropDraft();
