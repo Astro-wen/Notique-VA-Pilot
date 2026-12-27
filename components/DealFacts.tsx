@@ -155,7 +155,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
             {confirm?.buttons}
             {opens ? (
               <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums pointer-coarse:h-11 pointer-coarse:text-sm", sourced || !when ? "text-accent hover:underline" : "text-ink-3 hover:text-ink", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
-                {!sourced && when ? when : fact.evidence.length ? "What was said" : "Source"}
+                {!sourced && when ? when : fact.evidence.length ? (open ? "Hide what was said" : "Show what was said") : "Source"}
                 {chevron}
               </button>
             ) : null}

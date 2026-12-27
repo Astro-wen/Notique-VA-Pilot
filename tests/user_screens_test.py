@@ -1753,10 +1753,13 @@ def one_client(browser, session):
     tab("Conversations")
     card = page.locator("main div", has=page.locator("button:has-text('Show')"), has_text="Office meeting").last
     card.locator("button:has-text('Show')").click()
-    said = card.locator("button:has-text('What was said')").first
+    said = card.locator("button:text-is('Show what was said')").first
     check("ucj-2: a card of notes is not called a transcript", "Transcript" not in main() and "Today at 9:10 AM" in card.inner_text(), card.inner_text())
     said.click()
-    check("ucj-2: What was said opens the words", card.locator("blockquote").first.is_visible() and card.locator("button:text-is('Quote')").count() == 0)
+    check("uc2j-1: Show what was said opens the words, and then reads Hide", card.locator("blockquote").first.is_visible() and card.locator("button:text-is('Hide what was said')").count() == 1 and card.locator("button:text-is('Quote')").count() == 0)
+    card.locator("button:text-is('Hide what was said')").click()
+    page.wait_for_function("!document.querySelector('main blockquote')")
+    check("uc2j-1: Hide what was said closes them", card.locator("button:text-is('Hide what was said')").count() == 0)
     del page_of["events"]
 
     # A number that calls, and a section opened low on the screen
