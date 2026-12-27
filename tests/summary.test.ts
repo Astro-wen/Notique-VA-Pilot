@@ -379,6 +379,16 @@ test("d1g beside 1: a promise made at the corrected price still says the older o
   for (const said of [`The comps are listed at ${P}.`, `Walter will send comps listed at ${P}.`, `Astrid wants to net ${P}.`]) assert.deepEqual(seen([said, `The list price is ${P}.`, P, Q])[0], LINE, said);
 });
 
+test("ra3-3 (R36): one day behind two promises has the line in other wordings too, whichever moved", () => {
+  const [COMPS, LENDER] = [`Walter will send comps by ${J4}.`, `Walter will call the lender by ${J4}.`];
+  for (const said of ["Next steps: send comps and call the lender by", "Walter will send comps and will call the lender by", "Walter will send comps, and will call the lender by", "Walter agreed on sending comps and calling the lender by", "Walter Pell promised comps and will call the lender by", "Comps will be sent and the lender will be called by", "Walter will send comps, call the lender by"]) {
+    assert.deepEqual(seen([`${said} ${J4}.`, COMPS, J4, J6, LENDER]), [LINE, [null]], said);
+    assert.deepEqual(seen([`${said} ${J4}.`, LENDER, J4, J6, COMPS]), [LINE, [null]], said);
+  }
+  // The other way: the comps have a day of their own, or stand in another sentence, so the summary is right.
+  for (const said of [`Walter will send comps by ${J5} and will call the lender by`, "Walter sent comps. Walter will call the lender by"]) assert.deepEqual(seen([`${said} ${J4}.`, COMPS, J4, J6, LENDER])[0], [[], false], said);
+});
+
 test("ed3-3 (R36): a day and its hour are struck together, or nothing is", () => {
   const IS = "The home inspection is on";
   const moved = (from: string, to: string) => fact(`${IS} ${to}.`, `${IS} ${from}.`);

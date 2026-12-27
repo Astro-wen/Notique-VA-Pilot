@@ -93,6 +93,8 @@ const closing = (text: string) => text.replace(CLOSES, (word, at: number) => {
   return /\b(?:is|are|be|been|was|were)\s+$/i.test(front) || thingsIn(front.replace(/\b(?:sale|deal|purchase|escrow|condo|townhouse|property|quick|fast|buyers?|able|hopes?|hoping|plans?|planning|ready|expects?|expected|scheduled|set)\b/gi, " ")).length ? word : "closing";
 });
 
+/** Where a new sentence begins, or what stands behind another day. */
+const AFTER_A_DAY = new RegExp(`[.;!?]\\s|\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d{1,2}\\b`);
 /** One day for two things: "The inspection and the appraisal are on", "send the comps and the net sheet by". A verb behind "and" begins a part of its own: "and close by", "and the photo visit moved to". */
 const NO_VERB = "(?!(?:is|was|has|had|goes|comes|starts|begins|happens|takes|ends|moves|moved|can|could|should|would|must|may|might|needs?|wants?|close|go|list|sell|send|move|start|finish|sign|visit|meet|see|tour|have|get|buy|be)\\b)";
 const A_THING = `(?:the|an?|his|her|their|its|our|\\p{L}+['\u2019]s)\\s+(?:${NO_VERB}[^\\s,;]+\\s+){1,8}?`;
@@ -143,6 +145,11 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
       // As in the notes: who inspects the roof, and a call about the inspection, keep their day when the inspection moves.
       if (ofAnotherPart(part, before) || (CALLS_ABOUT.test(text.slice(0, p.start)) && !CALLS_ABOUT.test(before.slice(0, own?.start)))) return "other";
       if (!otherThing(mine, theirs) && forTwo(text.slice(0, p.start), before)) return "shared";
+      // "Next steps: send comps and call the lender by": the day may be that of the comps too, which stand in front of "and" or a comma without a day of their own.
+      if (from && /^(?:and|,)\s$/.test(from[0]) && near?.words.length && otherThing(mine, near) && own && by(before, own.start) && by(text, p.start)) {
+        const front = thingsIn(text.slice(0, from.index).split(AFTER_A_DAY).at(-1)!.toLowerCase());
+        if ([mine.word, ...mine.words].some((w) => front.includes(w.replace(/s$/, "")))) return "shared";
+      }
       if (otherThing(mine, theirs) || (near?.words.length && otherThing(mine, near))) return "other";
       if (mine.word !== theirs.word && onlyWhen(closing(text).slice(0, p.start), mine.word)) return "other";
       // "The home inspection is on" beside a septic inspection that moved, and "the inspections are on" beside one of them.
