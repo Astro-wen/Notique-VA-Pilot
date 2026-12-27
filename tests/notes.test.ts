@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, test } from "node:test";
-import type { Profile } from "@/lib/types";
+import { correctedByUser as byUser } from "@/components/criterion";
+import type { Fact, Profile } from "@/lib/types";
 
 // What a User's correction does to a note and to the work opened from it, who ticked which check, and the logged time.
 // The real handlers of lib/server/rpc.ts run against a database held in memory.
@@ -465,6 +466,35 @@ test("an answer that fixes a note carries the fix, and Undo takes it back", asyn
   assert.equal(tables.tasks[0].description, `Corrected by Jarvis: ${RIGHT}\n\nThree homes in Ballard.`);
   await user("answerFact", { fact_id: NOTE, answer: "undo" });
   assert.deepEqual([tables.tasks[0].description, note().statement, note().verdict], ["Three homes in Ballard.", WRONG, "insufficient"]);
+});
+
+test("ra4-2, es4-2: both sides can tell a note the User put right from one the User only confirmed, in a checked conversation", async () => {
+  const corrected = async () => {
+    const [mine, theirs] = [(await user("getProject", { project_id: PROJECT })).facts[0], (await va("getProject", { project_id: PROJECT })).facts[0]];
+    assert.deepEqual([mine.unverified, mine.confirmed_by_user, theirs.confirmed_by_user], [undefined, true, true]);
+    assert.equal(byUser(mine as unknown as Fact), byUser(theirs as unknown as Fact));
+    return byUser(mine as unknown as Fact);
+  };
+  tables.events[0].status = "submitted";
+  note().verdict = "insufficient";
+  await user("answerFact", { fact_id: NOTE, answer: "fix", statement: RIGHT });
+  assert.equal(await corrected(), true);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  await user("answerFact", { fact_id: NOTE, answer: "yes" });
+  assert.equal(await corrected(), false);
+  await user("answerFact", { fact_id: NOTE, answer: "undo" });
+  // Saved with nothing changed in it.
+  await user("answerFact", { fact_id: NOTE, answer: "fix", statement: WRONG });
+  assert.equal(await corrected(), false);
+});
+
+test("es4-2: a note the User put right is still that after Submit", async () => {
+  await user("correctFact", { fact_id: NOTE, statement: RIGHT });
+  await va("submitEvent", { event_id: EVENT, checks: { pii: true, fair_housing: true, type_match: true } });
+  for (const who of [user, va]) {
+    const fact = (await who("getProject", { project_id: PROJECT })).facts[0];
+    assert.deepEqual([fact.statement, fact.unverified, byUser(fact as unknown as Fact)], [RIGHT, undefined, true]);
+  }
 });
 
 /** A promise the VA could not settle, in a submitted conversation. locked plays a database without the newest migration. */

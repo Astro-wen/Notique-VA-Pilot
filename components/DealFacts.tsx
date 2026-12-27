@@ -89,7 +89,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
     ) : ["approved", "edited"].includes(fact.verdict) && fact.confirmed_by_user ? (
       <span className="inline-flex items-center gap-1 text-xs text-ok pointer-coarse:text-[13px]">
         <BadgeCheck className="h-3.5 w-3.5" />
-        {asUser ? "Confirmed by you" : `Confirmed by ${user}`}
+        {correctedByUser(fact) ? "Corrected" : "Confirmed"} by {asUser ? "you" : user}
       </span>
     ) : null;
   // For the VA everything beside the sentence stands on one line, with the quote at its end. A note with nothing beside it has the quote behind the sentence.

@@ -136,7 +136,9 @@ def handle(fn, a):
         if a["answer"] == "answer":
             return {"ok": True}
         if a["answer"] != "no":
-            S["facts"].append(dict(f, verdict="approved", statement=a.get("statement") or f["statement"], confirmed_by_user=True, verified_by_name="Jarvis Lin"))
+            # A note put right carries what it said before, as on the server. One only confirmed does not.
+            before = {"corrected_from": f["statement"], "corrected_from_day": f["follow_up_date"]} if a["answer"] == "fix" else {}
+            S["facts"].append(dict(f, verdict="approved", statement=a.get("statement") or f["statement"], confirmed_by_user=True, verified_by_name="Jarvis Lin", **before))
         return {"ok": True, "verdict": "declined" if a["answer"] == "no" else "approved", "suggested_tasks": 0}
     if fn == "correctFact":
         f = by(S["facts"], "fact_id")
@@ -381,7 +383,7 @@ def main():
         receipt("Added.").wait_for()
         check("That is right sends the answer", (last_call("answerFact") or {}).get("answer") == "yes")
         open_groups()
-        check("The confirmed item moves into the profile as Confirmed by you", "Confirmed by you" in text() and page.locator("#to-confirm").count() == 0)
+        check("The confirmed item moves into the profile as Confirmed by you", "Confirmed by you" in text() and "Corrected by you" not in text() and page.locator("#to-confirm").count() == 0)
         undo("Added.")
         page.wait_for_selector("#to-confirm")
         check("Undo brings the item back", (last_call("answerFact") or {}).get("answer") == "undo")
@@ -394,6 +396,7 @@ def main():
         check("Correct it sends the corrected wording", c.get("answer") == "fix" and c.get("statement") == "Dana can go up to $950,000.")
         open_groups()
         check("The corrected wording shows in the profile", "Dana can go up to $950,000." in text())
+        check("ra4-2: a note put right under Can you confirm says Corrected by you", "Corrected by you" in text() and "Confirmed by you" not in text())
         undo("Added.")
         page.wait_for_selector("#to-confirm")
         page.click("button:has-text('Not true')")
