@@ -64,7 +64,7 @@ export async function addContact(
   kit: ServerKit,
   actor: Profile,
   project: Project,
-  input: { kind: unknown; value: unknown; person?: unknown },
+  input: { kind: unknown; value: unknown; person?: unknown; /** The try this is, see lib/client/tries.ts. A second one ends on the row the first one made. */ id?: string },
   options: { allowExisting?: boolean } = {},
 ): Promise<ClientContact> {
   if (project.is_own) throw new kit.RpcError("Choose a client.", 400);
@@ -85,7 +85,7 @@ export async function addContact(
   if (!onCard) throw notSetUp(kit);
   const same = onCard.find((c) => c.kind === kind && c.value === value);
   if (same) {
-    if (options.allowExisting) return same;
+    if (options.allowExisting || same.id === input.id) return same;
     throw alreadyHere(kit, kind, value);
   }
   if (onCard.length >= MAX_CONTACTS_PER_PROJECT) throw cardFull(kit);
@@ -109,7 +109,7 @@ export async function addContact(
 
   const added = await db()
     .from("client_contacts")
-    .insert({ project_id: project.id, agent_id: project.agent_id, kind, value, person, created_by: actor.id })
+    .insert({ ...(input.id ? { id: input.id } : {}), project_id: project.id, agent_id: project.agent_id, kind, value, person, created_by: actor.id })
     .select(COLUMNS)
     .single();
   let contact = added.error ? null : (added.data as ClientContact | null);
@@ -129,7 +129,7 @@ export async function addContact(
     const { created_by: addedBy, ...other } = found;
     if (other.project_id === project.id) {
       // Someone added it to this card a moment ago.
-      if (options.allowExisting) return other;
+      if (options.allowExisting || other.id === input.id) return other;
       throw alreadyHere(kit, kind, value);
     }
     const card = await db().from("projects").select("client_name,archived_at").eq("id", other.project_id).maybeSingle();
@@ -183,7 +183,7 @@ export function contactHandlers(kit: ServerKit): Record<string, KitHandler> {
     async addClientContact(ctx, args) {
       const p = kit.me(ctx);
       const project = await kit.loadProject(p, args.project_id);
-      await addContact(kit, p, project, { kind: args.kind, value: args.value, person: args.person });
+      await addContact(kit, p, project, { kind: args.kind, value: args.value, person: args.person, id: typeof args.id === "string" && UUID.test(args.id) ? args.id : undefined });
       return listAfter(project.id);
     },
 

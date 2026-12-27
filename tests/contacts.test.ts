@@ -374,6 +374,19 @@ test("projectContacts lists emails first, then phones, each in the order they we
   assert.deepEqual(Object.keys(list[0]).sort(), ["created_at", "id", "kind", "person", "project_id", "value"]);
 });
 
+test("uc3j-1: the same try again after a lost answer ends on the contact it saved, and another one is still refused", async () => {
+  const { addClientContact } = contactHandlers(kit);
+  const sent = { project_id: DANA.id, kind: "email", value: DANA_EMAIL, person: "Russell Dorn", id: "0a0a0a0a-0000-4000-8000-000000000001" };
+  const first = (await addClientContact({ profile: USER }, sent)) as ClientContact[];
+  assert.deepEqual(await addClientContact({ profile: USER }, sent), first);
+  assert.deepEqual(first.map((c) => [c.id, c.person]), [[sent.id, "Russell Dorn"]]);
+  await refused(addClientContact({ profile: USER }, { ...sent, id: "0a0a0a0a-0000-4000-8000-000000000002" }), 400, `${DANA_EMAIL} is already saved for this client.`);
+  // The first try lands while the second one is on its way.
+  tables.set("client_contacts", []);
+  beforeInsert = () => void Object.assign(seed(DANA, "email", DANA_EMAIL, "Russell Dorn"), { id: sent.id });
+  assert.deepEqual(((await addClientContact({ profile: USER }, sent)) as ClientContact[]).map((c) => c.id), [sent.id]);
+});
+
 test("addClientContact answers with the whole list of the card", async () => {
   const handlers = contactHandlers(kit);
   assert.deepEqual(Object.keys(handlers).sort(), ["addClientContact", "removeClientContact"]);

@@ -4,6 +4,7 @@ import { Mail, Pencil, Phone, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
 import { missingInContact } from "@/lib/client/newContact";
+import { sameTry, type Try } from "@/lib/client/tries";
 import type { ClientContact, ContactKind } from "@/lib/types";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
@@ -153,6 +154,8 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   const page = useRef(contacts);
   page.current = contacts;
   const saving = useRef<Partial<Record<ContactKind, Promise<boolean>>>>({});
+  // An answer can get lost after the contact was saved. The next press is the same try then, and not a second contact.
+  const tries = useRef<Partial<Record<ContactKind, Try>>>({});
   // Done waits for this a moment, so the page behind does not still say there is no number.
   const shownBehind = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -228,8 +231,11 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     setProblem((e) => ({ ...e, [kind]: null }));
     // What was removed is really gone first, so the same address can be typed again and a full card has room.
     sendRemovals();
+    const what = { project_id: projectId, kind, value, person: whose };
+    const { id } = (tries.current[kind] = sameTry(tries.current[kind], what));
     try {
-      took(await inOrder(() => rpc<ClientContact[]>("addClientContact", { project_id: projectId, kind, value, person: whose })));
+      took(await inOrder(() => rpc<ClientContact[]>("addClientContact", { ...what, id })));
+      tries.current[kind] = undefined;
       setDraft((d) => ({ ...d, [kind]: "" }));
       if (whose) setSavedPerson(whose);
       return true;
