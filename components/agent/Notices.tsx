@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { allowSteps, deviceWord, keepNotices, notNow, shareStep, toOffer, turnOff, turnOn, useNotices } from "@/lib/client/push";
 import { firstName } from "@/lib/client/who";
 import type { MeResult } from "@/lib/types";
+import { AskContact, useContact } from "../AskContact";
 import { useSession } from "../Session";
 import { Button, Card, Fold, Modal } from "../ui";
 import { zoneToAsk } from "./ZoneCard";
@@ -42,6 +43,16 @@ function Steps({ of }: { of: string[] }) {
       ))}
     </ol>
   );
+}
+
+/** Who helps when the steps do not. Nothing while nobody at Notique is named. */
+function StillStuck() {
+  const contact = useContact();
+  return contact?.phone || contact?.email ? (
+    <p className="mt-3 text-sm pointer-coarse:text-[15px]">
+      Does that not work? <AskContact contact={contact} />
+    </p>
+  ) : null;
 }
 
 function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
@@ -117,6 +128,7 @@ export function NoticesWindow({ open, onClose }: { open: boolean; onClose: () =>
       </p>
       {here === "on" ? null : <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">{whatFor()}</p>}
       {here === "add" || here === "blocked" ? <Steps of={here === "add" ? addSteps() : allowSteps()} /> : null}
+      {here === "blocked" ? <StillStuck /> : null}
       {here === "on" || here === "off" ? (
         <Button className="mt-4" variant={here === "off" ? "primary" : "outline"} busy={busy} onClick={() => void press(() => (here === "on" ? turnOff(me) : turnOn(me)))}>
           {here === "on" ? "Turn off" : "Turn on notices"}

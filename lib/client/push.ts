@@ -49,7 +49,7 @@ export function allowSteps(): string[] {
   if (deviceWord() === "computer") return ["Click the icon to the left of the web address.", "Allow notifications for this site.", BACK_HERE];
   return fromIcon()
     ? ["Open Settings, then Apps, then Notique.", "Tap Notifications and turn them on.", BACK_HERE]
-    : ["Tap the icon to the left of the web address.", "Tap Permissions, then Notifications, and allow them.", BACK_HERE];
+    : ["Find the web address at the top of the screen, outside Notique. Tap the icon to the left of it.", "Tap Permissions, then Notifications, and allow them.", BACK_HERE];
 }
 /** Opened from the icon on the home screen. */
 export const fromIcon = () => window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
