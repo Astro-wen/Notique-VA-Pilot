@@ -57,7 +57,7 @@ export async function comingUp(
   return rows
     .flatMap((r) => {
       const heard = Array.isArray(r.events) ? r.events[0] : r.events;
-      if (!heard || old.has(r.id) || settled.has(r.id)) return [];
+      if (!heard || old.has(r.id) || settled.has(r.id) || said.get(r.id) === "") return [];
       const typed = !!r.said_at || r.verdict === "edited" || r.verified_by === user.id;
       const day = noteDay({ ...r, said: !!r.said_at, agent_id: user.id, follow_up_date: days.has(idea(r)) ? (days.get(idea(r)) ?? null) : r.follow_up_date, day_off: days.has(idea(r)) && !days.get(idea(r)), typed, said_at: r.said_at ?? heard.occurred_at, tickets: (r.tasks ?? []).map((t) => t.status) }, now, user.timezone);
       return day === null ? [] : [{ id: r.id, project_id: r.project_id, day: ymd(day), text: said.get(r.id) ?? r.statement, ...(r.said_at ? { said: true } : {}), unverified: !!r.said_at || (r.verdict === "insufficient" || (heard.status !== "submitted" && r.verified_by !== user.id)) }];

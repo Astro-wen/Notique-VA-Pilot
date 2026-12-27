@@ -1025,7 +1025,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         const heard = Array.isArray(events) ? events[0] : events;
         const set = moved.has(suggested(tasks));
         if (set) n.follow_up_date = moved.get(suggested(tasks)) ?? null;
-        return heard && !replaced.has(n.id) ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, asked: verdict === "insufficient", typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, as_now: said.get(n.id), tickets: (tasks ?? []).map((t) => t.status) }] : [];
+        return heard && !replaced.has(n.id) && said.get(n.id) !== "" ? [{ ...n, agent_id: heard.agent_id, said_at: said_at ?? heard.occurred_at, said: !!said_at, asked: verdict === "insufficient", typed: !!said_at || verdict === "edited" || verified_by === heard.agent_id, day_off: set && !n.follow_up_date, as_now: said.get(n.id), tickets: (tasks ?? []).map((t) => t.status) }] : [];
       });
 
       // The last thing that happened on each client, from three bounded reads.

@@ -5149,6 +5149,20 @@ stillDay("eo-o5: Deal status, the User's page and the shared page give one day f
   assert.ok((await statements(va)).includes(PLUMBERS.statement));
 });
 
+stillDay("also-p6: what comes up leaves out a note about a person whose day moved, and a promise names the new day of another thing", async () => {
+  const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };
+  const RULE: Row = { section: "people", tag: "Vendor", statement: "Dale Voss will do the home inspection on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };
+  const GRACE: Row = { ...RULE, statement: "Grace Lee will do the appraisal on Tuesday, December 29 at 1 PM." };
+  const KEYS: Row = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will bring the keys for the home inspection on Tuesday, December 29 at 10 AM, and call Dale by Monday, December 28.", follow_up_date: "2026-12-28" };
+  const HOME: Row = { section: "next_steps", tag: "Client", subject: "Connie", statement: "Connie will be home for the home inspection on Tuesday, December 29.", follow_up_date: "2026-12-29" };
+  const now = "The home inspection is on Thursday, December 31 at 2 PM.";
+  await movedIn([check, RULE, GRACE, KEYS, HOME], [[check, now]]);
+  (tables.facts.find((f) => f.statement === now) as Row).follow_up_date = "2026-12-31";
+  const all = [now, GRACE.statement, KEYS.statement.replace("Tuesday, December 29 at 10 AM", "Thursday, December 31 at 2 PM"), HOME.statement].sort();
+  assert.deepEqual((await herCard()).coming.map((c: Row) => c.text).sort(), all);
+  assert.deepEqual((await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.title).sort(), all);
+});
+
 const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };
 stillDay("f25: a promise made anew with another day for the thing it is for strikes the old one in the instruction and names it in the draft", async () => {
   const first = await add(user, "First call", "text_upload", [CHECKLIST]);
