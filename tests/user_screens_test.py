@@ -348,7 +348,7 @@ def main():
         check("A suggestion alone opens no Waiting on you. It stands as one quiet line", page.locator("[data-tour='waiting']").count() == 0 and "Waiting on you" not in t and page.locator("p:has-text('VA1 can do 1 thing for you') button:has-text('See')").count() == 1)
         check("Promises are the first group", groups.first.inner_text().startswith("Promises"), groups.first.inner_text())
         check("The note to confirm is asked on the page itself", "Would Dana consider a condo" in page.locator("#to-confirm").inner_text())
-        check("With checked and unchecked notes side by side, only the unchecked ones are marked", t.count("Not checked yet") == 3 and "Verified by" not in t, str(t.count("Not checked yet")))
+        check("With checked and unchecked notes side by side, only the unchecked ones are marked, and the numbers of an unchecked conversation too", t.count("Not checked yet") == 4 and page.locator("div:has(> h3:text-is('Numbers and dates'))").inner_text().split("\n") == ["Numbers and dates", "Not checked yet"] and "Verified by" not in t, str(t.count("Not checked yet")))
         check("Under Criteria a note says how firm it is, in the line with its date", t.count("Must have") == 2 and page.locator("#section-needs span:text-is('Must have')").count() == 2 and t.count("Must have") == page.locator("#section-needs").inner_text().count("Must have"), str(t.count("Must have")))
         check("No other note carries a label", not any(x in t for x in ("Ruled out", "You promised", "Dana promised", "Open question")))
         done_buttons = page.locator("button:visible", has_text="Mark done").count()

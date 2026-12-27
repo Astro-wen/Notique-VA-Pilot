@@ -7,7 +7,7 @@ import { withOldDay } from "@/lib/client/promises";
 import { stillSays, summaryNow } from "@/lib/client/summary";
 import type { EventRow, Fact } from "@/lib/types";
 import { Struck } from "../Amounts";
-import { Button, Card, Fold, cx } from "../ui";
+import { Badge, Button, Card, Fold, cx } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
 
 /** A list longer than this starts with its first rows and opens the rest on demand. */
@@ -155,7 +155,11 @@ export function Latest({
       {event.summary && !earlier ? <Summary className="mt-1.5" text={event.summary} read={said} notes={facts.filter((f) => f.event_id === event.id)} /> : null}
       {rows.length ? (
         <div>
-          <h3 className="mt-4 text-[13px] font-semibold pointer-coarse:text-sm">Numbers and dates</h3>
+          <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className="text-[13px] font-semibold pointer-coarse:text-sm">Numbers and dates</h3>
+            {/* Once more here: the line above stands before the summary, and these are what somebody acts on. */}
+            {fresh ? <Badge className="pointer-coarse:text-[13px]">Not checked yet</Badge> : null}
+          </div>
           <ul className="mt-0.5 divide-y divide-line">
             {shown.map((f) => {
               const old = oldDay(f, changes?.get(f.id), tz);
