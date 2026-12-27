@@ -6017,6 +6017,30 @@ stillDay("ed4-1: the list beside Deliver names a note that gave one amount or da
   assert.deepEqual(await over("The home inspection is on Tuesday, January 5 at 9 AM."), [[], []]);
 });
 
+stillDay("ed4-2: an amount that stands for another thing is never called old in a list line, and without such a note the clear line stays", async () => {
+  const D = (statement: string): Row => ({ section: "decisions", tag: "Decision", statement });
+  const over = async (body: string) => {
+    const id = tables.tasks[0].id;
+    await toldOf(id, body);
+    (tables.task_drafts.find((d) => d.task_id === id) as Row).body = body;
+    const told = (await toldOf(id, body)).map((c: unknown[]) => c[1]);
+    return [told, ((await va("getTask", { task_id: id })).draft.changed ?? []).map((c: Row) => c.statement)];
+  };
+  const [credit, now] = [D("The roof credit is $10,000."), "The roof credit is $7,500."];
+  for (const [other, line] of [["The earnest money is $10,000.", "Earnest money: $10,000"], ["The earnest money is $10,000.", "Earnest money deposit: $10,000 due at signing"], ["The commission is $10,000.", "Commission: $10,000"]]) {
+    await movedIn([credit, D(other)], [[credit, now]], "Write the counter offer");
+    assert.deepEqual(await over(`Roof credit: $7,500\n${line}`), [[], [now]], line);
+    // A draft that is wrong is never without a line.
+    assert.deepEqual((await over("Roof credit: $10,000")).flat().length, 1, line);
+    assert.deepEqual(await over("Roof credit: $7,500"), [[], []], line);
+  }
+  // Nothing else has the amount, or another note says it of the credit itself.
+  for (const notes of [[credit], [credit, D("The earnest money is $12,000.")]]) {
+    await movedIn(notes, [[credit, now]], "Write the counter offer");
+    assert.deepEqual(await over("Roof credit: $10,000"), [["$7,500"], []]);
+  }
+});
+
 stillDay("ed3-6: a draft the VA put right by hand is told again when the day or the price changes a second time", async () => {
   const [day, price]: Row[] = [{ ...CHECKUP, statement: "The home inspection is on Tuesday, January 5 at 9 AM." }, { section: "decisions", tag: "Decision", statement: "62 Quarry Lane will be listed at $615,000." }];
   const [day2, price2] = ["The home inspection is on Friday, January 8 at 2 PM.", "62 Quarry Lane will be listed at $619,000."];
