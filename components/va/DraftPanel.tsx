@@ -580,7 +580,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
 
       {!writing && outdated && text.trim() ? <p className="mt-2 text-[13px] font-medium text-warn">The request changed after this draft was written.</p> : null}
 
-      {editable || (writing && text.trim()) ? (
+      {(writing ? text.trim() : editable) ? (
         <div ref={box}>
           {/* Above the box, where it is seen: the lower edge is often under the bar with Deliver. */}
           <Fold open={!writing && !!theirs}>
