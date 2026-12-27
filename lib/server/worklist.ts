@@ -415,12 +415,14 @@ export function moveInDoubt(text: string): boolean {
 }
 /** "Dale cannot come on Tuesday and moved the inspection to": the doubt in front is why it moved, not whether it did. */
 const DID_MOVE_IT = /^(?:moved|rescheduled|pushed|changed|postponed)\s+(?:the|their|his|her)\b/;
-/** In front of it, words that doubt the move as well: "may have called and moved the inspection to". */
-const DOUBTS_BOTH = /\b(?:if|unless|whether|maybe|perhaps|possibl[ey]|probably|likely|almost|nearly|thinks?|believes?|guess\w*|seems?|(?:may|might|could|would|should|must)(?:n['\u2019]t|\s+not)?\s+have)\b/i;
+/** In front of it, words that doubt the move as well: "may have called and moved the inspection to". "Is not sure that Dale", "did not call the sellers": there the doubt is no reason why it moved. */
+const DOUBTS_BOTH = /\b(?:if|unless|whether|maybe|perhaps|possibl[ey]|probably|likely|almost|nearly|thinks?|believes?|guess\w*|seems?|(?:may|might|could|would|should|must)(?:n['\u2019]t|\s+not)?\s+have|to have|sure|certain|true|clear|confirmed|thought|hop(?:es?|ed|ing)|wish\w*|suggest\w*|tentativ\w*|never|(?:does|do|did)(?:n['\u2019]t|\s+not)\s+know|ha(?:s|ve|d)(?:n['\u2019]t|\s+not)|call(?:s|ed|ing)?|that(?!\s+(?:day|date|time|hour|morning|afternoon|evening|week)))\b/i;
+/** Behind it, what NOT_SETTLED does not name: "as long as Connie agrees", "but Connie objected". */
+const ON_TERMS = /\b(?:but|as long as|provided|assuming|depend\w*|when|said no|for now|drafts?)\b/i;
 /** Whether the move is only recommended, wanted, asked for or possible, so the older day still stands. "Since Dale cannot come the inspection moved" says why it did. */
 export function notMovedYet(text: string): boolean {
   const m = moveIn(text);
-  if (m && !m.asks && /\band\s+$/.test(m.clause) && DID_MOVE_IT.test(m.behind) && !DOUBTS_BOTH.test(m.clause) && !MOVE_TAKEN_BACK.test(m.behind)) return false;
+  if (m && !m.asks && /\band\s+$/.test(m.clause) && DID_MOVE_IT.test(m.behind) && !DOUBTS_BOTH.test(m.front) && !MOVE_TAKEN_BACK.test(m.behind) && !NOT_SETTLED.test(m.behind.replace(WRITTEN_DATE, " ")) && !ON_TERMS.test(m.behind)) return false;
   return !!m && (m.asks || (NOT_MOVED.test(m.clause) && !/^\s*(?:since|because|as|after|when)\b/i.test(m.clause)));
 }
 
