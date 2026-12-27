@@ -807,6 +807,19 @@ def main():
         page.wait_for_timeout(800)
         check("Trying the file again makes no second request", sum(f == "createTask" for f, _ in S["calls"]) == before + 1)
         page.locator("[data-modal] button:text-is('Close')").last.click()
+        # hu2-01: the row and the request say it, also after the page was away. Opened, the row is quiet again.
+        page.reload()
+        row = page.locator("[data-tour='home-with'] li", has_text="Flyer for the open house")
+        row.wait_for()
+        check("A file that did not go is said on the row of its request", '"report.pdf" did not go through.' in row.inner_text(), row.inner_text())
+        # The stand in gives every request that is made one id. The cancelled one goes.
+        S["tasks"] = [t for t in S["tasks"] if t["id"] != S["tasks"][-1]["id"] or t is S["tasks"][-1]]
+        page.goto(f"{BASE}/agent?project={PID}&request={S['tasks'][-1]['id']}")
+        page.wait_for_selector("[data-modal] p[role=alert]:has-text('did not go through.')")
+        check("A request nobody started says what comes next", "VA1 will give you a time and send the finished work here." in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
+        page.goto(f"{BASE}/agent")
+        row.wait_for()
+        check("Once the request was opened the row says it no more", "did not go through" not in row.inner_text(), row.inner_text())
         S["tasks"][-1].update(seen_by="VA1", needed_by=None)
         page.goto(f"{BASE}/agent")
         seen = page.locator("[data-tour='home-with'] li", has_text="Flyer for the open house")
@@ -1320,7 +1333,18 @@ def her_requests(browser, session):
     page.route("**://*.supabase.co/**", lambda r: r.fulfill(status=200, content_type="application/json", body="{}") if r.request.method in ("PUT", "POST") else r.abort())
     main = lambda: " ".join(page.inner_text("main").split())
 
+    # hu2-02: what should change waits until it is sent or cancelled
     page.goto(f"{BASE}/agent?project={PID}&request={email['id']}")
+    for leave, stays in (("[data-modal] button[aria-label='Close']", "Shorter, please."), ("[data-modal] button:text-is('Cancel')", "")):
+        page.click("button:text-is('Ask for changes')")
+        page.fill("[data-modal] textarea:below(:text('What should change?'))", "Shorter, please.")
+        page.locator(leave).last.click()
+        page.reload()
+        page.click("button:text-is('Ask for changes')")
+        page.wait_for_selector("text=What should change?")
+        kept = page.locator("[data-modal] textarea").last.input_value()
+        check(f"hu2-02: Ask for changes left with {'the X' if stays else 'Cancel'}", kept == stays, kept)
+        page.locator("[data-modal] button:text-is('Cancel')").last.click()
     page.click("button:has-text('Send to Dana')")
     page.wait_for_function("window.shared.length")
     check("c4: the subject of an email is the title of what is shared", page.evaluate("window.shared") == [{"title": "Lender contact", "text": "Hi Dana,\n\nPriya can call you."}], str(page.evaluate("window.shared")))
