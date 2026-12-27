@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { profileNote } from "@/components/dealNote";
+import { correctedAway } from "@/lib/client/amounts";
 import { asNow, promiseParts, withOldDay } from "@/lib/client/promises";
 import { inNoNote, staleIn, stillSays, summaryNow } from "@/lib/client/summary";
 import { leavesIt } from "@/lib/server/lastTalk";
@@ -249,6 +250,16 @@ test("a struck day that another thing takes its day from has the line", () => {
   const said = (rest: string) => now(`The home inspection is ${J4} at 10 AM${rest}`, inspection, appraisal);
   for (const rest of [", and the appraisal is the same day at 2 PM.", ". Ruth will send the code by that day.", ". The appraisal is the day after."]) assert.deepEqual(said(rest), [[`${J4} > ${J6}`], true], rest);
   for (const rest of [" with Abe Lowe.", ". Photos are Friday, January 15, and Tom comes that day."]) assert.deepEqual(said(rest), [[`${J4} > ${J6}`], false], rest);
+});
+
+test("hd2-2: a small number that stands for something else does not hide a changed amount", () => {
+  const away = (before: string, statement: string) => correctedAway(before, statement, DAY).map((c) => [(c.was as number) / 100, c.now]);
+  const CREDIT = "The sellers give a $5,000 roof credit.";
+  assert.deepEqual(away(CREDIT, "The sellers give a $6,000 roof credit instead of 5000."), [[5000, "$6,000"]]);
+  assert.deepEqual(away("The rent is $2,025 a month.", "The rent is $2,100 a month for 2025."), [[2025, "$2,100"]]);
+  assert.deepEqual(away("The dues are $450.", "The dues for condo 450 are $500."), [[450, "$500"]]);
+  assert.deepEqual(away("The credit is $5,000 and the fee is $300.", "The credit is $6,000 instead of 5000, with no fee.").map(([was]) => was), [5000, 300]);
+  for (const [before, statement] of [[CREDIT, "The sellers give a 5000 roof credit."], ["The dues are $450 a month.", "The dues are 450 a month."], ["The credit is $5,000 and the fee is $300.", "The credit is 5000 and the fee is $300."]]) assert.deepEqual(away(before, statement), [], statement);
 });
 
 test("es2-1: what is struck in the note is not said any more", () => {

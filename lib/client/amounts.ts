@@ -70,7 +70,7 @@ const TYPED = new RegExp(`${AMOUNT.source}|\\b\\d{1,3}(?:,\\d{3})+\\b|\\b\\d+\\s
 /** What the User types on a phone, "1.3M", "1.3 mil", "640 thousand" and "640000", is worth. It only tells that an amount was not taken out. */
 const typedShort = (text: string) => [...text.matchAll(/(?<![\d.,])(\d+(?:\.\d+)?)\s?(mm?|mil|million|k|thousand)\b|(?<![\d.,$])(\d{5,})\b(?![.,]\d)/gi)].map((m) => Math.round(parseFloat(m[1] ?? m[3]) * (!m[2] ? 1 : /^m/i.test(m[2]) ? 1e6 : 1e3) * 100));
 /** A number of three or four digits without a sign: "a 5000 credit", "450 a month". A house or unit number, a part of a telephone number, a year behind "in" and a measure are none. */
-const SMALL = /(?<![\d.,$#/:-]|\d\s|\b(?:unit|apt\.?|suite|number|no\.)\s)(?<!\b(?:in|since|from|until|built|year)\s(?=(?:19|20)\d\d\b))\d{3,4}\b(?![.,/:-]?\d|\s\d|%|\s?(?:sq|square|feet|foot|ft|acres?|miles?|percent|homes|houses|units|people)\b|\s+(?:[NSEW]{1,2}\.?\s+)?(?:\p{Lu}\p{Ll}|\d+(?:st|nd|rd|th)\b))/gu;
+const SMALL = /(?<![\d.,$#/:-]|\d\s|\b(?:unit|apt\.?|suite|number|no\.)\s)(?<!\b(?:in|since|from|until|built|year)\s(?=(?:19|20)\d\d\b))(?<!\b(?:instead of|rather than|not|up from|down from)\s)\d{3,4}\b(?![.,/:-]?\d|\s\d|%|\s?(?:sq|square|feet|foot|ft|acres?|miles?|percent|homes|houses|units|people)\b|\s+(?:[NSEW]{1,2}\.?\s+)?(?:\p{Lu}\p{Ll}|\d+(?:st|nd|rd|th)\b))/gu;
 /** What was typed anew in the place of an amount. A number that stood there before is nothing new. */
 function typedSmall(before: string, statement: string): number[] {
   const was = [...(before.match(SMALL) ?? [])];
@@ -82,7 +82,8 @@ function takenOut(before: string, statement: string): Map<number, string | null>
   const [was, is] = [before, statement].map((t) => [...t.matchAll(TYPED)].map((m) => m[0]));
   const rest = (t: string) => t.replace(TYPED, "#").replace(/\s+/g, " ").trim();
   const inPlace = was.length === is.length && rest(before) === rest(statement);
-  const now = new Set([...is.map(worth), ...typedShort(statement), ...typedSmall(before, statement)]);
+  // Where as many amounts with a sign stand as before, a small number is something else: "a $6,000 credit instead of 5000".
+  const now = new Set([...is.map(worth), ...typedShort(statement), ...(is.length < was.length ? typedSmall(before, statement) : [])]);
   const gone = [...amounts(before).keys()].filter((a) => !now.has(a));
   const come = [...amounts(statement)].filter(([a]) => !was.some((x) => worth(x) === a));
   return new Map(gone.map((a) => [a, inPlace ? is[was.findIndex((x) => worth(x) === a)] : gone.length === 1 && come.length === 1 ? come[0][1] : null]));
