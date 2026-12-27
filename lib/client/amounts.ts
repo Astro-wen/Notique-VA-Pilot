@@ -649,6 +649,8 @@ export interface CorrectedAway {
   houses?: House[];
   /** What an older amount was, where a note which stands gives it to something else: an older list price that is also an offer. Only a clause that speaks of this and of no other figure counts. */
   shared?: string;
+  /** What another note which stands calls this very amount: "earnest", "commission". A list line with that label does not count. */
+  beside?: string[];
   /** It was the deadline of another promise. Only a sentence that promises this thing, with every word of it, by that day counts. */
   due?: true;
 }
@@ -799,10 +801,23 @@ const ONE_FIGURE: Record<string, RegExp> = { list: /\b(?:list(?:ed|ing|s)?|askin
 /** Whether a clause speaks of this kind of figure and of nothing else that has a price. */
 const ofOneFigure = (clause: string, kind: string) => !!ONE_FIGURE[kind]?.test(clause) && !Object.entries(ONE_FIGURE).some(([other, says]) => other !== kind && says.test(clause)) && !/\b(?:counter|floor|lowest|apprais|sold|paid|below|least|less|loan|owe|payoff)\w*/i.test(clause);
 
+/** The words by which a sentence gives this amount to what is surely another figure than the changed one: "earnest" in "The earnest money is $10,000". */
+export const besideIn = (sentence: string, c: CorrectedAway): string[] => whereNamed(sentence, c).filter((x) => x.another).flatMap((x) => {
+  const clause = clauseAt(sentence, x.start, x.end);
+  return KINDS.flatMap(([here, there]) => (there.test(c.said) ? [] : here.exec(clause)?.[0] ?? []));
+});
+/** Whether an amount stands behind a label that names what another note gives it to: "Earnest money: $10,000". A label that also names the changed figure says nothing for certain. */
+function labelledBeside(text: string, at: number, c: CorrectedAway): boolean {
+  const label = c.beside?.length ? /(?:^|\n)[^\S\n]*(?:[-*\u2022]|\d+[.)])?([^\n:.!?]*):[^\S\n]*$/.exec(text.slice(0, at))?.[1] : undefined;
+  if (!label || KINDS.some(([here, there]) => here.test(label) && there.test(c.said))) return false;
+  const name = label.split(CLAUSE)[0];
+  return KINDS.some(([here]) => here.test(name) && c.beside!.some((word) => here.test(word)));
+}
+
 /** Those of them that a text still holds. is: as the text writes it. */
 export function stillThere(text: string, away: CorrectedAway[] | undefined): (CorrectedAway & { is: string })[] {
   return (away ?? []).flatMap((c) => {
-    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !leftIn(text, m.index) && !atOneOf(text, m.index, c) && (!c.shared || ofOneFigure(clauseAt(text, m.index, m.index + m[0].length), c.shared)) && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
+    const found = typeof c.was === "string" ? (c.was.length === 4 ? bareYears(text).filter((y) => y.year === c.was).map((y) => [y.start, y.year] as const) : [...text.matchAll(dayForm(c.was))].map((m) => [m.index, m[0]] as const)).find(([at, is]) => ofIt(text, at, at + is.length, c))?.[1] : [...text.matchAll(TYPED)].find((m) => worth(m[0]) === c.was && !leftIn(text, m.index) && !atOneOf(text, m.index, c) && (!c.shared || ofOneFigure(clauseAt(text, m.index, m.index + m[0].length), c.shared)) && !anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) && !labelledBeside(text, m.index, c) && !(c.noted && priceElsewhere(text, m.index, m.index + m[0].length, c.said)))?.[0];
     return found ? [{ ...c, is: found }] : [];
   });
 }

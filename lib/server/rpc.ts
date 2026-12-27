@@ -63,7 +63,7 @@ import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, withoutThingsDays, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
-import { amountParts, asItStands, correctedAway, repeatsOlder, sameElsewhere, stillThere, whereNamed, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
+import { amountParts, asItStands, besideIn, correctedAway, repeatsOlder, sameElsewhere, stillThere, whereNamed, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
 import { asNow, keptDayIsOver, promiseParts, withDayNow, withoutOlderDay } from "@/lib/client/promises";
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
@@ -3318,9 +3318,14 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     const all = sameElsewhere(c, notes.filter((n) => n.stands && n.section !== "questions" && !changes.some((x) => (x.earlier ?? [x.before]).includes(n.statement))).map((n) => n.statement));
     return all.length ? { houses: all } : {};
   };
-  // "The buyers offered $615,000" stands while the list price left that amount: then only a draft that says it of the list price itself is certainly wrong. Of any other figure only the change itself is told beside the draft, also where the note says earnest money and the change a credit.
-  const offered = (c: CorrectedAway & { by?: ChangedSince }) => typeof c.was === "number" && !!c.by
-    && notes.some((n) => n.stands && !["questions", "next_steps"].includes(n.section ?? "") && n.statement !== c.by!.statement && !changes.some((x) => [x.before, ...(x.earlier ?? [])].includes(n.statement)) && (otherFigure(n.statement, [c.by!.statement, c.said]) ? whereNamed(n.statement, c).length > 0 : whereNamed(n.statement, c).some((x) => x.another)));
+  // "The buyers offered $615,000" stands while the list price left that amount: then only a draft that says it of the list price itself is certainly wrong. Of any other figure only the change itself is told beside the draft.
+  const others = (c: CorrectedAway & { by?: ChangedSince }) => (typeof c.was !== "number" || !c.by ? [] : notes.filter((n) => n.stands && !["questions", "next_steps"].includes(n.section ?? "") && n.statement !== c.by!.statement && !changes.some((x) => [x.before, ...(x.earlier ?? [])].includes(n.statement))));
+  const offered = (c: CorrectedAway & { by?: ChangedSince }) => others(c).some((n) => otherFigure(n.statement, [c.by!.statement, c.said]) && whereNamed(n.statement, c).length > 0);
+  // "The earnest money is $10,000" stands while the roof credit left that amount: the list line "Earnest money: $10,000" is right.
+  const beside = (c: CorrectedAway & { by?: ChangedSince }) => {
+    const words = others(c).flatMap((n) => besideIn(n.statement, c));
+    return words.length ? { beside: Array.from(new Set(words)) } : {};
+  };
   const toldOf: typeof away = away
     .flatMap((c) => (!offered(c) ? [c] : [{ ...c, shared: kindOfChange([c.by!.statement, c.said]) ?? "other" }]))
     .filter((c) => !stillThere(promised(c) ? `${note?.statement}\n${saying(c)}` : saying(c), [c]).length)
@@ -3345,7 +3350,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     // Two things can have left the same day: one line speaks of both when they went to one day.
     .map((c, _, all) => (c.of ? { ...c, of: Array.from(new Set(all.filter((x) => x.was === c.was && x.now === c.now).flatMap((x) => x.of ?? []))) } : c))
     .filter((c, i, all) => all.findIndex((x) => x.was === c.was && (!x.of || x.now === c.now)) === i)
-    .map(({ was, now, said, newer, moved: by, by: change, of, but, also, shared }) => ({ was, now, said, ...(shared ? { shared } : {}), ...(newer ? { newer } : {}), ...(change && typeof was === "number" ? { noted: true as const } : {}), ...houses({ was, now, said }), ...(by ? { moved: by } : {}), ...(of ? { of, but, ...(also?.length ? { also } : {}) } : {}) }));
+    .map(({ was, now, said, newer, moved: by, by: change, of, but, also, shared }) => ({ was, now, said, ...(shared ? { shared } : beside({ was, now, said, by: change })), ...(newer ? { newer } : {}), ...(change && typeof was === "number" ? { noted: true as const } : {}), ...houses({ was, now, said }), ...(by ? { moved: by } : {}), ...(of ? { of, but, ...(also?.length ? { also } : {}) } : {}) }));
   // Of a note the VA removed because the User said that it is not true.
   const gone = changes.flatMap((c) => (c.checked && c.away) || []).filter((c, i, all) => c.was !== day && !corrected.some((x) => x.was === c.was) && all.findIndex((x) => x.was === c.was) === i);
   // The promise of this very request gives up its older day where the marks of the request strike it in its sentence as well.

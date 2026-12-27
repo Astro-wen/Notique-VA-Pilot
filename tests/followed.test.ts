@@ -6030,8 +6030,9 @@ stillDay("ed4-2: an amount that stands for another thing is never called old in 
   for (const [other, line] of [["The earnest money is $10,000.", "Earnest money: $10,000"], ["The earnest money is $10,000.", "Earnest money deposit: $10,000 due at signing"], ["The commission is $10,000.", "Commission: $10,000"]]) {
     await movedIn([credit, D(other)], [[credit, now]], "Write the counter offer");
     assert.deepEqual(await over(`Roof credit: $7,500\n${line}`), [[], [now]], line);
-    // A draft that is wrong is never without a line.
-    assert.deepEqual((await over("Roof credit: $10,000")).flat().length, 1, line);
+    // A draft that is wrong keeps its clear line, also beside a right one.
+    for (const wrong of ["Roof credit: $10,000", "The roof credit is $10,000.", "The seller gives a $10,000 credit for the roof.", `${line}\nRoof credit: $10,000`, "Roof credit and commission: $10,000", "The earnest money is due Friday. The roof credit is now: $10,000", "Our commission is unchanged. You get for the roof: $10,000"])
+      assert.deepEqual(await over(wrong), [["$7,500"], []], `${other} ${wrong}`);
     assert.deepEqual(await over("Roof credit: $7,500"), [[], []], line);
   }
   // Nothing else has the amount, or another note says it of the credit itself.
@@ -6039,6 +6040,22 @@ stillDay("ed4-2: an amount that stands for another thing is never called old in 
     await movedIn(notes, [[credit, now]], "Write the counter offer");
     assert.deepEqual(await over("Roof credit: $10,000"), [["$7,500"], []]);
   }
+  // The older sentence has no word for the figure, and the label is not what the other note speaks of.
+  const plain = D("The seller gives $10,000 for the roof.");
+  await movedIn([plain, D("The commission is $10,000.")], [[plain, "The seller gives $7,500 for the roof."]], "Write the counter offer");
+  assert.deepEqual([(await over("Roof credit: $10,000"))[0], (await over("Commission: $10,000"))[0]], [["$7,500"], []]);
+  // A price that another note gives to the loan as well.
+  const price = D("14 Elm Court will be listed at $625,000.");
+  await movedIn([price, D("The list price of the house is fair, and the loan payoff is $625,000.")], [[price, "14 Elm Court will be listed at $620,000."]], "Write the listing email");
+  for (const wrong of ["Price: $625,000", "14 Elm Court, $625,000", "We list at $625,000."]) assert.deepEqual((await over(wrong))[0], ["$620,000"], wrong);
+  assert.deepEqual((await over("Loan payoff: $625,000"))[0], []);
+  // A draft written after the change has no mild line: the clear one is all the VA gets.
+  await movedIn([credit, D("The commission is $10,000.")], [[credit, now]], "Write the counter offer");
+  mock.timers.tick(60000);
+  answer = { draft: "Roof credit: $10,000", gaps: [] };
+  await redraft(tables.tasks[0].id);
+  for (const wrong of ["Roof credit: $10,000", "The roof credit is $10,000."]) assert.deepEqual(await over(wrong), [["$7,500"], []], wrong);
+  assert.deepEqual(await over("Roof credit: $7,500\nCommission: $10,000"), [[], []]);
 });
 
 stillDay("ed3-6: a draft the VA put right by hand is told again when the day or the price changes a second time", async () => {
