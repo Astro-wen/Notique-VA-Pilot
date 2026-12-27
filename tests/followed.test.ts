@@ -6007,6 +6007,20 @@ stillDay("rf3-1: an inspection that moved within the week stands under its new d
   }
 });
 
+stillDay("rf3-1: an inspection that moved is on a list whatever else its note says, and a move that is only recommended is under no new day", async () => {
+  const [A, B] = ["Monday, December 28", "Thursday, December 31 at 2 PM"];
+  const promise: Row = { ...HER_WORD, statement: `Diane will meet Dale for the home inspection on ${A} at 10 AM.`, follow_up_date: "2026-12-28" };
+  const lists = async (now: string) => {
+    await movedIn([MONDAYS, promise], [[MONDAYS, now]]);
+    return [(await herCard()).coming.map((c: Row) => `${c.day} ${c.text}`), (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => `${i.when} ${i.title}`)];
+  };
+  for (const now of [`The home inspection was postponed from ${A} to ${B} because Dale asked for it.`, `The home inspection moved from ${A} to ${B}, as Dale wanted.`, `The home inspection moved from ${A} to ${B}, and Dale should bring the keys.`]) {
+    const [hers, vas] = await lists(now);
+    assert.deepEqual([hers.map((x: string) => x.slice(0, 27)), vas.map((x: string) => x.slice(0, 28))], [["2026-12-31 Diane will meet "], ["Thu, Dec 31 Diane will meet "]], now);
+  }
+  for (const now of [`The lender recommends that the home inspection be moved from ${A} to ${B}.`, `Ruth will get the home inspection moved from ${A} to ${B}.`]) assert.deepEqual(await lists(now), [[], []], now);
+});
+
 stillDay("re-6: a day set by hand after another note moved it is the day Deal status, the User's page, the shared page and the lists give", async () => {
   const thing: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
   const promise: Row = { ...HER_WORD, statement: "Diane will meet Dale for the home inspection on Tuesday, January 5 at 9 AM.", follow_up_date: "2027-01-05", suggested_task: { title: "Prepare the questions for Dale", description: "For the inspection.", category: "Research" } };

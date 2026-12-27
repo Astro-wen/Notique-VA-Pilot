@@ -471,6 +471,13 @@ test("rf3-1: an appointment whose day moved gives way only to a note about the s
   // Nobody has settled the new day.
   assert.deepEqual(up(other("The home inspection may be moved from Tuesday, December 29 to Thursday, December 31 at 2 PM.")), []);
   assert.deepEqual(up(other("The photos may be moved from Tuesday, December 29 to Thursday, December 31.")), ["meets 0"]);
+  // Why it moved, what else is said and a question about it put the day in no doubt.
+  const days = "from Tuesday, December 29 to Thursday, December 31 at 2 PM";
+  for (const statement of [`The home inspection was postponed ${days} because Dale asked for it.`, `The home inspection moved ${days}, as Dale wanted.`, `The home inspection moved ${days}, and Dale should bring the keys.`, `Dale asked for a new day, and the home inspection moved ${days}.`, `At the seller's request the home inspection at 12 May Street moved ${days}.`, `The home inspection moved ${days} because Dale is back on Thursday, and Ruth will ask if the seller can come.`]) assert.deepEqual(up(other(statement)), ["meets 0"], statement);
+  assert.deepEqual(up(other("Does the home inspection on Thursday, December 31 need a radon test?", { section: "questions" })), ["meets 0"]);
+  assert.deepEqual(up(other("Connie wants to be moved out by Thursday, December 31.", { section: "needs" })), ["meets 0"]);
+  // Only recommended, asked or taken back, it does.
+  for (const statement of [`The lender recommends that the home inspection be moved ${days}.`, `Does the home inspection move ${days}?`, `The home inspection moved ${days}, then back to December 29.`, `If Dale agrees, the home inspection moves ${days}.`]) assert.deepEqual(up(other(statement)), [], statement);
   // Too far ahead for the list, it is on it under no day.
   assert.deepEqual([...daysUp([{ ...moved, as_now: moved.as_now!.replace("Thursday, December 31", "Friday, January 15") }], la(26), () => LA)], []);
 });

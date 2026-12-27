@@ -392,6 +392,22 @@ export function withoutDayLeft(text: string): string | null {
   return said;
 }
 
+const A_MOVE = new RegExp(`\\b(?:mov(?:e[ds]?|ing)|reschedul(?:e[ds]?|ing)|push(?:e[ds]|ing)?|chang(?:e[ds]?|ing)|postpon(?:e[ds]?|ing))\\b(?=[^.;]*\\b(?:from|to)\\s+${DATE})|\\bon\\s+${WITH_HOUR},?\\s+instead\\s+of\\b`);
+/** In the words in front of a move: it is only wanted, asked for, possible or denied. "Will be moved" is none of these. */
+const MOVE_IN_DOUBT = new RegExp(`\\b(?:${MAYBE}|must|needs?|recommend\\w*|insist\\w*|demand\\w*|request (?:to|for|that)|open to|agreed to|accept\\w*|expect\\w*|trying|option|offer(?! deadline)|counter\\w*|ha(?:ve|s) the|to (?:have|get|be|move)|(?<!will )be|gets?|getting|not|never|cannot|can)\\b|n['\u2019]t\\b`, "i");
+/** Behind it: "if Dale agrees", "then back to December 29", "and was cancelled". */
+const MOVE_TAKEN_BACK = new RegExp(`${WITH_HOUR},?\\s+(?:if|unless|pending|subject to)\\b|\\b(?:then|and|but|moved)\\s+back\\s+(?:to|on)\\s+${DATE}|\\b(?:then|later|now)\\s+to\\b|\\b(?:error|typo|incorrect|is off)\\b|\\b(?:and|but|then|it)\\s+(?:(?:was|is|has|been|then|now|later|since)\\s+)*(?:cancel\\w*|postpon\\w*|moved|called off|fell through|on hold|off)\\b`);
+/** Whether the sentence speaks of a move that nobody has settled. Why a thing moved ("because Dale asked"), and what else is said beside it, puts it in no doubt. */
+export function moveInDoubt(text: string): boolean {
+  const m = A_MOVE.exec(text);
+  if (!m) return false;
+  // 12 May Street is no "may".
+  const front = text.slice(0, m.index).replace(WRITTEN_DATE, " ").replace(/(?<=\S\s)May\b/g, " ");
+  const behind = text.slice(m.index);
+  const clause = front.split(/[.;,!?]\s|\sso\s|\sand\s(?=the\s)/).pop() as string;
+  return MOVE_IN_DOUBT.test(clause) || /\b(?:if|unless|whether|once)\b/i.test(front) || /^(?:[^.!?]|\.(?!\s+[A-Z]))*\?/.test(behind) || MOVE_TAKEN_BACK.test(behind);
+}
+
 /* ------------------------------------------------------------------ */
 /* The rules                                                           */
 /* ------------------------------------------------------------------ */
@@ -661,12 +677,12 @@ export function noteDay(n: NoteIn, now: Date, tz: string, stays = false): number
 /**
  * The day each of these notes comes up, by note. An appointment whose day moved gives way only to another note of its
  * client that comes up on the new day and is not certainly about another thing. It also goes where such a note only says
- * that the new day may be: "may be moved from December 29 to December 31".
+ * that the new day may be: "may be moved from December 29 to December 31" (moveInDoubt).
  */
 export function daysUp(notes: NoteIn[], now: Date, tzOf: (userId: string) => string): Map<string, number> {
   const sure = new Map(notes.flatMap((n) => { const day = noteDay(n, now, tzOf(n.agent_id)); return day === null ? [] : [[n.id, day] as const]; }));
   const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
-  const maybe = (n: NoteIn, day: number) => namesDay(n.statement, ymd(day)) && UNSURE.test(n.statement.replace(WRITTEN_DATE, " "));
+  const maybe = (n: NoteIn, day: number) => namesDay(n.statement, ymd(day)) && moveInDoubt(n.statement);
   const thing = (n: NoteIn, day: number) => Number.isNaN(Date.parse(n.said_at)) ? null : thingOf(withoutDayLeft(n.as_now ?? n.statement) ?? n.as_now ?? n.statement, ymd(day), new Date(localDay(new Date(n.said_at), tzOf(n.agent_id)) * DAY_MS).toISOString().slice(0, 10));
   const kept = notes.flatMap((n) => {
     const day = sure.has(n.id) ? null : noteDay(n, now, tzOf(n.agent_id), true);
