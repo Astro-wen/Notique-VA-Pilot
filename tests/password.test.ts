@@ -39,8 +39,12 @@ globalThis.fetch = async (input, init) => {
     account.sessions.delete(session);
     return new Response(null, { status: 204 });
   }
+  if (path === "GET /rest/v1/audit_log") {
+    const is = (key: string, value: unknown) => url.searchParams.get(key) === `eq.${value}`;
+    return Response.json(log.filter((r) => is("actor_id", r.actor_id) && is("action", r.action) && String(r.at) >= String(url.searchParams.get("at")).replace("gte.", "")));
+  }
   if (path === "POST /rest/v1/audit_log") {
-    log.push(body);
+    log.push({ at: new Date().toISOString(), ...body });
     return new Response(null, { status: 201 });
   }
   if (path === "DELETE /rest/v1/push_devices") {
@@ -88,13 +92,29 @@ test("a wrong or missing current password changes nothing", async () => {
 });
 
 test("saved again after a lost answer, the password that is changed already is called changed", async () => {
-  account.password = NEXT;
+  await change({ current: NOW, password: NEXT });
+  calls = [];
   assert.deepEqual(await change({ current: NOW, password: NEXT }), { ok: true });
   assert.equal(calls.includes("PUT /auth/v1/user"), false);
-  assert.deepEqual([account.password, [...account.sessions], log.length], [NEXT, ["screen"], 0]);
+  assert.deepEqual([account.password, [...account.sessions], log.length], [NEXT, ["screen"], 1]);
   // It opens another account than the one that asks: nothing is said about it.
   await assert.rejects(handlers.changePassword({ profile: { ...person("va"), id: randomUUID() }, token: "screen" }, { current: NOW, password: NEXT }) as Promise<unknown>, { status: 403, message: "That is not your current password." });
   assert.deepEqual([...account.sessions], ["screen"]);
+});
+
+test("the two boxes swapped change nothing, and nobody is told that something was changed", async () => {
+  // Never changed, or changed by an earlier form.
+  for (const at of [null, new Date(Date.now() - 6 * 60000).toISOString()]) {
+    log = at ? [{ actor_id: ID, action: "user.change_password", at }] : [];
+    await refused({ current: NEXT, password: NOW }, 403, "That is not your current password.");
+    assert.deepEqual([account.password, [...account.sessions]], [NOW, ["screen"]]);
+  }
+  // Somebody else's change says nothing, and neither does a record that cannot be read.
+  log = [{ actor_id: randomUUID(), action: "user.change_password", at: new Date().toISOString() }];
+  await refused({ current: NEXT, password: NOW }, 403, "That is not your current password.");
+  log = [{ actor_id: ID, action: "user.change_password", at: new Date().toISOString() }];
+  refuse = { path: "GET /rest/v1/audit_log", status: 500, body: {} };
+  await refused({ current: NEXT, password: NOW }, 403, "That is not your current password.");
 });
 
 test("a new password that is too short or too long is turned down before anything is asked", async () => {

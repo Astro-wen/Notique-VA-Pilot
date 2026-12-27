@@ -8,6 +8,17 @@ import type { KitHandler, ServerKit } from "./kit";
 
 const NOT_CHANGED = "The password was not changed. Try again.";
 
+const CHANGED = "user.change_password";
+/** How long a change counts as the first try of the same form. */
+const SAME_FORM_MS = 5 * 60000;
+
+/** Whether this person changed the password a moment ago. Not known counts as no. */
+async function justChanged(id: string): Promise<boolean> {
+  const res = await db().from("audit_log").select("id").eq("actor_id", id).eq("action", CHANGED).gte("at", new Date(Date.now() - SAME_FORM_MS).toISOString()).limit(1);
+  if (res.error) logDetail("the last password change", res.error);
+  return !!res.data?.length;
+}
+
 export function passwordHandlers(kit: ServerKit): Record<string, KitHandler> {
   return {
     async changePassword(ctx, args) {
@@ -24,10 +35,11 @@ export function passwordHandlers(kit: ServerKit): Record<string, KitHandler> {
       const check = await own.auth.signInWithPassword({ email: p.email, password: current });
       if (check.error?.status === 429) throw new kit.RpcError("Too many tries. Wait a minute, then try again.", 429);
       if (check.error?.code === "invalid_credentials") {
-        // The answer to the first try may be lost: then the new password opens this account already.
+        // The answer to the first try may be lost: then the new password opens this account already, and the change is on record.
+        // Without that record nothing was changed: the two boxes were swapped, or the password in use was typed as the new one.
         const changed = await own.auth.signInWithPassword({ email: p.email, password: String(password) });
         if (changed.data.session) await endCheck();
-        if (changed.data.user?.id === p.id) return { ok: true };
+        if (changed.data.user?.id === p.id && (await justChanged(p.id))) return { ok: true };
         throw new kit.RpcError("That is not your current password.", 403);
       }
       if (check.error || check.data.user?.id !== p.id) {
@@ -53,7 +65,7 @@ export function passwordHandlers(kit: ServerKit): Record<string, KitHandler> {
         logDetail("password not changed", `${res?.status ?? "no answer"} ${said?.error_code ?? ""}`);
         throw new kit.RpcError(NOT_CHANGED, 500);
       }
-      await kit.audit(p, "user.change_password", "profile", p.id);
+      await kit.audit(p, CHANGED, "profile", p.id);
       // Every other phone is signed out now, a lost one too, so only the one in hand still gets a notice.
       const others = db().from("push_devices").delete().eq("agent_id", p.id);
       const gone = await (typeof endpoint === "string" && endpoint ? others.neq("endpoint", endpoint) : others);
