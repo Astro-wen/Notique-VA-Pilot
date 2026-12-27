@@ -20,7 +20,7 @@ import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
 import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
 import { conversationHandled } from "./Queue";
-import { dayMissing, daysNamed, guessedInSummary, guessedOnNote, isCarried, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, whyClosely, writeTheDay, type NoteContext } from "./words";
+import { dayMissing, daysNamed, guessedInSummary, guessedOnNote, isCarried, movedDay, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, whyClosely, writeTheDay, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -872,13 +872,15 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     editing.current = null;
     delete told.current[fact.id];
     setEditId(null);
+    // A new day in the sentence takes the day of the note with it, unless that was changed in the form.
+    const moved = draft.follow_up_date === (fact.follow_up_date ?? "") ? movedDay(fact.statement, text, fact.follow_up_date ?? null, saidOn) : null;
     const ok = await decide(fact, approved ? "approved" : "edited", {
       ...(base ? { from_statement: base.from_statement, from_follow_up_date: base.from_follow_up_date } : {}),
       ...(draft.section !== fact.section ? { section: draft.section } : {}),
       statement: text,
       tag: (SECTION_TAGS[draft.section] ?? []).includes(draft.tag) ? draft.tag : null,
       subject: SUBJECT_LABEL[draft.section] && !(draft.section === "next_steps" && draft.tag === "Request") ? draft.subject.trim() || null : null,
-      follow_up_date: draft.follow_up_date || null,
+      follow_up_date: moved ?? (draft.follow_up_date || null),
       follow_up_condition: draft.follow_up_condition || null,
       suggested_task: canTask && draft.withTask ? draft.task : null,
     });

@@ -696,6 +696,17 @@ export function otherDays(note: Pick<Fact, "section" | "tag" | "verdict" | "stat
   return named.includes(note.follow_up_date) ? [] : named;
 }
 
+/**
+ * The day the follow up goes to with an edit: the sentence named the day the note has, and now it names one other in its
+ * place. Null when it cannot be told, or the new one is over already.
+ */
+export function movedDay(before: string, after: string, kept: string | null, said: string): string | null {
+  if (!kept) return null;
+  const [was, now] = [daysNamed(before, said), daysNamed(after, said)];
+  const fresh = now.filter((d) => !was.includes(d));
+  return was.includes(kept) && !now.includes(kept) && fresh.length === 1 && fresh[0] >= said ? fresh[0] : null;
+}
+
 /** The name of the browser tab, with the messages that wait in front of it. */
 export const tabTitle = (waiting: number): string => (waiting ? `(${waiting}) Notique` : "Notique");
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
 import { workNames } from "@/lib/server/checkin";
-import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, guessedInSummary, guessedOnNote, isCarried, missedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, whyClosely, workName, isOneThing, isOrder } from "@/components/va/words";
+import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, guessedInSummary, guessedOnNote, isCarried, missedDay, movedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, whyClosely, workName, isOneThing, isOrder } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -672,4 +672,21 @@ test("va13j-5 and ev3-3 (R32): he and she are no guess about somebody who speaks
   assert.deepEqual(guessedInSummary("He sells in May.", context), []);
   assert.deepEqual(guessedInSummary("Leonard Buckley and his wife Dottie want to list in March. He thinks they owe $205,000.", context), []);
   assert.deepEqual(guessedInSummary("Leonard sells in May. Curtis Bell is the mason, and he comes in May.", context), ["he"]);
+});
+
+test("eu3-F4: a new day in the sentence takes the follow up with it, and only then", () => {
+  const said = "2026-12-24";
+  const was = "Harriet has the home inspection set for Wednesday, January 6 at 10 AM.";
+  const moved = (after: string, kept: string | null = "2027-01-06", before = was) => movedDay(before, after, kept, said);
+  assert.equal(moved(was.replace("Wednesday, January 6", "Friday, January 8")), "2027-01-08");
+  assert.equal(moved("Harriet has the home inspection set for Jan 8 at 10 AM."), "2027-01-08");
+  // The same day, no day, two days, a day that is over, no day kept, and one kept for something else.
+  assert.equal(moved(was.replace("10 AM", "11 AM")), null);
+  assert.equal(moved("Harriet has the home inspection."), null);
+  assert.equal(moved(was.replace("Wednesday, January 6", "January 8 or January 9")), null);
+  assert.equal(moved(was.replace("Wednesday, January 6", "Tuesday, December 22")), null);
+  assert.equal(moved(was.replace("Wednesday, January 6", "Friday, January 8"), null), null);
+  assert.equal(moved(was.replace("Wednesday, January 6", "Friday, January 8"), "2027-01-04"), null);
+  // The day it had is still named.
+  assert.equal(moved("The home inspection moved from January 6 to January 8."), null);
 });
