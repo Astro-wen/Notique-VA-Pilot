@@ -16,6 +16,9 @@ const DATE = new RegExp(`(?:\\b(${DAY})(?:\\s+(?:morning|afternoon|evening|night
 const ONE_DAY = new RegExp(`(?<!\\b(?:next|every|each|any|most|an?|Black|Good|Cyber|Easter)\\s)(?<!\\b(?:${DAY})(?:\\s+(?:to|through)\\s|\\s?[-–]\\s?))\\b(${DAY})\\b(?!(?:\\s+(?:to|through)\\s+|\\s?[-–]\\s?)(?:${DAY})\\b|(?:(?:,|,?\\s+(?:and|or))\\s+(?:${DAY}))*\\s+(?:mornings|afternoons|evenings|nights)\\b)`, "g");
 const PASSING = /\b(?:tomorrow|tonight|today|this\s+(?:morning|afternoon|evening|weekend))\b/i;
 
+/** An hour behind a day, or nothing: "at one", ", at nine in the morning", "at 3:30 PM". */
+const HOUR = "(?:,?\\s*(?:at|by)\\s+(?:about\\s+|around\\s+)?(?:\\d{1,2}(?::\\d{2})?|noon|midnight|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:[\\s-](?:thirty|fifteen|forty[\\s-]five))?(?:\\s*(?:[ap]\\.m\\.|[ap]m\\b)|\\s+o['’]clock)?)?(?:,?\\s*in\\s+the\\s+(?:morning|afternoon|evening))?";
+
 const addDays = (ymd: string, n: number) => new Date(Date.parse(ymd) + n * 86400000).toISOString().slice(0, 10);
 const weekday = (ymd: string) => WEEK[new Date(`${ymd}T00:00:00Z`).getUTCDay()];
 
@@ -105,8 +108,9 @@ export function asDaySaid(text: string, said: string, lines: string[]): string {
  * "Which Friday does Denise mean by next Friday for the photos, said on Saturday, December 26?" names the two days instead:
  * "Does Denise mean Friday, January 1 or Friday, January 8 for the photos?" They are the first such day after the
  * conversation and the one a week later. Any other question only loses when it was said. Said on another day, it stays.
+ * One that names no thing quotes the words, with their hour where lines, what the note cites, holds it: "\"Next Friday at one\": is that ...".
  */
-export function whichDay(question: string, said: string): string {
+export function whichDay(question: string, said: string, lines: string[] = []): string {
   const when = new RegExp(`,\\s+said\\s+on\\s+(?:(?:${DAY}),?\\s+)?(${MONTH})\\s+(\\d{1,2})(?:,?\\s+\\d{4})?(?=\\?$)`).exec(question);
   if (when && (YEAR.indexOf(when[1]) + 1 !== Number(said.slice(5, 7)) || Number(when[2]) !== Number(said.slice(8)))) return question;
   const text = when ? question.replace(when[0], "") : question;
@@ -114,7 +118,76 @@ export function whichDay(question: string, said: string): string {
   if (!m || new RegExp(`\\b(?:${MONTH})\\s+\\d`).test(m[4] ?? "")) return text;
   const first = [1, 2, 3, 4, 5, 6, 7].map((n) => addDays(said, n)).find((d) => weekday(d) === (m[1] === "weekend" ? "Saturday" : m[1])) as string;
   const [one, other] = [first, addDays(first, 7)].map((d) => `${m[1] === "weekend" ? "the weekend of " : ""}${longDay(d)}`);
+  const rest = m[4]?.trim() ?? "";
+  if (new RegExp(`^${HOUR}$`, "i").test(rest)) {
+    const heard = rest ? null : new RegExp(`\\bnext\\s+${m[1]}(?=,?\\s+(?:at|by)\\b)(${HOUR})(?=\\s*(?:[.,?!]|$))`, "i").exec(lines.join("\n"))?.[1];
+    return `"Next ${m[1]}${rest ? ` ${rest}` : (heard ?? "")}": is that ${one} or ${other}?`;
+  }
   return `${m[2] ? `${m[2][0].toUpperCase()}${m[2].slice(1)} ${m[3]} mean` : "Is it"} ${one} or ${other}${m[4] ?? ""}?`;
+}
+
+/** The holidays that are always on the same date, as month and day. */
+const HOLIDAYS: Record<string, string> = { "new year's day": "01-01", "new year's eve": "12-31", "new year's": "01-01", "christmas eve": "12-24", "christmas day": "12-25", christmas: "12-25", "the fourth of july": "07-04", "independence day": "07-04", juneteenth: "06-19" };
+
+/**
+ * What a talk makes of "next Friday" where it rules the nearer Friday out right before: "This Friday is New Year's Day.
+ * Next Friday at one?" is the later one. Only a weekday, only when a line says it plainly in the same line or at most two
+ * before, and not when "this Friday" comes up once more. said is the day of the talk. Gives back a function that writes the
+ * day into a text whose cited lines all mean it, and one that tells whether a question only asks for that day.
+ */
+export function laterDays(lines: string[], said: string): { write: (text: string, cited?: number[]) => string; answered: (question: string, cited: number[]) => boolean } {
+  const days = WEEK.filter((day) => day !== weekday(said)).map((day) => {
+    const near = [1, 2, 3, 4, 5, 6].map((n) => addDays(said, n)).find((d) => weekday(d) === day) as string;
+    const [short, holidays] = [`${day.slice(0, 3)}(?:${day.slice(3)})?\\b`, Object.keys(HOLIDAYS).join("|")];
+    const THIS = `\\bthis\\s+(?:coming\\s+)?${short}`;
+    const next = new RegExp(`(?<!\\bthe\\s+)\\bnext\\s+${short}`, "i");
+    const out = new RegExp(
+      `(?<!\\b(?:why|if|whether|or|it)\\s+)\\bnot\\s+(?:(?:on|by|for)\\s+)?${THIS}` +
+        `|${THIS}(?:\\s+(?:is|will\\s+be)|['’]s)\\s+(?:(?:actually|also|already)\\s+)?(?:(${holidays})\\b(?!['’])|thanksgiving\\b|an?\\s+(?:\\w+\\s+)?holiday\\b|the\\s+holiday\\b|(?:out|off|no\\s+good)(?=\\s*(?:[.,;!]|$|\\s(?:so|because|since|for\\s+me)\\b)))` +
+        `|${THIS}\\s+(?:does\\s*n['’]t|does\\s+not|wo\\s*n['’]t|will\\s+not)\\s+work\\b|\\b(?:can['’]t|cannot)\\s+(?:do|make)\\s+(?:it\\s+)?${THIS}`, "gi");
+    /** Where the nearer day was last ruled out in a line, or -1. A holiday that is not on that day rules nothing out. */
+    const ruled = (line: string) => {
+      let at = -1;
+      for (const m of line.replace(/’/g, "'").matchAll(out)) {
+        const end = /[.!?](?:\s|$)/.exec(line.slice(m.index));
+        const asks = end?.[0].startsWith("?") && !next.test(line.slice(m.index, m.index + end.index));
+        if (!asks && (!m[1] || near.endsWith(HOLIDAYS[m[1].toLowerCase()]))) at = m.index + m[0].length;
+      }
+      return at;
+    };
+    const sure = new Set<number>();
+    lines.forEach((line, n) => {
+      if (!next.test(line)) return;
+      const from = [n, n - 1, n - 2].find((k) => k >= 0 && (ruled(lines[k]) >= 0 || (k < n && sure.has(k))));
+      if (from === undefined) return;
+      const after = [lines[from].slice(Math.max(ruled(lines[from]), 0)), ...lines.slice(from + 1, n + 3)].join("\n");
+      const again = [...after.matchAll(new RegExp(THIS, "gi"))].some((m) => ruled(after.slice(Math.max(0, m.index - 20), m.index + 60)) < 0);
+      if (!again && !new RegExp(`\\b(?:${YEAR[Number(near.slice(5, 7)) - 1].slice(0, 3)}[a-z]*\\.?\\s+${Number(near.slice(8))}|the\\s+${Number(near.slice(8))}(?:st|nd|rd|th))\\b`, "i").test(after)) sure.add(n);
+    });
+    const all = lines.flatMap((line, n) => (next.test(line) ? [n] : []));
+    /** Every line that is cited and says it, or every one of the talk, means the later day. */
+    const means = (cited?: number[]) => {
+      const here = cited?.filter((n) => all.includes(n)) ?? [];
+      const of = here.length ? here : all;
+      return of.length > 0 && of.every((n) => sure.has(n));
+    };
+    return { day, near, later: addDays(near, 7), means };
+  });
+  return {
+    write: (text, cited) =>
+      days.reduce((now, { day, later, means }) => {
+        const words = new RegExp(`(\\b[\\p{L}\\d]+\\s+)?(?<!\\b(?:the|this|every|each|or|and|to|not)\\s+)\\b(next)\\s+${day}\\b(?!['’]|,?\\s*(?:\\(|the\\s+\\d|(?:${MONTH})\\s))`, "giu");
+        if (!means(cited)) return now;
+        return now.replace(words, (_, before: string | undefined, first: string) => {
+          const on = !/^(?:on|by|until|till|for|before|after|from|since|of|is|was|be|than|through|around|about|means?)\s+$/i.test(before ?? "");
+          return `${before ?? ""}${on ? (first[0] === "N" ? "On " : "on ") : ""}${longDay(later)}`;
+        });
+      }, text),
+    answered: (question, cited) =>
+      days.some(({ day, near, later, means }) =>
+        new RegExp(`^(?:Which\\s+${day}\\s+(?:is\\s+meant|(?:do|does|did)\\s+[^?]*?\\s+mean)\\s+by\\s+next\\s+${day}\\b|(?:Which\\s+${day}\\b|Is\\s+it\\b|(?:Do|Does|Did)\\s+[^?]*?\\s+mean\\b)(?=[^?]*\\b${longDay(near).split(", ")[1]}\\b)(?=[^?]*\\b${longDay(later).split(", ")[1]}\\b))[^?]*\\?(?:\\s+[^.?]*\\bsaid\\b[^.?]*\\.)?$`, "i").test(question) &&
+        !/\band\s+(?:who|what|which|where|when|how|why|is|are|does|do|did|will|can|should)\b/i.test(question) && means(cited)),
+  };
 }
 
 /** "To sign tonight, Friday, December 18" keeps the date alone, because "tonight" is wrong a day later. So does "by Monday, Monday, December 21". */

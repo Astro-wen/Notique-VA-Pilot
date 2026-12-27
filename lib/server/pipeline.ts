@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, STOPPED, UNREADABLE, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
+import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, laterDays, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -652,6 +652,9 @@ ${transcript}`;
   const year = Number(eventDay.slice(0, 4));
   // The numbers of the lines are no days that somebody said.
   const heard = given.replace(transcript, () => input.lines.map((l) => l.text).join("\n"));
+  // "Next Friday" where the talk has just ruled this Friday out: that is one day, and nobody has to be asked.
+  const later = laterDays(input.lines.map((l) => l.text), eventDay);
+  let answered = false;
   const rightDate = (text: string) => withoutWrongDate(text, eventDay, heard);
   const plain = (text: string) => onlySaid(withoutOnFile(rightDate(withoutPassing(asCalled(text)))), given, year);
   // What is done to what, without names, streets and numbers.
@@ -661,13 +664,18 @@ ${transcript}`;
   for (const f of rawFacts) {
     let section = String(f.section ?? "") as Section;
     const dated = withoutPassing(saidOn(asCalled(String(f.statement ?? "").trim()), eventDay));
-    const statement = rightDate(dated);
-    if (!SECTION_KEYS.includes(section) || statement.length < 3) continue;
+    const found = rightDate(dated);
+    if (!SECTION_KEYS.includes(section) || found.length < 3) continue;
     const lineIdx = (Array.isArray(f.lines) ? f.lines : [])
       .map((n) => Number(n) - 1)
       .filter((n) => Number.isInteger(n) && n >= 0 && n < input.lines.length);
     const unique = Array.from(new Set(lineIdx)).slice(0, 4);
     if (unique.length === 0) continue;
+    if (section === "questions" && later.answered(found, unique)) {
+      answered = true;
+      continue;
+    }
+    const statement = section === "questions" && /\bmeant?\b/.test(found) ? found : later.write(found, unique);
     const fromHer = !input.fromEmail || unique.every((n) => citesUser([input.lines[n]], input.agentFullName));
     // "I will write the offer for 14 Birch Lane", filed as a decision, is the User's promise. Not where the model wrote the promise down as well.
     const moved = section === "decisions" && fromHer && saysWork(statement) && unique.some((n) => herOwnWords(input.lines[n])) && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement) && !rawFacts.some((g) => g.section === "next_steps" && Array.isArray(g.lines) && g.lines.some((n) => unique.includes(Number(n) - 1)) && plainWords(g.statement).some((w) => plainWords(statement).includes(w)));
@@ -690,21 +698,21 @@ ${transcript}`;
     // Work for the assistant never hangs on a promise the client made.
     const allowTask = TASK_SECTIONS.includes(section) && !(section === "next_steps" && !isWork(tag));
     // "Next Tuesday" can be two days. Then a person is asked.
-    const date = saysNext(statement) ? null : dayFor(f.follow_up_date, eventDay);
+    const date = saysNext(found) ? null : dayFor(f.follow_up_date, eventDay);
     const supersedes = typeof f.supersedes_id === "string" && priorIds.has(f.supersedes_id) ? f.supersedes_id : null;
     const changed = f.change_type === "changed";
     const asked = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: plain(withoutAmount(withoutWeekday(st.title), String(st.description ?? ""))), description: plain(withoutSource(String(st.description ?? "").trim())) } : null;
     const work = `${asked?.title}. ${asked?.description}`;
-    const task = asked && { title: herName(asked.title, input.agentName, work), description: herName(asked.description, input.agentName, work) };
+    const task = asked && { title: herName(asked.title, input.agentName, work), description: later.write(herName(asked.description, input.agentName, work), unique) };
     const wrote = asked ? `${st?.title}. ${st?.description ?? ""}` : "";
     // A day or an amount that is certainly not as it was said, or a figure in the work that nobody said: the VA looks at the note closely.
-    const doubt = statement !== dated || daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given, year).length > 0);
+    const doubt = found !== dated || daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given, year).length > 0);
     // What was taken out of the words of the work is not in them any more. The VA looks at the note by itself, and can approve it as it stands.
     const cut = !!task && (takenOut(wrote, given, year).length > 0 || rightDate(wrote) !== wrote);
     facts.push({
       section,
       // The checks above read the words of the model.
-      statement: cutWords(section === "questions" ? whichDay(statement, eventDay) : statement, 400),
+      statement: cutWords(section === "questions" ? whichDay(statement, eventDay, unique.map((n) => input.lines[n].text)) : statement, 400),
       lineIdx: unique,
       confidence: Math.min(doubt ? CLOSELY : cut ? 0.7 : 1, Number.isFinite(conf) ? Math.max(0, conf) : 0.5),
       change_type: changed ? "changed" : "new",
@@ -733,7 +741,7 @@ ${transcript}`;
   }
 
   // Notes that name no line of the conversation were read by nobody, so this is no finished read. An empty list is one.
-  if (rawFacts.length && !facts.length) throw failed("model", "no note named a line");
+  if (rawFacts.length && !facts.length && !answered) throw failed("model", "no note named a line");
 
   // A phone number that was said for somebody and that no note holds, this conversation's or an earlier one.
   const people = facts.filter((f) => f.section === "people");
@@ -754,7 +762,7 @@ ${transcript}`;
   const named = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string"))) : [];
   return {
     facts: trimFacts(onceEach(facts)),
-    summary: typeof raw?.summary === "string" ? cutWords(asDaySaid(rightDate(withoutPassing(asCalled(raw.summary))), eventDay, input.lines.map((l) => l.text)), 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(later.write(asDaySaid(rightDate(withoutPassing(asCalled(raw.summary))), eventDay, input.lines.map((l) => l.text))), 600) : "",
     speakers,
     settles: named.filter((id) => priorIds.has(id)).slice(0, 30),
     dropped: named.filter((id) => loose.some((x) => x.id === id)).slice(0, 30),

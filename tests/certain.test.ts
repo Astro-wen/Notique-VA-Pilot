@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, phonesIn, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, laterDays, numbersLeftOut, phonesIn, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -85,15 +85,72 @@ test("a past weekday is no date of the talk itself in the summary", () => {
 test("the question which day was meant names the two days", () => {
   const asks = (text: string, want: string, said = "2026-12-26") => assert.equal(whichDay(text, said), want);
   asks("Which Friday is meant by next Friday for the showing at 418 Larkspur Bend, said on Saturday, December 26?", "Is it Friday, January 1 or Friday, January 8 for the showing at 418 Larkspur Bend?");
-  asks("Which Friday does Denise mean by next Friday, said on Saturday, December 26?", "Does Denise mean Friday, January 1 or Friday, January 8?");
-  asks("Which Friday does Gloria mean by next Friday at 3 PM, said on December 26?", "Does Gloria mean Friday, January 1 or Friday, January 8 at 3 PM?");
+  asks("Which Friday does Denise mean by next Friday, said on Saturday, December 26?", "\"Next Friday\": is that Friday, January 1 or Friday, January 8?");
+  asks("Which Friday does Gloria mean by next Friday at 3 PM, said on December 26?", "\"Next Friday at 3 PM\": is that Friday, January 1 or Friday, January 8?");
   // Said on the weekday itself, and about a weekend.
   asks("Which Friday is meant by next Friday for the HOA documents, said on Friday, December 25?", "Is it Friday, January 1 or Friday, January 8 for the HOA documents?", "2026-12-25");
-  asks("Which weekend does Nora mean by next weekend, said on Thursday, December 24?", "Does Nora mean the weekend of Saturday, December 26 or the weekend of Saturday, January 2?", "2026-12-24");
+  asks("Which weekend does Nora mean by next weekend, said on Thursday, December 24?", "\"Next weekend\": is that the weekend of Saturday, December 26 or the weekend of Saturday, January 2?", "2026-12-24");
   asks("Which day does Wang Lijuan want to see 52 Willow Ct again, said on Saturday, December 26?", "Which day does Wang Lijuan want to see 52 Willow Ct again?");
   // No day is worked out from words that were said on another day, and none where the question names one.
   for (const same of ["Which Friday is meant by next Friday, said on Thursday, December 24?", "Is next Friday, said on Saturday, December 26, Friday, January 8 for the photos?", "Which lender does Denise use?"]) asks(same, same);
   asks("Which Friday is meant by next Friday, January 8, said on Saturday, December 26?", "Which Friday is meant by next Friday, January 8?");
+});
+
+test("ec2-1: a question about next Friday that names no thing quotes the words, with their hour", () => {
+  const ask = "Which Friday is meant by next Friday, said on Saturday, December 26?";
+  const two = "is that Friday, January 1 or Friday, January 8?";
+  for (const [line, words] of [["Next Friday, at nine in the morning, if the carpet people are done.", "Next Friday, at nine in the morning"], ["How about next Friday at 11 AM.", "Next Friday at 11 AM"], ["We could go next Friday at the house.", "Next Friday"], ["Next Friday, by noon.", "Next Friday, by noon"]]) assert.equal(whichDay(ask, "2026-12-26", [line]), `"${words}": ${two}`);
+  assert.equal(whichDay("Which Friday is meant by next Friday at 3 for 14 Maple?", "2026-12-26"), "Is it Friday, January 1 or Friday, January 8 at 3 for 14 Maple?");
+});
+
+test("ec2-2, va12s-1: a talk that rules this Friday out right before means the later one", () => {
+  const write = (lines: string[], text = "Helen will show the house next Friday at one.", said = "2026-12-26", cited = [lines.length - 1]) => laterDays(lines, said).write(text, cited);
+  const LATER = "Helen will show the house on Friday, January 8 at one.";
+  for (const lines of [
+    ["Not this Friday, that's New Year's Day. Next Friday at one?"],
+    ["This Friday is New Year’s Day, so not then. Next Friday, at one, if the carpet people are done."],
+    ["This coming Friday is a holiday, so they get until next Friday at one."],
+    ["This coming Friday is New Year's Day, so that one is out.", "Too bad.", "Next Friday at one then."],
+    ["Can we do this Friday?", "I can't make it this Friday. Next Friday?"],
+    ["Not this Friday, next Friday at one?"],
+  ]) assert.equal(write(lines), LATER, lines.join(" / "));
+  // Nothing rules it out for certain, another day is ruled out, it comes back, or it is said too far away.
+  for (const lines of [
+    ["Next Friday at one?"],
+    ["Next Friday at one?", "This Friday is New Year's Day, so no."],
+    ["Why not this Friday? Or next Friday at one."],
+    ["Is this Friday out? Next Friday at one?"],
+    ["Not this Thursday. Next Friday at one."],
+    ["This Friday is Christmas Day. Next Friday at one."],
+    ["Not this Friday. No wait, this Friday works after all. Next Friday at one I am away."],
+    ["This Friday is New Year's Day.", "Yes.", "How is the roof?", "Next Friday at one."],
+  ]) assert.equal(write(lines), "Helen will show the house next Friday at one.", lines.join(" / "));
+  // Said on a Friday, "this Friday" can be the day itself.
+  assert.equal(write(["Not this Friday. Next Friday at one?"], undefined, "2026-12-25"), "Helen will show the house next Friday at one.");
+  const day = ["Not this Friday, that's New Year's Day. Next Friday at one?"];
+  for (const [text, want] of [["The buyers have until next Friday at noon.", "The buyers have until Friday, January 8 at noon."], ["Next Friday at one, Helen shows it.", "On Friday, January 8 at one, Helen shows it."], ["Comps by Tuesday, December 29. The photos are set for next Friday.", "Comps by Tuesday, December 29. The photos are set for Friday, January 8."], ["Helen will bring keys to next Friday's showing.", ""], ["It is next Friday, January 8.", ""], ["This Friday or next Friday.", ""], ["Ida visits next weekend.", ""], ["Dale paints next Wednesday.", ""]]) assert.equal(write(day, text), want || text);
+  // One of two lines that say it is not certain, so a note about both is not either.
+  const both = [day[0], "a", "b", "c", "My sister comes next Friday."];
+  assert.deepEqual([write(both, undefined, undefined, [0]), write(both, undefined, undefined, [0, 4]), laterDays(both, "2026-12-26").write("Next Friday.")], [LATER, "Helen will show the house next Friday at one.", "Next Friday."]);
+  assert.equal(laterDays(["Hello."], "2026-12-26").write("Next Friday."), "Next Friday.");
+});
+
+test("ec2-2: then nobody is asked, and the note, its work and the summary carry the day", async () => {
+  const read = async (text: string, facts: object[]) => {
+    reply = { summary: "Helen will show Teddy the house next Friday at one.", facts };
+    return extractFacts({ lines: [{ start_ms: null, speaker: "Helen", text }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-26T12:10:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Teddy Nolan", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Helen", agentFullName: "Helen Ortiz" });
+  };
+  const show = { section: "next_steps", tag: "User", subject: "Helen", statement: "Helen will show Teddy the house next Friday at one.", lines: [1], confidence: 0.9, follow_up_date: "2027-01-01", suggested_task: { title: "Draft the showing request", description: "Ask for next Friday at one." } };
+  const ask = (statement: string) => ({ section: "questions", statement, lines: [1], confidence: 0.9 });
+  const which = ask("Which Friday is meant by next Friday at one, said on Saturday, December 26?");
+  const out = await read("Not this Friday, that's New Year's Day. Next Friday at one?", [show, which, ask("Which Friday does Helen mean by next Friday, and who brings the keys?")]);
+  assert.deepEqual(out.facts.map((f) => f.statement), ["Helen will show Teddy the house on Friday, January 8 at one.", "Which Friday does Helen mean by next Friday, and who brings the keys?"]);
+  // The day the model worked out is not taken over.
+  assert.deepEqual([out.facts[0].follow_up_date, out.facts[0].confidence, out.facts[0].suggested_task?.description, out.summary], [null, 0.9, "Ask for Friday, January 8 at one.", "Helen will show Teddy the house on Friday, January 8 at one."]);
+  // The question alone is still a finished read.
+  assert.deepEqual((await read("Not this Friday. Next Friday at one?", [which])).facts, []);
+  const open = await read("Next Friday at one?", [show, which]);
+  assert.deepEqual([open.facts.map((f) => f.statement), open.summary], [["Helen will show Teddy the house next Friday at one.", "\"Next Friday at one\": is that Friday, January 1 or Friday, January 8?"], "Helen will show Teddy the house next Friday at one."]);
 });
 
 test("an amount the model worked out is known from one that was said", () => {
