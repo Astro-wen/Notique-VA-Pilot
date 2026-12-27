@@ -321,6 +321,7 @@ async function main() {
     if (await clear.isVisible()) {
       const before = await pending.count();
       await press(desk, clear);
+      await press(desk, desk.getByRole("button", { name: /^Approve \d+ notes?$/ }));
       await until("the clear notes are approved", SOON, async () => (await pending.count()) < before);
     }
     for (let rest = await pending.count(); rest > 0; rest = await pending.count()) {

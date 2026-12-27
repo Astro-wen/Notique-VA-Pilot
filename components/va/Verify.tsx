@@ -90,8 +90,8 @@ const inNone = (figure: string) => `The summary says ${figure}, but no note does
 /** A text with these words marked. */
 const Marked = ({ text, words }: { text: string; words: string[] }) => markedIn(text, words).map((p, i) => (p.guess ? <mark key={i} className="rounded-sm bg-warn-soft text-warn">{p.text}</mark> : p.text));
 
-/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day, or with a choice of days, is no part of it, or nobody would set the day. Nor is a note its quotes do not carry, or one that guesses he or she. */
-const isConfident = (f: Fact, context: NoteContext, said: string) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= CLEAR_FROM && !lacksDay(f) && otherDays(f, said).length === 0 && isCarried(f, context) && !Object.values(guessedOn(f, context)).flat().length;
+/** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day, or with a choice of days, is no part of it, or nobody would set the day. Nor is a note its quotes do not carry, one that guesses he or she, or one that still says what another note changed. */
+const isConfident = (f: Fact, facts: Fact[], context: NoteContext, said: string) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= CLEAR_FROM && !lacksDay(f) && otherDays(f, said).length === 0 && isCarried(f, context) && !Object.values(guessedOn(f, context)).flat().length && !stillSays(f, facts, said);
 
 /** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
 const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!attends(f.statement) && !!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);
@@ -285,6 +285,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const [misfiled, setMisfiled] = useState<"move" | "delete" | null>(null);
   // The notes the bulk button has just approved, while Undo for them is on offer.
   const [bulk, setBulk] = useState<{ ids: string[]; undoing: boolean } | null>(null);
+  // The window that shows what the bulk button approves, and when it opened.
+  const [listing, setListing] = useState(false);
+  const listedAt = useRef(0);
   const bulkRun = useRef<Promise<boolean>>(Promise.resolve(true));
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -445,6 +448,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setSelected([]);
     setElapsed(0);
     setBulk(null);
+    setListing(false);
     setOwnSummary(false);
     setProblems({});
     unsentTicks.current = new Map();
@@ -600,14 +604,17 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // Undecided notes that are clear. They can be approved together.
   const saidOn = event ? toLocalInput(event.occurred_at, tz).slice(0, 10) : "";
   const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [], said: saidOn, names: event?.speaker_map ?? {} }), [nav.agent.name, detail?.project.client_name, detail?.lines, saidOn, event?.speaker_map]);
-  const clear = useMemo(() => facts.filter((f) => !saidNotTrue(f) && isConfident(f, context, saidOn)).map((f) => f.id), [facts, context, saidOn]);
+  const clear = useMemo(() => facts.filter((f) => !saidNotTrue(f) && isConfident(f, facts, context, saidOn)).map((f) => f.id), [facts, context, saidOn]);
   // One with words that wait to be saved is not approved in its old ones. The words are not in the state, so this is read each time.
   const unsaved = (f: Fact) => {
     const kept = f.verdict === "declined" ? null : readEdit<Draft>(typist, f);
     return !!kept && (kept.moved || JSON.stringify(kept.draft) !== JSON.stringify(toDraft(f)));
   };
-  const ready = clear.filter((id) => id !== editId && !facts.some((f) => f.id === id && unsaved(f)));
+  const ready = clear.filter((id) => id !== editId && !problems[id] && !facts.some((f) => f.id === id && unsaved(f)));
   const confident = ready.length;
+  useEffect(() => {
+    if (!confident || readOnly) setListing(false);
+  }, [confident, readOnly]);
   const checks = event?.checks ?? {};
   const shownChecks = CHECKS.filter((c) => checksFor(event?.source).includes(c.key));
   const checksLeft = shownChecks.filter((c) => !checks[c.key]).length;
@@ -1187,10 +1194,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     nav.go("queue");
   }
 
-  /** Approves every undecided note that is clear, in one step. Undo is offered in the same place. */
+  /** Approves the clear notes the window shows, in one step. Undo is offered in the same place. */
   function approveConfident() {
     const ids = ready;
-    if (readOnly || ids.length === 0) return;
+    // The second click of a double click on the button behind the window has not read it.
+    if (readOnly || !listing || ids.length === 0 || Date.now() - listedAt.current < 400) return;
+    setListing(false);
     say("bulk", null);
     for (const id of ids) say(id, null);
     // The notes answer at once.
@@ -1331,6 +1340,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || composing(e)) return;
+      // Enter approves what the window shows, also when no button there has the focus.
+      if (listing && e.key === "Enter" && !e.repeat && (e.target as HTMLElement)?.tagName !== "BUTTON") {
+        e.preventDefault();
+        return approveConfident();
+      }
       if (document.querySelector("[data-modal]")) return;
       // A held key must not decide several facts in a row.
       if (e.repeat && !isTyping(e.target)) return;
@@ -1879,7 +1893,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       // A question may ask which day it is.
                       const undated = !readOnly && f.verdict === "pending" && f.section !== "questions" ? dayMissing(f.statement) : null;
                       // The bulk button leaves this note out and no line of its own says why, so the eye is sent to it.
-                      const closer = !unsure && !done && !readOnly && f.origin === "ai" && f.section !== "questions" && !isReworded(f) && !saidNotTrue(f) && !clear.includes(f.id) && !lacksDay(f) && otherDays(f, saidOn).length === 0 && !guesses.note.length && !guesses.ticket.length;
+                      const closer = !unsure && !done && !readOnly && f.origin === "ai" && f.section !== "questions" && !isReworded(f) && !saidNotTrue(f) && !clear.includes(f.id) && !lacksDay(f) && otherDays(f, saidOn).length === 0 && !guesses.note.length && !guesses.ticket.length && !stillSays(f, facts, saidOn);
                       const why = undated ? writeTheDay(undated) : unsure || closer ? whyClosely(f, context, saidOn, facts.filter((x) => x.verdict !== "declined" && x.section !== "questions").map((x) => x.statement)) : null;
                       // A source of one line stands beside the notes as it is.
                       const quotes = f.evidence.length && detail.lines.length > 1 ? (
@@ -2305,7 +2319,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                   </Button>
                 </span>
               ) : confident > 0 ? (
-                <Button onClick={approveConfident}>
+                <Button
+                  onClick={() => {
+                    listedAt.current = Date.now();
+                    setListing(true);
+                  }}
+                >
                   Approve {plural(confident, "clear note")}
                 </Button>
               ) : null}
@@ -2327,6 +2346,38 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           ) : null}
         </section>
       </div>
+
+      <Modal
+        open={listing}
+        onClose={() => setListing(false)}
+        title={plural(confident, "clear note")}
+        wide
+        footer={
+          <>
+            <Button onClick={() => setListing(false)}>Not yet</Button>
+            {/* The Enter that opened the window, still held, must not press this one too. */}
+            <Button data-autofocus variant="primary" onKeyDown={(e) => e.repeat && e.preventDefault()} onClick={approveConfident}>
+              Approve {plural(confident, "note")}
+            </Button>
+          </>
+        }
+      >
+        <ul className="space-y-4">
+          {facts
+            .filter((f) => ready.includes(f.id))
+            .map((f) => (
+              <li key={f.id} data-clear-note={f.id} className="[overflow-wrap:anywhere]">
+                <p className="text-sm font-medium text-ink">{f.statement}</p>
+                {quotesFor(f.evidence, f.statement).map((ev) => (
+                  <p key={ev.line_id} className="mt-1 text-[13px] text-ink-2">
+                    {nameOf(ev.speaker) ? <span className="font-medium text-ink">{nameOf(ev.speaker)} </span> : null}
+                    {shownOf(ev.quote, f.statement, context)}
+                  </p>
+                ))}
+              </li>
+            ))}
+        </ul>
+      </Modal>
 
       <Modal
         open={confirm}
