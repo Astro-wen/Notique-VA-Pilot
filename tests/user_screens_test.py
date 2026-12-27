@@ -1865,6 +1865,7 @@ def one_client(browser, session):
     opened()
     top = page.locator("main div:has(> h2:text-is('Note about the inspector'))").last
     check("ua2j-4: where the page says that a note is about somebody else, it can be moved right there", "It covers Scott Averill." in top.inner_text() and top.locator("button").all_inner_texts() == ["Move or delete"], top.inner_text())
+    check("ua2j-5: a conversation without notes says too that nobody has checked it", "Not checked yet. VA1 checks the notes by 9:00 AM tomorrow." in top.inner_text(), top.inner_text())
     top.locator("button:text-is('Move or delete')").click()
     page.locator("[data-modal] select").select_option("new")
     page.fill("[data-modal] input", "Scott Averill")

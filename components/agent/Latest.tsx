@@ -149,8 +149,8 @@ export function Latest({
     <Card className="p-4">
       <p className="text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{earlier || older ? day : `Latest conversation, ${inSentence(day)}`}</p>
       <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{event.title}</h2>
-      {/* Above the numbers, so that nobody takes them for checked. Without a note there is nothing to say about checking them. */}
-      {fresh && facts.some((f) => f.event_id === event.id) ? (
+      {/* Above the numbers, so that nobody takes them for checked, and also where no note came out: its summary is not checked either. One that is with the lead waits for nobody here. */}
+      {fresh && event.status !== "escalated" ? (
         <p className={cx("mt-1 text-[13px] tabular-nums pointer-coarse:text-sm", !earlier && vaName && isPast(due) ? "text-warn" : "text-ink-2")}>
           Not checked yet.{earlier || !vaName ? null : isPast(due) ? ` ${vaName} is late checking the notes.` : ` ${vaName} checks the notes by ${byWhen(due, tz)}.`}
         </p>
