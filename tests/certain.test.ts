@@ -185,6 +185,23 @@ test("rd-2: a number is nobody's for certain when somebody else is named before"
   for (const text of ["Almost. I'm working with Paul Reyes at Cascade Credit Union, 206-555-0190.", "Paul Reyes, 206-555-0190.", "Inspector is Paul Reyes, 206-555-0190. Call before noon.", "Call Paul Reyes, 206-555-0190", "For the inspection I use Paul Reyes, 206-555-0190.", "Hi Joan, the inspector is Paul Reyes, 206-555-0190.", "He is Paul Reyes, 206-555-0190.", "We talked to Paul Reyes (206-555-0190)."]) assert.equal(left(text), "Phone 206-555-0190.", text);
 });
 
+test("rd-1: only the User's own number is passed over, and one without separators is one", async () => {
+  const left = (text: string, speaker: string) => [...numbersLeftOut([{ subject: "Paul Reyes", statement: "Paul Reyes is the inspector.", lineIdx: [0] }], [{ speaker, text }], ["Paul Reyes is the inspector."], "Joan Hart")].map((x) => x[1]);
+  for (const text of ["My inspector is Paul Reyes, 206-555-0190.", "Paul Reyes is my inspector, 206-555-0190.", "My inspector's number is 206-555-0190.", "Text me when you reach Paul Reyes at 206-555-0190.", "Call me after you talk to Paul Reyes, 206-555-0190"]) for (const speaker of ["Joan Hart", "Me", "Dana"]) assert.deepEqual(left(text, speaker), [null], `${speaker}: ${text}`);
+  for (const text of ["My cell is 206-555-0100, and Paul Reyes will call.", "My new cell number is (206) 555-0100", "You can reach me at 206-555-0100 after Paul Reyes calls.", "Call Paul Reyes or call my cell 206-555-0100.", "Call me anytime at 2065550100 about Paul Reyes.", "Text me on my cell: 206-555-0100", "Paul Reyes is booked. Joan Hart, 206-555-0100"]) assert.deepEqual(left(text, "Joan Hart"), [], text);
+  assert.deepEqual(left("Call Paul Reyes 2065550190, he is the inspector.", "Dana"), ["Phone 2065550190."]);
+  assert.deepEqual(left("The inspector picks up at +12065550190.", "Dana"), [null]);
+  assert.deepEqual(phonesIn("MLS 2065550190, order number 2065550190, 1798108977639, 1234567890, $2065550190, loan 2065550190"), []);
+  assert.equal(phonesIn("My loan officer Al Vance, 206-555-0190").length, 1);
+
+  // It stands in a question only: the note about her still lacks it.
+  const read = async (section: string) => {
+    reply = { facts: [{ section: "people", subject: "Carol", statement: "Carol, Leonard's wife, is on the title.", lines: [1], confidence: 0.9 }, { section, statement: "Can Raymond reach Carol at 206-555-0152?", lines: [1], confidence: 0.9 }] };
+    return (await extractFacts({ lines: [{ start_ms: null, speaker: "Leonard", text: "Yes, my wife is on the title. If you need her to sign, call her at 206-555-0152." }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-08T10:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Leonard Voss", deal_type: "seller", area: null, budget: null }, priorFacts: [], agentName: "Raymond", agentFullName: "Raymond Cole" })).facts.map((f) => f.confidence);
+  };
+  assert.deepEqual([await read("questions"), await read("next_steps")], [[0.5, 0.9], [0.9, 0.9]]);
+});
+
 test("a promise filed under the client's own name is the client's", () => {
   assert.ok(ofClient("Desmond", "Desmond Avery", "Marian"));
   assert.ok(ofClient("June", "Hollis and June Barrett", "Marian"));

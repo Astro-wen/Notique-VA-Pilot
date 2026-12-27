@@ -737,7 +737,7 @@ ${transcript}`;
 
   // A phone number that was said for somebody and that no note holds, this conversation's or an earlier one.
   const people = facts.filter((f) => f.section === "people");
-  for (const [i, phone] of numbersLeftOut(people, input.lines, [...facts, ...input.priorFacts].map((f) => f.statement), input.agentFullName ?? input.agentName)) {
+  for (const [i, phone] of numbersLeftOut(people, input.lines, [...facts, ...input.priorFacts].filter((f) => f.section !== "questions").map((f) => f.statement), input.agentFullName ?? input.agentName)) {
     const note = people[i];
     const whole = `${note.statement}${/[.!?]$/.test(note.statement) ? "" : "."} ${phone}`;
     if (phone && whole.length <= 400) note.statement = whole;
