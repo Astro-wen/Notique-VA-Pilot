@@ -178,7 +178,7 @@ const leftBy = (c: ChangedSince, was: string, now: string | null): DayThing | nu
 };
 /** Two things can leave one day for different ones. Of the changes that count for a sentence, those that move a day it gives to certainly another thing are left out. */
 export function ofItsThings(statement: string, read: string, changes: ChangedSince[]): ChangedSince[] {
-  const gone = changes.map((c) => (c.before ? correctedAway(c.before, withoutLeftDay(c.statement), c.at.slice(0, 10)).filter((x) => typeof x.was === "string") : []));
+  const gone = changes.map((c) => (c.before ? correctedAway(withoutLeftDay(c.before), withoutLeftDay(c.statement), c.at.slice(0, 10)).filter((x) => typeof x.was === "string") : []));
   return changes.filter((c, i) => !gone[i].some(({ was, now }) => gone.filter((g) => g.some((x) => x.was === was)).length > 1 && otherThing(leftBy(c, was as string, now), thingOf(statement, was as string, read))));
 }
 
@@ -189,7 +189,7 @@ export function ofItsThings(statement: string, read: string, changes: ChangedSin
 export function personParts(statement: string, read: string, changes: ChangedSince[]): AmountPart[] | null {
   for (const c of changes.filter((x) => x.before && (x.checked || x.by_user))) {
     const newer = withoutLeftDay(c.statement);
-    for (const { was, now } of correctedAway(c.before!, newer, c.at.slice(0, 10))) {
+    for (const { was, now } of correctedAway(withoutLeftDay(c.before!), newer, c.at.slice(0, 10))) {
       const [d, second] = (saidDays(statement, read) ?? []).filter((x) => x.day === was);
       const come = (saidDays(newer, c.at.slice(0, 10)) ?? []).find((x) => longDay(x.day) === now);
       if (!d || second || !come || typeof was !== "string") continue;

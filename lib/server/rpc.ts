@@ -2990,8 +2990,8 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   // by: the change of another note that took it out. Without one it is of the promise itself, or of words no note kept.
   const away: (CorrectedAway & { by?: ChangedSince })[] = [
     ...[...own, ...due],
-    ...changes.filter((c) => c.by_user).flatMap((c) => (c.earlier ?? []).flatMap((x) => correctedAway(x, withoutLeftDay(c.statement), today)).map((x) => ({ ...x, by: c }))),
-    ...[...changes.filter((c) => c.checked && !c.away), ...waiting].filter((c) => c.before).flatMap((c) => correctedAway(c.before as string, withoutLeftDay(c.statement), today).filter((x) => x.now).map((x) => ({ ...x, newer: true as const, by: c }))),
+    ...changes.filter((c) => c.by_user).flatMap((c) => (c.earlier ?? []).flatMap((x) => correctedAway(withoutLeftDay(x), withoutLeftDay(c.statement), today)).map((x) => ({ ...x, by: c }))),
+    ...[...changes.filter((c) => c.checked && !c.away), ...waiting].filter((c) => c.before).flatMap((c) => correctedAway(withoutLeftDay(c.before as string), withoutLeftDay(c.statement), today).filter((x) => x.now).map((x) => ({ ...x, newer: true as const, by: c }))),
     ...between,
     // The day of another thing in the promise itself, which a later conversation gave anew.
     ...promise.others.map((x) => ({ was: x.was, now: longDay(x.to), said: `${x.before} ${x.statement}`, newer: true as const })),
@@ -3223,8 +3223,8 @@ async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | 
   return new Map(named.flatMap((f, i) => {
     const [found, { tz }] = [changes.get(asked[i].id) ?? [], of(f)];
     const read = userDay(new Date(f.event_occurred_at ?? f.created_at), tz);
-    // A newer note can name the day it moved from. Only the new one counts.
-    const parts = f.section === "people" ? personParts(f.statement, read, found) : promiseParts(f, ofItsThings(f.statement, read, found).map((c) => ({ ...c, statement: withoutLeftDay(c.statement) })), tz) ?? (LETS_IN.test(f.statement) ? personParts(f.statement, read, found) : null);
+    // Either note can name the day it moved from. Only the one it gives counts.
+    const parts = f.section === "people" ? personParts(f.statement, read, found) : promiseParts(f, ofItsThings(f.statement, read, found).map((c) => ({ ...c, statement: withoutLeftDay(c.statement), before: c.before && withoutLeftDay(c.before) })), tz) ?? (LETS_IN.test(f.statement) ? personParts(f.statement, read, found) : null);
     return parts ? [[f.id, parts] as const] : [];
   }));
 }

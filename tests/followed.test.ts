@@ -5502,6 +5502,33 @@ stillDay("ed2-3: one day for one inspection, also where the newer note names the
   assert.deepEqual(await struckNotes(), ["Diane will let the photographer in at 62 Quarry Lane on ~Wednesday, December 30 at 11 AM~Saturday, January 2 at 11 AM."]);
 });
 
+stillDay("ed2-3: what moved twice has its last day everywhere, also where the note in between names the day it left", async () => {
+  const [D, F, G] = ["Tuesday, January 5", "Friday, January 8", "Tuesday, January 12"];
+  const H = "The home inspection is ";
+  const check: Row = { ...CHECKUP, statement: `${H}on ${D} at 9 AM.` };
+  const dale = visitor(`Dale Voss will do the home inspection on ${F} at 2 PM.`);
+  const be: Row = { section: "next_steps", tag: "User", statement: `Diane will be at the home inspection on ${F} at 2 PM.` };
+  for (const first of [`moved from ${D} to ${F} at 2 PM.`, `on ${F} at 2 PM instead of ${D}.`, `postponed to ${F} at 2 PM from ${D}.`, `on ${F} at 2 PM.`]) for (const then of [`on ${G} at 2 PM.`, `moved from ${F} to ${G} at 2 PM.`]) {
+    clean();
+    const next = async (title: string, was: string, statement: string) => submit(await add(user, title, "text_upload", [{ ...check, statement, supersedes_id: (tables.facts.find((f) => f.statement === was) as Row).id, change_type: "changed" }]));
+    await submit(await add(user, "First call", "text_upload", [check]));
+    await next("Second call", check.statement, H + first);
+    await submit(await add(user, "Third call", "text_upload", [dale, be]));
+    const ticket = await user("createTask", { project_id: PROJECT, title: "Write an email about the home inspection", description: `Say that the home inspection is on ${F} at 2 PM.` });
+    answer = { draft: "Hello.", gaps: [] };
+    await redraft(ticket.id);
+    await next("Fourth call", H + first, H + then);
+    assert.deepEqual((await struckNotes()).sort(), [be, dale].map((n) => n.statement.replace(`${F} at 2 PM`, (was) => `~${was}~${G} at 2 PM`)).sort(), first + then);
+    assert.deepEqual(await toldOf(ticket.id, `${H}on ${F} at 2 PM.`), [[F, G, true]], first + then);
+    assert.deepEqual(await toldOf(ticket.id, `${H}on ${G} at 2 PM.`), []);
+  }
+  // The other ways to say which day it left.
+  for (const now of [`postponed to ${F} at 2 PM from ${D}.`, `moved from 9 AM on ${D} to ${F} at 2 PM.`]) {
+    await movedIn([check, visitor(`Dale Voss will do the home inspection on ${D} at 9 AM.`)], [[check, H + now]]);
+    assert.deepEqual(await struckNotes(), [`Dale Voss will do the home inspection on ~${D} at 9 AM~${F} at 2 PM.`], now);
+  }
+});
+
 stillDay("ed2-2 re-7 re-1: an hour with its minutes is one hour, and 9 AM is not 9 PM", async () => {
   const D = "Tuesday, January 5";
   // Only the hour changed: a draft with the older one is never without a line.

@@ -314,7 +314,7 @@ const saysItAgain = (before: string, promise: string) => ANY_DEADLINE.test(befor
 const restOfSentence = (text: string, at: number) => text.slice(at).split(/[.!?](?:\s|$)|\n/)[0];
 /** Any deadline, whoever it belongs to. A change of another note strikes none. */
 const ANY_DEADLINE = /\b(?:by|due|until|no later than)\s+(?:on\s+)?(?:(?:this|next)\s+)?$/i;
-const PLAIN = new Set("this that with from have will they them their there been were when what which would could should about into than then also only each more some your house home before after ready still please send make sure want wants planned place takes held happens starts begins going moved january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
+const PLAIN = new Set("this that with from have will they them their there been were when what which would could should about into than then also only each more some your house home before after ready still please send make sure want wants planned place takes held happens starts begins going moved postponed rescheduled shifted pushed changed january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
 /** The words of a sentence that say what it is about. Names and dates say nothing. */
 /** Behind a street: its unit, its kind of home and its city. "9 Elm Street, Closing on" names no city. */
 const CITY_WORD = "(?!(?:Open|House|Closing|Inspection|Appraisal|Showing|Tour|Walk|Deadline|Contingency|Offer|Photos?)\\b)\\p{Lu}[\\p{L}'\u2019-]*(?![\\p{L}'\u2019-])";
