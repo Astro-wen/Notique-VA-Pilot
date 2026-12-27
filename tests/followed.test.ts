@@ -5709,6 +5709,25 @@ stillDay("rf-2: a promise with two days comes up under a day that its sentence s
   const [[hers]] = await comesUp(MONDAYS, far, "2027-01-07", { ...HER_WORD, statement, follow_up_date: "2026-12-30" });
   assert.ok(hers.startsWith("2026-12-30 "), hers);
 });
+stillDay("rf-2: a promise whose follow-up date moved with its thing stays on the list, also where its words name no one day", async () => {
+  const A = "Monday, December 28 at 10 AM";
+  const [B, C] = ["Thursday, December 31 at 2 PM", "Thursday, January 7 at 2 PM"];
+  const up = (day: string, statement: string, follow_up_date: string | null) => comesUp(MONDAYS, `The home inspection is on ${day}.`, day === B ? "2026-12-31" : "2027-01-07", { ...HER_WORD, statement }, async (id) => void ((tables.facts.find((f) => f.id === id) as Row).follow_up_date = follow_up_date));
+  for (const says of [
+    (day: string) => `Diane will call Connie after the home inspection on ${day} and before the closing on Tuesday, January 5.`,
+    (day: string) => `Diane will change the lockbox code for the home inspection on ${day} and for the photos on Wednesday, December 30.`,
+    (day: string) => `Diane will order the radon test for the home inspection on ${day}, not the week of January 11.`,
+    (day: string) => `Diane will ask Dale whether the radon kit can come to the home inspection on ${day}.`,
+  ]) {
+    assert.deepEqual(await up(B, says(A), "2026-12-28"), [[`2026-12-31 ${says(B)}`], [`Thu, Dec 31 ${says(B)}`]], says(A));
+    // Out of the week it waits, and without a follow-up date nobody gave it a day.
+    assert.deepEqual(await up(C, says(A), "2026-12-28"), [[], []], says(A));
+    assert.deepEqual(await up(B, says(A), null), [[], []], says(A));
+  }
+  // The follow-up date of another thing in the sentence stays.
+  const both = (day: string) => `Diane will call Connie after the home inspection on ${day} and before the closing on Saturday, January 2.`;
+  assert.deepEqual((await up(B, both(A), "2027-01-02"))[0], [`2027-01-02 ${both(B)}`]);
+});
 stillDay("re-5: an appointment whose only day moved leaves the list, and a promise of work goes with the thing", async () => {
   const now = "The home inspection is on Thursday, December 31 at 2 PM.";
   for (const follow_up_date of [null, "2026-12-28"]) {

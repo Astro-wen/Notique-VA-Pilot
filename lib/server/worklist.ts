@@ -575,6 +575,7 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
  * A day that has passed is not coming up, so it is not listed.
  * What the User typed over a checked note is read as the Day field beside it reads it (oneDay), from the day it was typed.
  * A promise that names a day another note moved since is read as it stands now, also where the older day was its follow-up date.
+ * One that names no one day then comes up under the day that took the place of its follow-up date.
  * Where that was its only day and somebody is only there with the thing, it does not come up: the note that moved the thing does.
  */
 export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
@@ -587,21 +588,29 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   const left = (day: number) => [n.statement, statement].map((text) => namesDay(text, new Date(day * DAY_MS).toISOString().slice(0, 10))).join() === "true,false";
   const over = dated !== null && !n.day_set && left(dated);
   if (dated !== null && !over) return near(dated) ? dated : null;
-  if (!DAY_SECTIONS.includes(n.section) || (n.section === "next_steps" && (n.day_off || /\b(?:whether|if)\b/i.test(statement)))) return null;
+  if (!DAY_SECTIONS.includes(n.section) || (n.section === "next_steps" && n.day_off)) return null;
   const said = new Date(n.said_at);
   if (Number.isNaN(said.getTime())) return null;
   if (statement !== n.statement && !namesMore(n.statement) && onlyThere(n.statement) && (over || datesInText(n.statement, localParts(said, tz)).some(left))) return null;
+  /** The day that took the place of its follow-up date, where the words name no one day. The work must not leave the list without a word. */
+  const moved = () => {
+    if (!over) return null;
+    const [had, has] = [n.statement, statement].map((text) => datesInText(text, localParts(said, tz)));
+    const day = has.length === had.length && had.includes(dated) ? has[had.indexOf(dated)] : has.find((d) => !had.includes(d));
+    return day !== undefined && near(day) ? day : null;
+  };
+  if (n.section === "next_steps" && /\b(?:whether|if)\b/i.test(statement)) return moved();
   if (n.said) {
     const day = saidDay(n, tz);
     return day !== null && near(day) ? day : null;
   }
   const words = n.typed ? writtenDates(statement, OF_A_DAY.includes(n.section)) : statement;
   // "The closing moved from December 28 to January 15" names two days, and which one counts is not for us to guess.
-  if ([...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((not) => not.test(words))) return null;
+  if ([...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((not) => not.test(words))) return moved();
   // Two things on two days: the nearest one that is not over.
   const days = namesMore(words) ? (twoDays(words, localParts(said, tz)) ?? []) : datesInText(words, localParts(said, tz)).slice(0, 1);
   const day = Math.min(...days.filter((d) => d >= today));
-  return near(day) ? day : null;
+  return near(day) ? day : days.length ? null : moved();
 }
 
 /** Whether somebody only is at the thing the sentence names: "Diane will meet Dale for the inspection", "Connie will be home for it". No work is lost without it. */
