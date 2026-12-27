@@ -245,7 +245,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       const unsure = (err as { status?: number }).status === 0;
       if (unsure) onUnsure?.();
       const start = name.length > 60 ? `${name.slice(0, 60).trimEnd()}...` : name;
-      toast(unsure ? `Check that "${start}" arrived.` : `Not sent: "${start}"`, { tone: "error", action: { label: "Try again", run: () => void create().then((saved) => { late(saved); if (projectId) toast("Sent."); }, notSent) } });
+      // The press sends this same try, so a request that did arrive is found there and not made twice.
+      toast(unsure ? `We could not tell if "${start}" was sent.` : `Not sent: "${start}"`, { tone: "error", action: { label: unsure ? "Send again" : "Try again", run: () => void create().then((saved) => { late(saved); if (projectId) toast("Sent."); }, notSent) } });
     };
     setFailed(null);
     setBusy(true);

@@ -234,7 +234,7 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
         // One that was chosen again since and has arrived is not missing.
         const missing = chosen.filter((_, i) => i >= added && !addedAgain(ids[i]));
         // Uploaded, and only the answer that it is there was lost.
-        const maybe = up && status === 0 && missing[0] === at ? `Check that "${missing.shift()!.name}" arrived.` : "";
+        const maybe = up && status === 0 && missing[0] === at ? `We could not tell if "${missing.shift()!.name}" was sent.` : "";
         const said = [maybe, missing.length ? didNotGo(missing.map((f) => f.name)) : ""].filter(Boolean).join(" ");
         if (said) toast(status === 413 ? why : said, { tone: "error" });
         onAdded();
