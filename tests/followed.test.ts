@@ -3548,6 +3548,8 @@ test("U79: home and the request say that something changed since finished work, 
   const file = { project_id: PROJECT, event_id: null, kind: "deliverable", status: "delivered", path: "x/work.txt", url: null, size: 9, mime: "text/plain", note: null, uploaded_by: VA.id, uploaded_role: "va" };
   tables.files.push({ ...file, id: randomUUID(), task_id: ticket.id, name: "Work", created_at: ticket.delivered_at }, { ...file, id: randomUUID(), task_id: null, kind: "project", name: "Deed", uploaded_role: "agent", created_at: ticket.delivered_at });
   const marked = async (who = user) => (await who("getProject", { project_id: PROJECT })).files.map((f: Row) => [f.name, !!f.changed]).sort();
+  // eu4-F1: opened from Files it can say what changed, with the words of its request.
+  const told = async (who = user) => (await who("getProject", { project_id: PROJECT })).files.find((f: Row) => f.name === "Work").changed_after;
   const words = { title: ticket.title, description: ticket.description };
   for (const used of ["used_as_is", "not_used"]) {
     // f5: two cleaners have nothing to do with an inspection. Work that names the old day has.
@@ -3556,6 +3558,8 @@ test("U79: home and the request say that something changed since finished work, 
     ticket.description = "They come after the inspection on Monday, December 28.";
     assert.deepEqual([await seen(), await seen(va)], [[[], [`Connie called: ${TUESDAY}`]], [[], [`Connie called: ${TUESDAY}`]]]);
     assert.deepEqual([await marked(), await marked(va)], [[["Deed", false], ["Work", true]], [["Deed", false], ["Work", false]]]);
+    assert.deepEqual([await told(), await told(va)], [(await user("getTask", { task_id: ticket.id })).task.changed_after, undefined]);
+    assert.equal((await told()).length, 1);
   }
   // f38: sent back for changes, the file she has is still the old one, until the new version comes.
   tables.audit_log.push({ id: randomUUID(), actor_id: VA.id, action: "task.deliver", object_type: "task", object_id: ticket.id, detail: { files: 1 }, at: ticket.delivered_at });

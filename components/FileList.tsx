@@ -12,7 +12,7 @@ import { Dropped, sendFileOnce } from "@/lib/client/upload";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
-import { CHANGED_AFTER } from "./ChangedAfter";
+import { CHANGED_AFTER, ChangedAfter } from "./ChangedAfter";
 import { useSession } from "./Session";
 import { useHeld } from "./va/live";
 
@@ -116,6 +116,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
         </div>
       </Fold>
       <Modal open={reading} onClose={() => setReading(false)} title={<span className="block pr-3 [overflow-wrap:anywhere]">{name}</span>} wide>
+        {file.changed_after?.length ? <div className="mb-3"><ChangedAfter changes={file.changed_after} /></div> : null}
         <TextPreview
           file={file}
           whole

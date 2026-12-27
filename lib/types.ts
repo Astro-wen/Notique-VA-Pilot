@@ -434,6 +434,8 @@ export interface FileRow {
   uploaded_by_name?: string | null;
   /** getProject for the User, on delivered work: something about the client changed since. */
   changed?: true;
+  /** With it, while the work stands as delivered: what changed, as on its request (Task.changed_after). */
+  changed_after?: ChangedSince[];
   /** On her own page, finished work: who delivered it. Null when that person is not known any more. */
   delivered_by?: string | null;
   created_at: string;

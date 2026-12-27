@@ -1505,11 +1505,19 @@ def her_requests(browser, session):
     page.click("[role=tab]:has-text('Files')")
     page.wait_for_selector("text=Lender email")
     check("c22: a file named as its request says it once", main().count("Find the HOA dues") == 1 and main().count("Email the lender") == 1, main())
-    S["files"][1]["changed"] = True
+    S["files"][1].update(changed=True, changed_after=[{"statement": "The call with the lender is on Monday, January 11", "before": None, "at": "2026-12-14T20:00:00+00:00", "checked": True, "by_user": False, "event_title": "Dana called"}])
     page.reload()
     page.click("[role=tab]:has-text('Files')")
     page.wait_for_selector("text=Lender email")
     check("e25: only the file of finished work that something changed for says so", main().count("Changed since this was finished") == 1 and page.locator("li", has_text="Lender email").inner_text().count("Changed since this was finished") == 1, main())
+    for name, there in (("Lender email", True), ("Find the HOA dues", False)):
+        page.locator("li button", has_text=name).first.click()
+        page.wait_for_selector("[data-modal] >> text=Priya can call you.")
+        said = " ".join(page.inner_text("[data-modal]").split())
+        box = said.find("Changed since this was finished The call with the lender is on Monday, January 11")
+        check(f"eu4-F1: {name} opened from Files {'says above the text what changed' if there else 'says nothing of a change'}", 0 <= box < said.find("Hi Dana") if there else "Changed since" not in said, said)
+        page.click("[data-modal] button[aria-label='Close']")
+        page.wait_for_selector("[data-modal]", state="detached")
 
     # hu2-04: a second tap on the same place does not stop the photo
     held = []

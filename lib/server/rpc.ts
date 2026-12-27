@@ -3986,7 +3986,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
           return { ...t, asked_by: names[on?.by ?? ""] ?? null, ...(left.has(on?.by ?? "") ? { asker_left: true as const } : {}), question: on?.text };
         })
       : tasks,
-    files: files.map((f) => (f.kind === "deliverable" && (changed.get(f.task_id ?? "")?.length || stillMarked.has(f.task_id ?? "")) ? { ...f, changed: true as const } : f)),
+    files: files.map((f) => (f.kind === "deliverable" && (changed.get(f.task_id ?? "")?.length || stillMarked.has(f.task_id ?? "")) ? { ...f, changed: true as const, changed_after: changed.get(f.task_id ?? "") } : f)),
     shareLink: linkRes ? (q(linkRes) as any[])[0] ?? null : null,
     pendingEvents: allEvents.filter((e) => BEING_CHECKED.includes(e.status)).length,
     pendingDue: allEvents.filter((e) => BEING_CHECKED.includes(e.status) && e.due_at).map((e) => e.due_at as string).sort().pop() ?? null,
