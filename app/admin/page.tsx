@@ -546,7 +546,7 @@ function ResetDialog({ open, onClose, onReset, user }: { open: boolean; onClose:
 /** The Users of a VA by first name. Of many, two and how many more. */
 function serving(users: AdminUser[]): string {
   const list = users.map((u) => first(u.name));
-  return names(list.length > 3 ? [...list.slice(0, 2), `${list.length - 2} more`] : list);
+  return names(list.length > 3 ? [...list.slice(0, 2), `${list.length - 2}\u00a0more`] : list);
 }
 
 /** A value in a row. On a phone and a tablet, where the column headings are gone, it carries its own label. */
