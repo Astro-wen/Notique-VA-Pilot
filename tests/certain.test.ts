@@ -6,7 +6,7 @@ import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPur
 process.env.OPENROUTER_API_KEY = "unit-test";
 let reply: object = {};
 globalThis.fetch = async () => Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
-const { draftDeliverable, extractFacts } = await import("@/lib/server/pipeline");
+const { draftDeliverable, extractFacts, transcribeScreenshots } = await import("@/lib/server/pipeline");
 
 test("a day word that nobody can place later is in doubt", () => {
   assert.ok(daysInDoubt("Adaeze, Priscilla's sister, will let the photographer into the house on Thursday.", "2026-12-14", null));
@@ -641,6 +641,27 @@ test("an answer of the model that holds no notes to read is no finished read (hm
     assert.equal(await read({ facts: [note(["1"])] }), 1);
     // A list that is really empty is a finished read.
     assert.deepEqual([await read({ summary: "The same texts again.", facts: [] }), calls], [0, 1]);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("hm2-5: an answer for screenshots without a list of messages gets the second try, and an empty list is no text", async () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  const read = (...answers: unknown[]) => {
+    calls = 0;
+    globalThis.fetch = async () => Response.json({ choices: [{ message: { content: JSON.stringify(answers[Math.min(calls++, answers.length - 1)]) } }] });
+    return transcribeScreenshots(["https://example.com/a.png"]);
+  };
+  const good = { messages: [{ sender: "Dana", text: "Can we see it on Friday?" }] };
+  try {
+    for (const bad of [{}, { data: good }]) {
+      await assert.rejects(read(bad), { message: "We could not read this conversation." });
+      assert.equal(calls, 2);
+      assert.equal(await read(bad, good), "Dana: Can we see it on Friday?");
+    }
+    assert.deepEqual([await read({ messages: [] }), calls], ["", 1]);
   } finally {
     globalThis.fetch = real;
   }

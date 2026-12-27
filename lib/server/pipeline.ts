@@ -878,7 +878,7 @@ export async function transcribeScreenshots(imageUrls: string[]): Promise<string
         ...imageUrls.map((url) => ({ type: "image_url" as const, image_url: { url } })),
       ],
     },
-  ])) as { messages?: { sender?: string; text?: string }[] };
+  ], undefined, (answer) => Array.isArray((answer as { messages?: unknown } | null)?.messages))) as { messages?: { sender?: string; text?: string }[] };
   const msgs = Array.isArray(raw?.messages) ? raw.messages : [];
   return msgs
     .filter((m) => typeof m.text === "string" && m.text.trim())
