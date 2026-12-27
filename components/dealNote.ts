@@ -14,14 +14,14 @@ export function ordered(rows: Fact[], sections: Section[]): Fact[] {
   return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
-/** Rows under the title that `by` gives them, each title where it first comes up, and "Other" for a row without one. */
+/** Rows under the title that `by` gives them, begun with a capital, each title where it first comes up, and "Other" for a row without one. */
 export function underTitles(rows: Fact[], by: (f: Fact) => string | null | undefined): { title: string | null; rows: Fact[] }[] {
   const blocks: { title: string; rows: Fact[] }[] = [];
   for (const f of rows) {
     const title = by(f)?.trim() || "Other";
     const block = blocks.find((b) => b.title.toLowerCase() === title.toLowerCase());
     if (block) block.rows.push(f);
-    else blocks.push({ title, rows: [f] });
+    else blocks.push({ title: title[0].toUpperCase() + title.slice(1), rows: [f] });
   }
   return blocks;
 }

@@ -463,6 +463,8 @@ test("notes stand under their property once, whatever its capitals, and under Ot
   const note = (id: string, subject: string | null) => ({ id, subject }) as Fact;
   const blocks = underTitles([note("a", "12 Elm St"), note("b", null), note("c", "12 ELM ST "), note("d", " ")], (f) => f.subject);
   assert.deepEqual(blocks.map((b) => [b.title, b.rows.map((f) => f.id)]), [["12 Elm St", ["a", "c"]], ["Other", ["b", "d"]]]);
+  // Said in lower case in the note, it is a heading here.
+  assert.deepEqual(underTitles([note("a", "house on Juniper Way"), note("b", "House on Juniper Way"), note("c", "412 Fir St")], (f) => f.subject).map((b) => [b.title, b.rows.length]), [["House on Juniper Way", 2], ["412 Fir St", 1]]);
 });
 
 test("c15: a line that asks to confirm something stays when another gap that shares a word with it is filled", () => {
