@@ -278,6 +278,11 @@ test("hd2-4: a text saved in the older form of Windows keeps its letters", () =>
   assert.equal(textOf(Buffer.concat([Buffer.from("李丽：下周五"), Buffer.from([0xe5])])), "李丽：下周五\ufffd");
   assert.ok(textOf(Buffer.from([0xc0, 0xee, 0xc0, 0xf6, 0xa3, 0xba, 0xcf, 0xc2, 0xd6, 0xdc])).includes("\ufffd"));
   assert.equal(textOf(Buffer.from("A sign that was lost before: \ufffd")), "A sign that was lost before: \ufffd");
+  // A name in another alphabet inside an English text is lost, and no look-alike. So is a cut picture sign and the form of an old Mac.
+  const inside = (...bytes: number[]) => textOf(Buffer.concat([Buffer.from("Kevin: My wife "), Buffer.from(bytes), Buffer.from(" and her father. We will come on Monday at nine to see the house.")]));
+  for (const name of [[0xcd, 0xf5, 0xd0, 0xa1, 0xc3, 0xf7], [0xc0, 0xee], [0xc8, 0xe2, 0xe0, 0xed], [0xf0, 0x9f, 0x99], [0x49, 0xd5, 0x6c, 0x6c]]) assert.ok(inside(...name).includes("\ufffd") && !/[\u0080-\u024f\u2000-\u20ff]/.test(inside(...name)), inside(...name));
+  assert.equal(textOf(Buffer.concat([Buffer.from("Peña said: Mu"), Buffer.from([0xf1]), Buffer.from("oz")])), "Peña said: Mu\ufffdoz");
+  for (const text of ["Dana: “¿Qué?” she said", "Café at nine", "He said “no”’ then"]) assert.equal(textOf(old(text)), text);
 });
 
 test("hd-5: a file that is no text says so, and a text saved as Unicode is read", () => {

@@ -219,10 +219,10 @@ export function textOf(buffer: Buffer): string {
     new TextDecoder("utf-8", { fatal: true }).decode(buffer);
     return text;
   } catch {
-    // The older form of Windows: "Iñaki" and curly quotes in single bytes. Not a Unicode text with one broken letter, and not one in another alphabet.
-    const lost = text.match(/\ufffd/g)?.length ?? 0;
-    const whole = text.match(/[^\x00-\x7f\ufffd]/g)?.length ?? 0;
-    return whole > lost || lost * 4 > buffer.length ? text : new TextDecoder("windows-1252").decode(buffer);
+    // The older form of Windows: "Iñaki" in single bytes that stand alone, beside curly quotes at most. Two together are a letter of
+    // another alphabet or a broken Unicode one, and a capital behind a small letter, "IÕll", is the older form of a Mac.
+    const other = /[^\x00-\x7f\ufffd]/.test(text) || (buffer.toString("latin1").match(/[\x80-\xff]+/g) ?? []).some((run) => !/^[\x85\x91-\x97]*[\x80\x82-\x8c\x8e\x91-\x9c\x9e-\xff]?[\x85\x91-\x97]*$/.test(run)) || /[a-z][\xc0-\xde]|[A-Z]\xd5[a-z]/.test(buffer.toString("latin1"));
+    return other ? text : new TextDecoder("windows-1252").decode(buffer);
   }
 }
 
