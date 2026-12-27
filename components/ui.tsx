@@ -639,6 +639,8 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       },
     });
   };
+  const guardRef = useRef(guard);
+  guardRef.current = guard;
   // One that cannot close now, while something is being sent, takes its entry again, or the next Back would leave the page.
   useEffect(() => {
     if (backed && guardId.current) standOn(guardId.current);
@@ -660,7 +662,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
     openedAt.current = Date.now();
     dirty.current = false;
     setAskDiscard(false);
-    if (!about.current.atAddress || loadedAt === window.location.href) guard();
+    if (!about.current.atAddress || loadedAt === window.location.href) guardRef.current();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // Escape while an input method is composing (Chinese, Japanese, Korean) cancels the candidate, not the dialog.

@@ -79,6 +79,8 @@ test("ua3j-1, hd3-3: what is longer than the name of a request goes on in its de
   assert.deepEqual(whole(several), { title: "Move the photo day to Wednesday, same time (10 in the morning). Tell the photographer.", rest: "Please tell Janice, and call Brian first at (503) 555-0136 because she is at her mother's until then." });
   const number = `Call the roofer about the leak over the garage and ask when the crew can come. ${"Ask about the price too ".repeat(4)}and give them this number: (503) 555-0136`;
   assert.ok(whole(number).rest.endsWith("(503) 555-0136"));
+  // Never cut in the middle of the number.
+  for (let n = 0; n < 30; n++) assert.ok(!/\d\)?$/.test(whole(`${"word ".repeat(23)}${"x".repeat(n + 1)} call (503) 555 0136 because of the roof`).title.replace(/\(503\) 555 0136$/, "")));
   // The word ends exactly where the room does.
   assert.equal(whole(`${"b".repeat(TITLE_MAX)} c`).title, "b".repeat(TITLE_MAX));
 });

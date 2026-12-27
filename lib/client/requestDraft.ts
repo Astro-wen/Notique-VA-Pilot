@@ -80,6 +80,8 @@ export function splitRequest(words: string): { title: string; rest: string } {
   let word = 0;
   for (const gap of text.matchAll(/\s+/g)) {
     if (gap.index > TITLE_MAX) break;
+    // A phone number stays in one piece.
+    if (/[\d)]$/.test(text.slice(0, gap.index)) && /^\d/.test(text.slice(gap.index).trimStart()) && word) continue;
     word = gap.index;
     const before = text.slice(0, word);
     if (/[.!?]["'”’)\]]*$/.test(before) && !SHORT_FORM.test(before)) sentence = word;
