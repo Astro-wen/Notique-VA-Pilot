@@ -333,16 +333,20 @@ const PARTY = /\b(?:lender|bank|credit\s+union|seller|buyer|owner|landlord|tenan
 /** Words with a capital in front of a condition that name nobody. */
 const THING = new RegExp(`^(?:${DAY}|${MONTH}|offer|approval|price|deal|closing|sale|purchase|contract|inspection|showing|which|who)$`, "i");
 /** The words of a condition that tell it from another one, by their stems. */
-const weigh = (text: string) => [...new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(?:this|that|then|they|them|with|have|will|been|from|only|gets?|getting|needs?|wants?|before|after|when|once|does|also|very|just)$/.test(w)).map((w) => w.replace(/(?:ing|ed|es|s|e)$/, "")))];
+const weigh = (text: string) => [...new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(?:this|that|then|they|them|with|have|will|been|from|only|gets?|getting|needs?|wants?|before|after|when|once|does|also|very|just|today|tomorrow|day|days|week|weeks|month|months|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)$/.test(w)).map((w) => w.replace(/(?:ing|ed|es|s|e)$/, "")))];
 
 /**
  * True for a text that says who sets a condition where the talk only says "they": "They'll take it if we get the inspection
  * done this week" is no word of the lender, whichever line names one. own holds the names of the User and the client, who
- * are not meant. A text about another condition, one that names nobody, and one whose party stands in that very line pass.
+ * are not meant. A text about another condition, one that names nobody, and one whose party can be meant by "they" pass:
+ * it stands in that very line or at the end of one of the two before, said something earlier, or has that condition in a line of its own.
  */
 export function onlyThey(lines: string[], own: string): (text: string) => boolean {
-  const said = lines.flatMap((line) =>
-    [...line.matchAll(new RegExp(`\\bthey(?:['’](?:ll|d|re|ve))?\\s[^.!?]*?\\b${CONDITION}\\s+([^.!?]+)`, "gi"))].map((m) => ({ line: line.toLowerCase(), on: weigh(m[1]) })).filter((x) => x.on.length));
+  const lower = lines.map((line) => line.toLowerCase());
+  const stems = lines.map(weigh);
+  const shared = (a: string[], b: string[]) => a.filter((w) => b.includes(w)).length > 1;
+  const said = lines.flatMap((line, n) =>
+    [...line.matchAll(new RegExp(`\\bthey(?:['’](?:ll|d|re|ve))?\\s[^.!?]*?\\b${CONDITION}\\s+([^.!?]+)`, "gi"))].map((m) => ({ n, on: weigh(m[1]) })).filter((x) => x.on.length > 1));
   const mine = new Set(own.split(/[^\p{L}-]+/u).filter(Boolean));
   return (text) => {
     if (!said.length) return false;
@@ -355,16 +359,20 @@ export function onlyThey(lines: string[], own: string): (text: string) => boolea
     // Who does it is named first in the last part that names anybody: "Tom's lender, which will proceed".
     const named = rest.split(/,(?!\d)|;|\b(?:that|but|while|because|so)\b/).map((part) => [...part.matchAll(new RegExp(`(?<![\\p{L}\\d])\\p{Lu}\\p{Ll}[\\p{L}-]+(?!['’\\p{L}])|${PARTY.source}`, "gu"))].map((m) => m[0]).find((w) => PARTY.test(w) || (/^\p{Lu}/u.test(w) && !OPENS.test(w) && !THING.test(w)))).filter((w) => w !== undefined).at(-1);
     if (!named || mine.has(named) || mine.has(named.replace(/e?s$/, ""))) return false;
-    return said.some(({ line, on }) => on.filter((w) => about.includes(w)).length >= Math.min(2, on.length) && !line.includes(named.toLowerCase()));
+    const who = named.toLowerCase();
+    const spoke = new RegExp(`${esc(who)}[^.!?]{0,30}\\b(?:calls?|called|say|says|said|came\\s+back|got\\s+back|wrote|writes|texted|emailed|told|answered|replied|responded|countered|agreed|offered)\\b|\\b(?:hear|heard|word|news)\\s+(?:back\\s+)?from\\s[^.!?]{0,30}${esc(who)}|\\b(?:talk|talked|spoke|speak)\\s+(?:to|with)\\s[^.!?]{0,30}${esc(who)}`);
+    const ends = (line: string | undefined) => !!line && line.trim().split(/(?<=[.!?])\s+/).at(-1)!.includes(who);
+    return said.some(({ n, on }) => shared(on, about) && !lower[n].includes(who) && !ends(lower[n - 1]) && !ends(lower[n - 2]) && !lower.slice(0, n).some((line) => spoke.test(line)) && !lower.some((line, i) => line.includes(who) && shared(on, stems[i])));
   };
 }
 
-/** A summary without the last clause of a sentence, or the sentence, that doubt is true for. It never ends up empty. */
+/** A summary without the last clause of a sentence, or the sentence, that doubt is true for. It never ends up empty, and no "They also want" loses the sentence that says who. */
 export function withoutClause(summary: string, doubt: (text: string) => boolean): string {
-  const kept = summary.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|St|Ct|Ave|Rd|Ln|Dr|Pl|Blvd)\.)\s+/).flatMap((sentence) => {
+  const kept = summary.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|St|Ct|Ave|Rd|Ln|Dr|Pl|Blvd)\.)\s+/).flatMap((sentence, i, all) => {
+    if (/^(?:They|It|This|That|These|Those|He|She|Both|Their|Its|His|Her)\b/.test(all[i + 1] ?? "")) return [sentence];
     const cut = /^([\s\S]+),\s+(?:and|but|while)\s+([\s\S]+)$/u.exec(sentence);
     if (cut) return doubt(cut[2]) && !doubt(cut[1]) ? [`${cut[1]}.`] : [sentence];
-    return doubt(sentence) ? [] : [sentence];
+    return doubt(sentence) && !sentence.includes(";") ? [] : [sentence];
   });
   return kept.length ? kept.join(" ") : summary;
 }

@@ -338,6 +338,27 @@ test("va22j-1: who sets a condition is not certain where the talk only says they
   assert.ok(!/lender/.test(out.summary));
 });
 
+test("va22j-1: a true note and a true sentence about another condition, or of a party that spoke, are left alone", () => {
+  const same = (lines: string[], summary: string, note = summary) => {
+    const doubt = onlyThey(lines, "Harold Quist Nadia Farrow");
+    assert.equal(doubt(note), false, note);
+    assert.equal(withoutClause(`Nadia wants 14 Maple. ${summary}`, doubt), `Nadia wants 14 Maple. ${summary}`);
+  };
+  same(["Try the roofers, they stay open late if you call.", "Teri Vance needs a call before Friday, January 1."], "Teri Vance needs a call before Friday, January 1.");
+  same(["Puget Credit Union wants two pay stubs before closing.", "And the sellers?", "They said they'd pay the fees if we close."], "Puget Credit Union wants two pay stubs before closing.");
+  same(["The roof inspection is Monday. They will take it if we get the inspection done this week.", "Ken Osei, the inspector, needs the inspection fee this week."], "Ken Osei needs the inspection fee this week.");
+  same(["They will take it if we get the inspection done this week.", "The lender needs the inspection done by Friday too."], "The lender needs the inspection done this week.");
+  const THEY = "They said they'll take $600,000 if we get the inspection done this week.";
+  for (const before of [["The sellers called me back."], ["The sellers called me back.", "And?"], ["The sellers came back at $612,000.", "No.", "Fine.", "Who is the loan with?"], ["Did you hear from the sellers?", "Yes.", "And?"], ["And the sellers?"], ["I have news about the sellers."]]) same([...before, THEY], "The sellers will take it if the inspection is done this week.");
+  // The sentence behind it would lose who it speaks of.
+  const doubt = onlyThey([THEY], "");
+  const text = "Nadia wants 14 Maple. The lender needs the inspection done this week. They also want two pay stubs.";
+  assert.ok(doubt("The lender needs the inspection done this week."));
+  assert.equal(withoutClause(text, doubt), text);
+  const two = "Nadia wants 14 Maple. The lender needs the inspection done this week; Nadia will wait.";
+  assert.equal(withoutClause(two, doubt), two);
+});
+
 test("a promise filed under the client's own name is the client's", () => {
   assert.ok(ofClient("Desmond", "Desmond Avery", "Marian"));
   assert.ok(ofClient("June", "Hollis and June Barrett", "Marian"));
