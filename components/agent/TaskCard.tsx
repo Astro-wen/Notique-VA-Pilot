@@ -36,7 +36,7 @@ const TOO_LONG = "This is too long. Put the rest in a file or a message.";
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
 
-export function TaskFormDialog({ open, onClose, projectId, task, start, details: startDetails = "", update, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; /** What its details say then. */ details?: string; /** On a client's page: the words that ask for an update, offered while nothing is typed. */ update?: string; /** `later`: the form was closed before the answer came and stands open again with other words, so it stays. */ onSaved: (task: Task, later?: boolean) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
+export function TaskFormDialog({ open, onClose, projectId, task, start, details: startDetails = "", update, onSaved, onUnsure, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; /** What its details say then. */ details?: string; /** On a client's page: the words that ask for an update, offered while nothing is typed. */ update?: string; /** `later`: the form was closed before the answer came and stands open again with other words, so it stays. */ onSaved: (task: Task, later?: boolean) => void; /** Closed, and the answer was lost: it may be there. */ onUnsure?: () => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
   const toast = useToast();
   const { me } = useSession();
   const assistant = firstName(me?.assistant);
@@ -240,9 +240,12 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       if (next) dropSent(scope, next);
       onSaved(saved, true);
     };
-    const notSent = () => {
+    const notSent = (err: unknown) => {
+      // Without an answer nobody knows whether it is there.
+      const unsure = (err as { status?: number }).status === 0;
+      if (unsure) onUnsure?.();
       const start = name.length > 60 ? `${name.slice(0, 60).trimEnd()}...` : name;
-      toast(`Not sent: "${start}"`, { tone: "error", action: { label: "Try again", run: () => void create().then((saved) => { late(saved); toast("Sent."); }, notSent) } });
+      toast(unsure ? `Check that "${start}" arrived.` : `Not sent: "${start}"`, { tone: "error", action: { label: "Try again", run: () => void create().then((saved) => { late(saved); if (projectId) toast("Sent."); }, notSent) } });
     };
     setFailed(null);
     setBusy(true);
@@ -263,7 +266,12 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       finish(saved);
     } catch (err) {
       // Closed since, nobody would read it in the form.
-      if (mine !== openings.current || !shown.current) return task ? toast(`Not saved. ${(err as Error).message}`, { tone: "error" }) : notSent();
+      if (mine !== openings.current || !shown.current) {
+        if (!task) return notSent(err);
+        const unsure = (err as { status?: number }).status === 0;
+        if (unsure) onUnsure?.();
+        return toast(`${unsure ? "" : "Not saved. "}${(err as Error).message}`, { tone: "error" });
+      }
       // Someone else moved the request on while this was open. Keep what was typed and offer the next best path.
       if (task && (err as { status?: number }).status === 409) setLocked((err as Error).message);
       else setFailed((err as Error).message);
@@ -970,6 +978,10 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
         projectId={task?.project_id ?? ""}
         task={task}
         onSaved={() => {
+          reload(true);
+          onChanged();
+        }}
+        onUnsure={() => {
           reload(true);
           onChanged();
         }}

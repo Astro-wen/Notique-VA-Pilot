@@ -195,6 +195,7 @@ function AgentApp() {
         onClose={() => setTask(false)}
         projectId=""
         projects={data ?? []}
+        onUnsure={() => reload(true)}
         onSaved={(t) => {
           setSent((ids) => [t.id, ...ids]);
           reload(true);

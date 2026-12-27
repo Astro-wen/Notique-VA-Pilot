@@ -1031,6 +1031,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
         start={newTask ?? undefined}
         details={asking ? askFor(asking).details : undefined}
         update={update}
+        onUnsure={() => reload(true)}
         onSaved={(t, later) => {
           if (asking) unsaved.drop(asking);
           reload(true);
