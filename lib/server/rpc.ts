@@ -913,6 +913,9 @@ const IMAGE = /\.(png|jpe?g|webp|gif|heic)$/i;
 /** A second try can never help. A screenshot or a recording is read by a model, which may find words the next time. */
 const triedInVain = (e: any): boolean => conversationProblem(e.error) === UNREADABLE || (e.error === NO_TEXT && !e.audio_path && !IMAGE.test(e.source_path ?? ""));
 
+/** The User has to add another copy. A VA may still try a recording or a screenshot again, and the User is not told to wait for that. */
+const needsCopy = (e: any): boolean => triedInVain(e) || [NO_SPEECH, NO_TEXT].includes(conversationProblem(e.error) ?? "");
+
 function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow {
   const { raw_text: _r, stt_id: _s, source_path: _p, submitted_by: _b, created_by: _c, ...rest } = e;
   void _r; void _s; void _p; void _b; void _c;
@@ -2133,7 +2136,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   ]);
   // What she handed in and nobody can read is lost until she adds it again.
   if (hers) for (const p of projects.filter((x) => !x.archived_at)) {
-    const lost = stillUnread(events.filter((e) => e.project_id === p.id)).filter((e) => e.source !== "email" && e.created_by === agentId && triedInVain(e));
+    const lost = stillUnread(events.filter((e) => e.project_id === p.id)).filter((e) => e.source !== "email" && e.created_by === agentId && needsCopy(e));
     if (lost.length) hers.waiting.set(p.id, [...(hers.waiting.get(p.id) ?? []), ...lost.map((e): WaitingRow => ({ kind: "unread", id: e.id, text: e.title }))]);
   }
   const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
@@ -3779,7 +3782,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     lastVerified,
     watches,
     // A failed email is not shown to the user, who did not add it and can do nothing about it.
-    failedUploads: stillUnread(rawEvents).filter((e) => !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...(triedInVain(e) ? { unreadable: true as const } : {}), ...(forAgent && e.created_by === project.agent_id ? { by_user: true as const } : {}) })),
+    failedUploads: stillUnread(rawEvents).filter((e) => !(forAgent && e.source === "email")).map((e) => ({ id: e.id as string, title: e.title as string, ...((forAgent ? needsCopy(e) : triedInVain(e)) ? { unreadable: true as const } : {}), ...(forAgent && e.created_by === project.agent_id ? { by_user: true as const } : {}) })),
   };
 }
 

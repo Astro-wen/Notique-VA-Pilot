@@ -7575,3 +7575,22 @@ test("eu-F4: a file of hers that nobody can read waits on home until it is added
   await user("deleteEvent", { event_id: hers.id });
   assert.deepEqual(await waits(), []);
 });
+
+test("hm2-3: a recording without speech and a screenshot without text ask the User for another copy, and the VA can still try again", async () => {
+  const at = "2026-12-26T02:01:00.000Z";
+  const talkOf = (title: string, error: string, more: Row = {}) => {
+    const row: Row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title, source: "recording", status: "failed", event_type: "call", audio_path: "a/x.m4a", source_path: null, occurred_at: at, created_at: at, error, settles: [], ...more };
+    tables.events.push(row);
+    return row;
+  };
+  const silent = talkOf("Walk through", "There is no speech in this recording. Ask for another copy.");
+  const picture = talkOf("Texts of Sunday", "There is no text in this file. Ask for another copy.", { source: "text_thread", audio_path: null, source_path: "a/x.png" });
+  const slip = talkOf("Kitchen talk", "We could not read this conversation.");
+  const byVa = talkOf("From the VA", silent.error, { created_by: VA.id });
+  assert.deepEqual((await onHome()).filter((w) => w.kind === "unread").map((w) => w.id).sort(), [silent.id, picture.id].sort());
+  const page = async (who: typeof user) => ((await who("getProject", { project_id: PROJECT })).failedUploads as Row[]).filter((f) => f.unreadable).map((f) => f.id).sort();
+  assert.deepEqual(await page(user), [silent.id, picture.id, byVa.id].sort());
+  assert.deepEqual(await page(va), []);
+  const queue = await va("vaQueue", { agent_id: USER.id });
+  assert.deepEqual([silent, picture, slip].map((row) => "no_retry" in (queue.processing as Row[]).find((e) => e.id === row.id)!), [false, false, false]);
+});
