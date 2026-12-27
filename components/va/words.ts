@@ -209,9 +209,11 @@ const worth = (m: RegExpMatchArray) => Math.round(Number(m[1].replace(/,/g, ""))
 
 const SMALL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+/** A number and where it stands. `part`: "nine and a quarter", which is $925,000 or $9,250,000. */
+type Told = { n: number; at: number; end: number; part?: boolean };
 /** The numbers a text says in words: "five sixty", "three hundred eighty", "one point two million", "a million two". */
-function spoken(text: string): number[] {
-  const found: number[] = [];
+function spoken(text: string): Told[] {
+  const found: Told[] = [];
   const run = new RegExp(`\\b(?:a[\\s-]+(?=hundred|thousand|million)|${SMALL.join("\\b|")}\\b|${TENS.join("\\b|")}\\b)(?:[\\s-]*\\b(?:and\\s+(?=${[...SMALL, ...TENS].join("|")})|oh|point|hundred|thousand|grand|million|${[...SMALL, ...TENS].join("|")})\\b)*`, "gi");
   for (const m of text.matchAll(run)) {
     let [total, now, last] = [0, "", ""];
@@ -230,31 +232,74 @@ function spoken(text: string): number[] {
       }
       last = word;
     }
-    found.push(total + Number(now || 0));
-    if (total >= 1000000 && now) found.push(total + Number(now) * 1000, total + Number(now) * 100000);
+    const values = [total + Number(now || 0), ...(total >= 1000000 && now ? [total + Number(now) * 1000, total + Number(now) * 100000] : [])];
+    found.push(...values.filter(Number.isFinite).map((n) => ({ n, at: m.index, end: m.index + m[0].length })));
   }
-  return found.filter(Number.isFinite);
+  return found;
 }
 /** "61万5" is 615,000. */
 const inWan = (text: string) => [...text.matchAll(/(\d+(?:\.\d+)?)\s?万\s?(\d(?!\d))?/g)].map((m) => Math.round(Number(m[1]) * 10000 + Number(m[2] ?? 0) * 1000));
 
+const PART: Record<string, number> = { half: 0.5, quarter: 0.25, quarters: 0.75 };
+const SCALE = (word = "") => (/^m/i.test(word) ? 1000000 : /^t/i.test(word) ? 1000 : 1);
+/** "Nine and a quarter", "two and a half million", "a million and a half", "half a million". */
+function inParts(text: string): Told[] {
+  const part = "and\\s+(?:a\\s+(half|quarter)|three\\s+(quarters))\\b";
+  const number = `(?<!(?:${TENS.join("|")}|hundred)[\\s-]+|[\\d.,])\\b(an?|${SMALL.slice(1).join("|")}|\\d{1,3})`;
+  const read = (word: string) => (/^an?$/i.test(word) ? 1 : SMALL.indexOf(word.toLowerCase()) + 1 ? SMALL.indexOf(word.toLowerCase()) : Number(word));
+  const place = (m: RegExpMatchArray) => ({ at: m.index!, end: m.index! + m[0].length });
+  return [
+    ...Array.from(text.matchAll(new RegExp(`${number}\\s+${part}(?:\\s+(thousand|million)\\b)?`, "gi"))).flatMap((m) => (/^an?$/i.test(m[1]) ? [] : [{ n: (read(m[1]) + PART[(m[2] ?? m[3]).toLowerCase()]) * SCALE(m[4]), part: !m[4], ...place(m) }])),
+    ...Array.from(text.matchAll(new RegExp(`${number}\\s+million\\s+${part}`, "gi"))).map((m) => ({ n: (read(m[1]) + PART[(m[2] ?? m[3]).toLowerCase()]) * 1000000, ...place(m) })),
+    ...Array.from(text.matchAll(/(?<!\band\s+a\s+)\b(?:(half)|(quarter)|three\s+(quarters))\s+(?:of\s+)?(?:a\s+)?million\b/gi)).map((m) => ({ n: PART[(m[1] ?? m[2] ?? m[3]).toLowerCase()] * 1000000, ...place(m) })),
+  ];
+}
+
+/** What can stand behind a price said short. Any other word is what was counted: "two and a half baths", "1,800 square feet". */
+const BEHIND_PRICE = /^[\s-]*(?:$|[^\s\p{L}\d'’%°#/-]|[-–—]{1,2}(?=\s|$|\d)|\p{Lu}|(?:a(?!\s+(?:month|week|year|day|night|foot|head|person|piece|square)\b)|grand|and|or|to|through|for|on|in|at|if|as|is|was|but|not|now|then|than|so|with|without|we|you|i|he|she|they|it|that|this|which|who|when|while|where|what|how|because|since|until|by|from|before|after|here|there|last|would|should|could|can|will|might|may|must|does|did|has|had|have|are|were|be|been|works?|feels?|sounds?|seems?|firm|max|maximum|tops|total|even|flat|list|asking|minimum|cash|net|plus|minus|instead|rather|maybe|probably|about|right|still|also|too|again|though|although|only|just|well|ok|okay|please|yeah|yes|no|all|start|price|limit|range|today|over|under|down)(?![\p{L}'’]))/u;
+/** "Unit 512" and "$620" are whole as they stand. */
+const NO_PRICE = /(?:\$\s?|#\s?|\b(?:unit|apt|apartment|suite|room|number|lot|box|code|route|highway|hwy|page|building|channel|extension|ext|area)\.?\s+)$/i;
+/** "The rate is six and a half". */
+const A_RATE = /\b(?:rate|interest|percent|commission|points?|apr)\b/i;
+const TIME_OF_DAY = /^\s*(?:[ap]\.?\s?m\b|o['’]?clock|sharp\b|in\s+the\s+(?:morning|afternoon|evening)|tonight\b|tomorrow\b|(?:on\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)/i;
+/** "List it at five thirty" is a price, "come at five thirty" is an hour. */
+const PRICED = /\b(?:list(?:ed)?|listing\s+(?:it|this|that)|pric(?:e|ed|ing)|sell(?:s|ing)?|sold|valued?|apprais\w+|sheet|stay(?:s|ing)?|settled?|offered)(?:\s+(?!(?:is|are|was|due|come|call|meet|and|or)\b)[\p{L}'’]+){0,2}\s+(?:at|around|about)\s+$/iu;
+/** What is done at an hour: "come around five thirty". */
+const DONE_AT = /\b(?:come|comes|coming|came|meet(?:s|ing)?|be\s+(?:there|here|home|back)|see\s+(?:you|it|them)|call|drop\s+by|drops?|stop|swing|pick|tours?|showings?|visits?|starts?|starting|opens?|open\s+house|photos?|photographer|due|appointment|inspection|inspector|walkthrough|arrives?|leaves?|leaving|ready|finish(?:es)?|done|answer|sign|signing|closing|expires?)\b/i;
+/** Whether a short number is an hour where it stands. */
+function isHour(n: number, before: string, after: string): boolean {
+  const minutes = n % 100;
+  if (!Number.isInteger(n) || n < 100 || n > 1259 || minutes > 59 || minutes % 5) return false;
+  return TIME_OF_DAY.test(after) || /\b(?:by|until|till|before|after)\s+$/i.test(before) || (/\b(?:at|around|about)\s+$/i.test(before) && !PRICED.test(before) && DONE_AT.test(before.split(/[.!?]\s/).at(-1)!));
+}
+
 /**
  * Whether a text says an amount, also as people say it: "562", "562k" and "five sixty two" are $562,000, "1.2" is $1,200,000. A number
- * below a hundred, "twenty", is $20,000 only where the talk says that amount in full.
+ * below a hundred, "twenty", is $20,000 only where the talk says that amount in full. A number that counts something else is no price.
  */
-function saysAmount(text: string, amount: number, talk: string[]): boolean {
-  if ([...Array.from(text.matchAll(NUMBER)).map(worth), ...inWan(text)].includes(amount)) return true;
-  // "562 Juniper Court" is a house.
-  const bare = [...Array.from(text.replace(new RegExp(`\\b\\d+(?=${STREET_NEXT})`, "g"), " ").matchAll(NUMBER)).flatMap((m) => (m[2] ? [] : [Number(m[1].replace(/,/g, ""))])), ...spoken(text)];
+function saysAmount(whole: string, amount: number, talk: string[]): boolean {
+  // The digits of a phone number and "562 Juniper Court" are no amounts.
+  const text = whole.replace(/(?:\(\d{3}\)\s?|\b\d{3}[-. ])?\b\d{3}[-. ]\d{4}\b/g, (m) => "_".repeat(m.length)).replace(/(?<=\d)-?ish\b/gi, (m) => " ".repeat(m.length)).replace(new RegExp(`\\b\\d+(?=${STREET_NEXT})`, "g"), (m) => "_".repeat(m.length));
+  if ([...Array.from(text.matchAll(NUMBER)).map(worth), ...inWan(text), ...Array.from(text.matchAll(/(\d+(?:\.\d+)?)\s?mil\b/gi)).flatMap((m) => [Math.round(Number(m[1]) * 1000), Math.round(Number(m[1]) * 1000000)])].includes(amount)) return true;
+  const parts = inParts(text);
+  const told: Told[] = [
+    ...parts,
+    // The two of "two and a half" is no number of its own.
+    ...[...Array.from(text.matchAll(NUMBER)).flatMap((m) => (m[2] ? [] : [{ n: Number(m[1].replace(/,/g, "")), at: m.index, end: m.index + m[0].length }])), ...spoken(text)].filter((t) => !parts.some((p) => t.at < p.end && t.end > p.at)),
+  ];
   const full = () => talk.some((line) => Array.from(line.matchAll(NUMBER)).some((m) => worth(m) === amount));
-  return bare.some((n) => {
+  return told.some(({ n, at, end, part }) => {
+    const [before, after] = [text.slice(0, at), text.slice(end)];
+    if (isHour(n, before, after)) return false;
     if (n === amount) return true;
     const [thousands, millions] = [Math.round(n * 1000) === amount, Math.round(n * 1000000) === amount];
-    return (thousands && n >= 100) || (millions && n < 100 && !Number.isInteger(n)) || ((thousands || millions) && full());
+    const short = (thousands && n >= 100 && n < 1000) || (millions && n < 100 && !Number.isInteger(n)) || (part && Math.round(n * 100000) === amount) || (((thousands && n >= 10 && n < 1000) || (millions && n < 100)) && full());
+    if (!short || NO_PRICE.test(before) || !BEHIND_PRICE.test(after)) return false;
+    return n >= 100 || Number.isInteger(n) || !A_RATE.test(`${before.split(/[.!?]\s/).at(-1)} ${after.split(/[.!?](?:\s|$)/)[0]}`);
   });
 }
-/** A number said in a way that is not read here: "nine and a quarter", "half a million", "六十一万", and "seiscientos mil". */
-const NOT_READ = /\band\s+a\s+(?:half|quarter)\b|\bhalf\s+a\s+million\b|\bquarter\s+(?:of\s+a\s+)?million\b|\b(?:mil|millones|cien|\p{L}*cient[oa]s?|quinient[oa]s)\b|millón|[〇零一二两三四五六七八九十百]\s?[万千百]/iu;
+/** A number said in a way that is not read here: "六十一万", and "seiscientos mil". */
+const NOT_READ = /\b(?:(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|veinte|(?:tre|cuare|cincue|sese|sete|oche|nove)nta)\s+mil|millones|cien|\p{L}*cient[oa]s?|quinient[oa]s)\b|millón|[〇零一二两三四五六七八九十百]\s?[万千百]/iu;
 /** A talk in another language of our alphabet. */
 const OTHER_WORDS = /\b(?:el|la|los|las|es|una?|que|con|por|para|le|les|est|et|und|der|ist|n[aã]o|uma?)\b/i;
 /** Letters of another alphabet, in which names and hours are written another way. */
@@ -274,7 +319,7 @@ function inWords(quote: string): Clock[] {
   const at = (h: string, minute: number, less = 0): Clock => ({ hour: ((HOURS.indexOf(h.toLowerCase()) + 1 || Number(h)) + 11 - less) % 12 + 1, minute, half: null });
   const MINUTES: Record<string, number> = { fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50 };
   return [
-    ...Array.from(quote.matchAll(new RegExp(`\\b${hour}[\\s-]+(fifteen|twenty|thirty|forty|fifty)(?:[\\s-]+(five))?\\b`, "gi"))).map((m) => at(m[1], MINUTES[m[2].toLowerCase()] + (m[3] ? 5 : 0))),
+    ...Array.from(quote.matchAll(new RegExp(`\\b${hour}[\\s-]+(fifteen|twenty|thirty|forty|fifty)(?:[\\s-]+(five))?\\b(?!\\s+(?:dollars?|bucks|grand|thousand|hundred|percent|years?|months?|weeks?|days?|minutes?|people|feet|square)\\b)`, "gi"))).map((m) => at(m[1], MINUTES[m[2].toLowerCase()] + (m[3] ? 5 : 0))),
     ...Array.from(quote.matchAll(new RegExp(`\\b(half|quarter)\\s+(past|after|to|till|before|of)\\s+${hour}`, "gi"))).map((m) => (m[1].toLowerCase() === "half" ? at(m[3], 30) : /past|after/i.test(m[2]) ? at(m[3], 15) : at(m[3], 45, 1))),
   ];
 }
@@ -379,8 +424,10 @@ function notCarried(note: Quoted, context: NoteContext): string | null {
     const on = named.length ? named.map((d) => WEEKDAYS[d].slice(0, 3)) : WEEKDAYS.map((d) => d.slice(0, 3)).filter((d) => new RegExp(`\\b${d}`, "i").test(note.statement));
     return !on.length || on.some((d) => (day === "wee" ? /sat|sun|fri/.test(d) : d === day));
   };
-  const which = FULL_DATE.test(note.statement) ? note.evidence.flatMap((q) => undatedAll(q.quote)).filter((words) => isItsDay(words) && !settled(words)) : [];
   const quotes = shownUnder(note, context);
+  // It is of another thing only where the day of the note was said by itself: beside it on the screen, or else anywhere in the talk.
+  const saidItself = (words: string) => (quotes.some((q) => undatedAll(q.quote).includes(words)) ? quotes.map((q) => q.quote) : context.lines.map((l) => l.text)).some((text) => namesDayOf(text, note.statement, context.said));
+  const which = FULL_DATE.test(note.statement) ? note.evidence.flatMap((q) => undatedAll(q.quote)).filter((words) => (isItsDay(words) || !saidItself(words)) && !settled(words)) : [];
   // A quote that is not on the screen is not spoken of.
   if (which.length) {
     const read = quotes.flatMap((q) => undatedAll(q.quote)).find((words) => which.includes(words));
@@ -397,13 +444,23 @@ function notCarried(note: Quoted, context: NoteContext): string | null {
   if (amount) return `${does} ${amount[0].trim()}.`;
   const times = quotes.flatMap((q) => clockTimes(q.quote));
   // "A las diez" and "下午三点" are not read here.
-  const elsewhere = foreign || OTHER_LETTERS.test(text) || /\ba las? (?:\p{L}+|\d)/iu.test(text);
+  const elsewhere = foreign || OTHER_LETTERS.test(text) || /\ba (?:las (?:\p{L}+|\d)|la una\b)/iu.test(text);
   const time = noteTimes(note.statement).find((t) => !elsewhere && !times.some((q) => sameTime(t, q)));
   if (time) return `${does} ${time.hour}${time.minute || !time.half ? `:${String(time.minute).padStart(2, "0")}` : ""}${time.half ? ` ${time.half.toUpperCase()}M` : ""}.`;
   const found = `${text}\n${quotes.map((q) => `${q.speaker} ${context.names?.[q.speaker] ?? ""}`).join("\n")}\n${context.own.join("\n")}`;
   const we = /\b(?:[Ww]e|[Oo]urs?|[Uu]s)\b/.test(text);
   const person = foreign || OTHER_LETTERS.test(text) ? undefined : peopleIn(note.statement, namesOf(context)).find((p) => !p.words.some((w) => holdsWord(found, w)) && !(we && isWith(p.words, note.statement, context)));
   return person ? `${name} ${person.name}.` : null;
+}
+
+/** Whether a text says a day of the note without "next": its weekday, its date, or a word such as tomorrow. */
+function namesDayOf(text: string, statement: string, said?: string): boolean {
+  const plain = text.replace(new RegExp(WHICH_DAY.source, "gi"), " ");
+  const days = said ? daysNamed(statement, said) : [];
+  const next = said && new Date(Date.parse(`${said}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  if ((days.includes(said ?? "") && /\b(?:today|tonight)\b/i.test(text)) || (days.includes(next ?? "") && /\b(?:tomorrow|tmrw|tmw)\b/i.test(text))) return true;
+  const on = days.length ? days.map((d) => new Date(`${d}T00:00:00Z`).getUTCDay()) : WEEKDAYS.flatMap((d, i) => (new RegExp(`\\b${d}\\b`, "i").test(statement) ? [i] : []));
+  return on.some((d) => new RegExp(`\\b${WEEKDAYS[d].slice(0, 3)}(?:s|nes|rs?|ur)?(?:day)?s?\\b`, "i").test(plain)) || (!!said && daysNamed(plain, said).some((d) => days.includes(d))) || days.some((d) => new RegExp(`\\b(?:${Number(d.slice(8))}(?:st|nd|rd|th)|0?${Number(d.slice(5, 7))}/0?${Number(d.slice(8))})\\b`).test(plain));
 }
 
 /** Whether a person decides with the client: "Tom and Karen", "my wife Karen". Then "we" is Karen as well. */

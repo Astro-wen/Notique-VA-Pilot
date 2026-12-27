@@ -690,3 +690,63 @@ test("eu3-F4: a new day in the sentence takes the follow up with it, and only th
   // The day it had is still named.
   assert.equal(moved("The home inspection moved from January 6 to January 8."), null);
 });
+
+/* What the person who tried to break the third repair round got through. */
+test("va13j-1 (R32), again: a number that counts something else is no price, and one that is read in part silences no other", () => {
+  const amount = (value: string, quote: string, more = "Thanks.") => {
+    const context = talk(["Harriet Sloane", "Leonard Buckley"], ["Leonard", quote], ["Harriet", more]);
+    const statement = `The price is ${value}.`;
+    return [isCarried({ statement, evidence: [{ speaker: "Leonard", quote }] }, context), reasonOf(statement, [{ speaker: "Leonard", quote }], context)];
+  };
+  for (const [value, quote, more] of [
+    ["$840,000", "It has two and a half baths, and we ask 480,000 for it."],
+    ["$250,000", "It has two and a half baths."],
+    ["$650,000", "They need two and a half weeks. The offer is 605,000."],
+    ["$840,000", "It sits on one and a quarter acres. We ask 480,000."],
+    ["$840,000", "We ask 480,000, a mil less than next door."],
+    ["$530,000", "Come at five thirty. The offer is 503,000."],
+    ["$530,000", "The answer is due by five thirty."],
+    ["$1,800,000", "It has 1,800 square feet and we ask 1,080,000."],
+    ["$1,200,000", "It has 1.2 acres."],
+    ["$450,000", "The dues are $450 a month and we ask 405,000."],
+    ["$450,000", "The dues are four fifty a month."],
+    ["$620,000", "The inspection costs $620."],
+    ["$555,000", "Call 206-555-0142. We ask 505,000."],
+    ["$512,000", "It is unit 512."],
+    ["$2,500,000", "We pay two point five percent."],
+    ["$650,000", "The rate is six and a half."],
+    ["$20,000", "Give us twenty days.", "The roof is 20,000."],
+  ]) assert.deepEqual(amount(value, quote, more), [false, `The quote does not say ${value}.`], quote);
+  for (const [value, quote, more] of [
+    ["$925,000", "He thinks more like 9 and a quarter."],
+    ["$500,000", "Half a million is the top."],
+    ["$1,500,000", "A million and a half, tops."],
+    ["$2,500,000", "Two and a half million."],
+    ["$1,200,000", "1.2 mil and no more"],
+    ["$530,000", "List it at five thirty."],
+    ["$530,000", "We wouldn't go under five thirty."],
+    ["$545,000", "I'd be happy at five forty five if it goes fast."],
+    ["$140,000", "About 140, I think."],
+    ["$760,000", "The neighbors got 760 last summer"],
+    ["$785,000", "Preapproved to 785 with Banner Bank"],
+    ["$20,000", "Twenty, for the roof.", "It is 20,000."],
+    ["$450", "The dues are 450 a month."],
+  ]) assert.deepEqual(amount(value, quote, more), [true, null], quote);
+  const hour = (statement: string, quote: string) => reasonOf(statement, [{ speaker: "Leonard", quote }], talk(["Harriet Sloane", "Leonard Buckley"], ["Leonard", quote], ["Harriet", "Thanks."]));
+  assert.equal(hour("The tour is at 10:20 AM.", "I saw ten twenty dollar bills. The tour is at 9."), "The quote does not say 10:20 AM.");
+  assert.equal(hour("The tour is at 10 AM.", "Lunch is a la carte. The tour is at 9."), "The quote does not say 10 AM.");
+  assert.equal(hour("The tour is at 10:30 AM.", "Ten thirty works."), null);
+});
+
+test("va13j-6 (R32), again: a next Friday written as another weekday keeps its line", () => {
+  const F = "The buyers get until next Friday at five to answer.";
+  const line = (statement: string, quote: string, more = "Thanks.") => reasonOf(statement, [{ speaker: "Harriet", quote }], talk(["Harriet Sloane", "Leonard Buckley"], ["Harriet", quote], ["Leonard", more]));
+  const wrong = "The buyers have until Thursday, January 7 at 5 PM to answer.";
+  assert.equal(line(wrong, F), 'The quote says "next Friday" and no date.');
+  assert.equal(line(wrong, F, "See you Thursday."), 'The quote says "next Friday" and no date.');
+  assert.equal(line(wrong, `${F} See you tomorrow.`), 'The quote says "next Friday" and no date.');
+  // The day of the note stands beside it.
+  assert.equal(line("Harriet calls on Sunday, December 27.", `I call tomorrow. ${F}`), null);
+  assert.equal(line("Harriet calls on Monday, December 28.", `I call on Monday. ${F}`), null);
+  assert.equal(line("Harriet calls on Monday, December 28.", `I call on the 28th. ${F}`), null);
+});
