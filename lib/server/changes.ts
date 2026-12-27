@@ -607,17 +607,18 @@ export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<stri
 }
 
 /** All that changed for the client since a draft of this open ticket was written, whether or not it seems to touch the work, also a phone number or who somebody is. The ticket's own promise has its words on top. */
-export function changedAll(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>): ChangedSince[] {
-  return shown(changesIn(task, notes, steps, Date.parse(task.created_at), Infinity, true).filter((c) => !c.early && c.note.id !== task.origin_fact_id), Infinity);
+export function changedAll(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>): (ChangedSince & { between: string[] })[] {
+  // between: all that was said since the draft and is replaced by now. A VA can have put the day in between into the draft.
+  return changesIn(task, notes, steps, Date.parse(task.created_at), Infinity, true).filter((c) => !c.early && c.note.id !== task.origin_fact_id).sort(newest).map((c) => ({ ...shown([c])[0], between: c.old ?? [] }));
 }
 
 /**
  * Whether a draft still names a day, an amount or an hour that this change took away, and none of the lines over the draft tells
  * it: told are the ones it shows. Then the note itself is repeated there, which says nothing of whether the draft is wrong.
  */
-export function untold(body: string, c: ChangedSince, told: CorrectedAway[]): boolean {
+export function untold(body: string, c: ChangedSince & { between?: string[] }, told: CorrectedAway[]): boolean {
   const now = withoutLeftDay(c.statement);
-  const older = [...new Set([...(c.before ? [c.before] : []), ...(c.earlier ?? [])])];
+  const older = [...new Set([...(c.before ? [c.before] : []), ...(c.earlier ?? []), ...(c.between ?? []).map((x) => withoutLeftDay(x))])];
   const gone = [...older.flatMap((x) => correctedAway(x, now, c.at.slice(0, 10))), ...(c.away ?? [])];
   if (gone.some((g) => namesGone(body, [g]) && !told.some((t) => t.was === g.was && (t.now === g.now || !g.now)))) return true;
   // The day stands, and only its hour is another.

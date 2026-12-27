@@ -5722,12 +5722,16 @@ export const handlers: Record<string, Handler> = {
       const request_changed = await changedSinceDraft(task, { title: task.title, description: task.description, day: shown.promised ?? null, note: note?.statement ?? null }, draft.body);
       const { timezone } = q(await db().from("profiles").select("timezone").eq("id", task.agent_id).single()) as { timezone: string };
       // Whether or not it can be told that the draft names it, each of them is to be looked at before the work goes out.
-      const all: ChangedSince[] = [];
+      const all: ReturnType<typeof changedAll> = [];
       const since = await changesFrom(task, await draftedAt(draft), (...of) => { all.push(...changedAll(of[0], of[1], of[2])); return changedSince(...of); });
       const corrected_away = await awayOn(shown, promise, moved, dated ?? [], [...changed_since, ...since], dues, userDay(new Date(), timezone));
       // What the ticket lists already is said again here only where the draft still names what it took away and no line tells it.
       const told = stillThere(draft.body, corrected_away);
-      const unlisted = all.filter((c) => c.statement !== note?.statement && (!changed_since.some((x) => x.statement === c.statement) || untold(draft!.body!, c, told)));
+      const unlisted = all.filter((c) => c.statement !== note?.statement && (!changed_since.some((x) => x.statement === c.statement) || untold(draft!.body!, c, told))).map((c) => {
+        const line: ChangedSince & { between?: string[] } = { ...c };
+        delete line.between;
+        return line;
+      });
       draft = { ...draft, corrected_away, ...(unlisted.length ? { changed: unlisted } : {}), request_changed, guessed: await guessedInDraft(task, draft.body, rawMessages, note) };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.

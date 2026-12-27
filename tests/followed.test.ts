@@ -5606,6 +5606,31 @@ stillDay("re3-3: the older list price that stands as an offer is told only where
   assert.deepEqual([await over("Your budget is $600,000."), await over("The condo on Fern Street is listed at $600,000.")], [[["$650,000"], []], [[], ["The budget is $650,000."]]]);
 });
 
+stillDay("ed3-6: a draft the VA put right by hand is told again when the day or the price changes a second time", async () => {
+  const [day, price]: Row[] = [{ ...CHECKUP, statement: "The home inspection is on Tuesday, January 5 at 9 AM." }, { section: "decisions", tag: "Decision", statement: "62 Quarry Lane will be listed at $615,000." }];
+  const [day2, price2] = ["The home inspection is on Friday, January 8 at 2 PM.", "62 Quarry Lane will be listed at $619,000."];
+  const [day3, price3] = ["The home inspection is on Tuesday, January 12 at 10 AM.", "62 Quarry Lane will be listed at $625,000."];
+  await movedIn([day, price], [[day, day2], [price, price2]]);
+  const id = tables.tasks[0].id;
+  const over = async (body: string) => {
+    await toldOf(id, body);
+    (tables.task_drafts.find((d) => d.task_id === id) as Row).body = body;
+    const { draft } = await va("getTask", { task_id: id });
+    assert.ok(!("between" in (draft.changed?.[0] ?? {})));
+    return [stillThere(body, draft.corrected_away).map((c) => c.now).sort(), (draft.changed ?? []).map((c: Row) => c.statement).sort()];
+  };
+  const right = "The home inspection is on Friday, January 8 at 2 PM. The home will be listed at $619,000.";
+  assert.deepEqual((await over(right))[0], []);
+  const fact = (statement: string) => (tables.facts.find((f) => f.statement === statement) as Row).id;
+  await submit(await add(user, "Third call", "text_upload", [{ ...day, statement: day3, supersedes_id: fact(day2), change_type: "changed" }, { ...price, statement: price3, supersedes_id: fact(price2), change_type: "changed" }]));
+  const [strong, mild] = await over(right);
+  assert.ok(mild.includes(day3) || strong.includes("Tuesday, January 12"));
+  assert.ok(mild.includes(price3) || strong.includes("$625,000"));
+  // Put right again, and nothing of the older ones is left: no clear line. The older ones of the first change still have theirs.
+  assert.deepEqual((await over("The home inspection is on Tuesday, January 12 at 10 AM. The home will be listed at $625,000."))[0], []);
+  assert.deepEqual((await over("The home inspection is on Tuesday, January 5 at 9 AM. The home will be listed at $615,000."))[0], ["$625,000", "Tuesday, January 12"]);
+});
+
 stillDay("ed2-2 re-7: a draft that still names the older day is never without a line over it", async () => {
   const O: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const W = (statement: string): Row => ({ section: "next_steps", tag: "User", statement, follow_up_date: "2027-01-05" });
