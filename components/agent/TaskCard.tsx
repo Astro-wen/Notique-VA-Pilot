@@ -23,7 +23,7 @@ import { RequestFiles } from "./RequestFiles";
 import { AddFile, FileItem, TextPreview, fileTitle, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
 import { ChangedAfter } from "../ChangedAfter";
-import { TaskThread, useGrow } from "../TaskThread";
+import { TaskThread, keepUnsent, readUnsent, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
 import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
 
@@ -485,7 +485,8 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
   const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId, ...(preview ? { as_agent: true } : {}) }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
   const [edit, setEdit] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const [revision, setRevision] = useState<string | null>(null);
+  // What should change, and where those words wait on the device until they are sent.
+  const [revision, setRevision] = useState<{ words: string; kept: string } | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   // What went wrong, and which action it belongs to, so it shows beside that action.
@@ -550,6 +551,27 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
       setBusy(null);
     }
   }
+  const reader = me?.profile.id ?? "";
+  function askForChanges() {
+    if (!data) return;
+    setProblem(null);
+    const kept = `${reader}:${data.task.id}:changes`;
+    const { send, tried } = readUnsent(kept);
+    // Sent the last time, and only the answer was lost: it stands behind the message that was the newest one then.
+    const arrived = !!tried && data.messages.slice(data.messages.findIndex((m) => m.id === tried.id) + 1).some((m) => m.sender_id === reader && m.body === tried.text);
+    setRevision({ words: arrived ? "" : send, kept });
+  }
+  const typeChanges = (words: string, kept: string) => {
+    setRevision({ words, kept });
+    keepUnsent(kept, { send: words, log: "" });
+  };
+  async function sendChanges({ words, kept }: { words: string; kept: string }) {
+    const text = words.trim();
+    if (!text || !data) return;
+    const { tried } = readUnsent(kept);
+    keepUnsent(kept, { send: words, log: "", tried: tried?.text === text ? tried : { id: data.messages.at(-1)?.id ?? "", of: "", box: "send", text } });
+    if (await run("rev", "setTaskFeedback", { feedback: "revision_requested", note: text })) keepUnsent(kept, { send: "", log: "" });
+  }
   const trouble = (...keys: string[]) =>
     problem && keys.includes(problem.key) ? (
       <p role="alert" className="mt-2 text-[13px] text-bad">
@@ -565,7 +587,6 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
   const canCancel = !preview && !!task && OPEN_WORK.includes(task.status);
   const canAttach = !preview && !!task && !CLOSED.includes(task.status);
   // A photo that was to go with it and never arrived. The page went away, or the form was closed.
-  const reader = me?.profile.id ?? "";
   const kept = !preview && data && OPEN_WORK.includes(data.task.status) ? readFilesLeft(reader, data.task.id) : null;
   const left = kept ? stillLeft(kept, attachments) : [];
   useEffect(() => {
@@ -759,7 +780,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
               {!preview ? (
                 <div className="mt-4">
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => setRevision("")}>
+                    <Button size="sm" onClick={askForChanges}>
                       Ask for changes
                     </Button>
                     {/* Read and set aside: without this, work nobody copied would wait for a review for good. */}
@@ -880,15 +901,22 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
         title="Ask for changes"
         footer={
           <>
-            <Button onClick={() => setRevision(null)}>Cancel</Button>
-            <Button variant="primary" busy={busy === "rev"} disabled={!revision?.trim()} onClick={() => run("rev", "setTaskFeedback", { feedback: "revision_requested", note: revision })}>
+            <Button
+              onClick={() => {
+                if (revision) keepUnsent(revision.kept, { send: "", log: "" });
+                setRevision(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button variant="primary" busy={busy === "rev"} disabled={!revision?.words.trim()} onClick={() => revision && sendChanges(revision)}>
               {vaName ? `Send to ${vaName}` : "Send"}
             </Button>
           </>
         }
       >
         <Field label="What should change?">
-          <Textarea rows={4} value={revision ?? ""} onChange={(e) => setRevision(e.target.value)} />
+          <Textarea data-kept rows={4} value={revision?.words ?? ""} onChange={(e) => revision && typeChanges(e.target.value, revision.kept)} />
         </Field>
         {trouble("rev")}
       </Modal>

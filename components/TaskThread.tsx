@@ -56,7 +56,7 @@ interface Props {
 }
 
 /** What is typed and not sent yet: a message, and as the VA also what the user said elsewhere. */
-interface Unsent {
+export interface Unsent {
   send: string;
   log: string;
   /** The message that was sent last, until it is known to have arrived. */
@@ -78,11 +78,11 @@ function allUnsent(): Record<string, Unsent & { at: number }> {
     return {};
   }
 }
-function readUnsent(key: string): Unsent {
+export function readUnsent(key: string): Unsent {
   const { send, log, tried } = allUnsent()[key] ?? NOTHING;
   return { send, log, tried };
 }
-function keepUnsent(key: string, words: Unsent) {
+export function keepUnsent(key: string, words: Unsent) {
   const all = allUnsent();
   delete all[key];
   if (words.send.trim() || words.log.trim() || words.tried) all[key] = { ...words, at: Date.now() };
