@@ -731,6 +731,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
   }
 
+  /** Moves on right away, not when the save comes back, so quick key presses each land on a different note. */
+  function moveOn(fact: Fact) {
+    focusNextPending(fact.id);
+    movedOn.current = true;
+    window.setTimeout(() => (movedOn.current = false), 0);
+    if (lastInput.current === "mouse") decidedAt.current = Date.now();
+  }
+
   /** Approves the words on screen, whoever wrote them. A note with words that were not saved opens with them first. */
   function approve(fact: Fact) {
     if (!readOnly && !(fact.id in saving.current) && unsaved(fact)) return say(fact.id, startEdit(fact) ?? "Save or cancel this first.");
@@ -764,13 +772,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
     const before = fact;
     patchFact({ ...fact, verdict, verified_by: verdict === "pending" ? null : myId, ...(verdict === "edited" && typeof extra.statement === "string" ? { statement: extra.statement } : {}) });
-    // Move on right away, not when the save comes back, so quick key presses each land on a different note.
-    if (verdict !== "pending") {
-      focusNextPending(fact.id);
-      movedOn.current = true;
-      window.setTimeout(() => (movedOn.current = false), 0);
-      if (lastInput.current === "mouse") decidedAt.current = Date.now();
-    }
+    if (verdict !== "pending") moveOn(fact);
     // Saves for one fact go out one at a time, so a slow earlier save can never land on top of a later decision.
     const prior = saving.current[fact.id] ?? Promise.resolve();
     const mine = prior.then(async () => {
@@ -977,6 +979,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         },
         async (err: Error & { status?: number }) => {
           put(before);
+          // The hand comes back to this note, unless something else is being typed by now.
+          if (!isTyping()) setFocusId(fact.id);
           // Answered meanwhile: show the answer. Else the line waits in its field.
           if (err.status === 409) await load();
           else setAsking((now) => now ?? { id: fact.id, value, was: before ?? "" });
@@ -1415,6 +1419,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       // S and A can open a form and put the hand into it. The letter must not land there.
       if (key === "s" || key === "a") e.preventDefault();
       if (key === "s") askSubmit();
+      // A and D only where the card shows them, so they never undo what was decided or asked.
+      else if ((key === "a" || key === "d") && current.verdict !== "pending" && !byUser(current)) return;
       else if (key === "a") approve(current);
       else if (key === "d") decide(current, "declined");
       else if (key === "i") decide(current, "insufficient");
@@ -2158,7 +2164,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 asking?.id === f.id ? (
                                   <div data-asking={f.id} className="mt-2.5 flex flex-wrap items-center gap-2">
                                     <Input
-                                      autoFocus
+                                      // It may come back after a save that failed, while another note is being edited.
+                                      autoFocus={!isTyping()}
                                       aria-label={`Question for ${first}`}
                                       placeholder={`Question for ${first}`}
                                       className="!h-8 min-w-40 flex-1 basis-56 pointer-coarse:!h-11"
@@ -2173,6 +2180,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                         if (e.key === "Enter") {
                                           e.preventDefault();
                                           saveQuestion(f, asking.value);
+                                          moveOn(f);
                                         }
                                         if (e.key === "Escape") {
                                           e.stopPropagation();
@@ -2181,7 +2189,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                         }
                                       }}
                                     />
-                                    <Button size="sm" variant={askingOpen ? "primary" : "outline"} onClick={() => saveQuestion(f, asking.value)}>
+                                    <Button
+                                      size="sm"
+                                      variant={askingOpen ? "primary" : "outline"}
+                                      onClick={() => {
+                                        saveQuestion(f, asking.value);
+                                        moveOn(f);
+                                      }}
+                                    >
                                       Save question
                                     </Button>
                                     <Button
