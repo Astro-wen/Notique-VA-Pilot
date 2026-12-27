@@ -188,8 +188,21 @@ function Requests({
   const toReview = tasks.filter((t) => t.status === "delivered" && !t.agent_feedback);
   const delivered = tasks.filter((t) => t.status === "delivered" && t.agent_feedback);
   const ideas = useAnswered(suggested);
-  const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+  // An answer that came too late, once the list is loaded anew.
+  const [late, setLate] = useState<{ task: Task; message: string } | null>(null);
+  useEffect(() => {
+    if (!late) return;
+    const { task, message } = late;
+    const now = [...tasks, ...cancelled].find((t) => t.id === task.id);
+    if (now?.status !== "suggested") return ideas.settle(task.id, null, undefined, now ? (vaName ? `Already sent to ${vaName}.` : "This was already sent.") : "This was dismissed, not sent.");
+    // The list could not be loaded, so the page knows no better than the server's own words.
+    ideas.release(task.id);
+    setFailed({ id: task.id, message });
+    // Runs once for each such answer, with the list as it is at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [late]);
+  const [busy, setBusy] = useState<string | null>(null);
   const suggestions = useRef<HTMLElement>(null);
   const [showCancelled, setShowCancelled] = useState(false);
   useLayoutEffect(() => {
@@ -233,10 +246,13 @@ function Requests({
           }),
       );
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        // Someone else got there first. The row goes, and a line in its place says what is true now.
+        await onChanged();
+        return setLate({ task, message: err.message });
+      }
       ideas.release(task.id);
       setFailed({ id: task.id, message: (err as Error).message });
-      // Someone else got there first. Show what is true now.
-      if (err instanceof ApiError && err.status === 409) await onChanged();
     } finally {
       setBusy(null);
     }

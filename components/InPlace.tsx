@@ -33,8 +33,8 @@ export interface Answered<T extends { id: string }> {
   hold: (row: T) => void;
   /** The answer did not go through. The row is as it was. */
   release: (id: string) => void;
-  /** The answer went through. The row gives way to one line that says so. */
-  settle: (id: string, text: React.ReactNode, undo?: () => Promise<unknown>) => void;
+  /** The answer went through. The row gives way to one line that says so. problem: it came too late, and this says what is true. */
+  settle: (id: string, text: React.ReactNode, undo?: () => Promise<unknown>, problem?: string) => void;
   /** For AnswerRow. */
   of: (id: string) => Handled<T> | undefined;
   takeBack: (id: string) => void;
@@ -103,9 +103,9 @@ export function useAnswered<T extends { id: string }>(rows: T[]): Answered<T> {
       setHandled((h) => ({ ...h, [row.id]: { row, at: Math.max(0, order.current.findIndex((r) => r.id === row.id)), phase: "held", text: "", busy: false, error: null } }));
     },
     release: (id) => patch(id, null),
-    settle: (id, text, undo) => {
+    settle: (id, text, undo, problem) => {
       back.current.add(id);
-      patch(id, { phase: "done", text, undo, busy: false, error: null });
+      patch(id, { phase: "done", text, undo, busy: false, error: problem ?? null });
       leaveLater(id);
     },
     of: (id) => handled[id],

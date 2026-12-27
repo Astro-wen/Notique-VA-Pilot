@@ -567,6 +567,25 @@ def main():
         receipt("Sent to VA1.").wait_for()
         check("Send turns a suggestion into a request", last_call("assignTask") is not None and "va1 can do this for you" not in low())
 
+        # Somebody else was first
+        def too_late(route):
+            if json.loads(route.request.post_data or "{}").get("fn") not in ("assignTask", "dismissTask"):
+                return route.fallback()
+            late_task["status"] = then
+            route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "This suggestion was already sent or dismissed."}))
+
+        page.route("**/api/rpc", too_late)
+        for press, then, line in (("Send to VA1", "dismissed", "This was dismissed, not sent."), ("Send to VA1", "received", "Already sent to VA1."), ("Dismiss", "received", "Already sent to VA1.")):
+            late_task = task(20, "suggested", None, "Compare two title companies")
+            S["tasks"].append(late_task)
+            page.goto(f"{BASE}/agent?project={PID}")
+            page.click("[role=tab]:has-text('Requests')")
+            page.locator("section", has=page.locator("h2:has-text('VA1 can do this for you')")).locator(f"button:has-text('{press}')").click()
+            receipt(line).wait_for()
+            check(f"hu2-06: {press} on one that was {then} meanwhile says what is true in the place of the row", page.locator("main button:has-text('Send to VA1')").count() == 0 and "already sent or dismissed" not in low(), low()[:300])
+            S["tasks"].remove(late_task)
+        page.unroute("**/api/rpc", too_late)
+
         # 6. Phone width
         page.set_viewport_size({"width": 390, "height": 844})
         S["confirm"] = [dict(fact(9, "budget", "Budget", None, "Dana can go up to $900,000."), verdict="insufficient")]
