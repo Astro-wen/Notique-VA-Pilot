@@ -75,8 +75,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   // The same words sent again are the same request, however long she waited.
   const tried = useRef<Try | null>(null);
   // What was typed for a new request waits on the device until it is sent. An edit has its request to start from.
-  // One that opens with words of its own has a place of its own.
-  const scope = `${me?.profile.id ?? ""}:${projectId}${start ? ":start" : ""}`;
+  // One that opens with words of its own has a place of its own, and one about a note is never another note's.
+  const scope = `${me?.profile.id ?? ""}:${projectId}${start ? ":start" : ""}${startDetails ? `:${startDetails}` : ""}`;
   const [restored, setRestored] = useState(false);
   // A chosen photo is not kept, so with one Back asks first.
   const keeps = task || files.length ? undefined : true;
