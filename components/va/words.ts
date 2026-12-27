@@ -391,7 +391,8 @@ export const settlesAfter = (now: string[], before: string[], answer: string[]):
 
 /** Who has the notes after Submit. Only a verified note is one the User has. */
 export function submittedLine(first: string, client: string, verified: number, toConfirm: number): string {
-  if (verified) return `${first} has the notes for ${client}.`;
+  const asked = toConfirm === 1 ? " and your question" : toConfirm ? ` and your ${toConfirm} questions` : "";
+  if (verified) return `${first} has the notes for ${client}${asked}.`;
   return toConfirm ? `${first} has ${toConfirm} ${toConfirm === 1 ? "note" : "notes"} to look at.` : `Submitted. No notes for ${first}.`;
 }
 
