@@ -2076,6 +2076,12 @@ def one_client(browser, session):
     # The assistant submits while she fixes a note
     def fixing(statement, words):
         S["facts"] = fresh_state()["facts"] + [dict(fact(9, "budget", "Budget", None, "Dana can go up to $640,000.", True), id="price")]
+    first = next(t for t in S["tasks"] if t["status"] == "received")
+    first["status"] = "waiting"
+    opened()
+    check("uc3j-3: while one of them waits for her answer, nobody is said to work on it", "VA1 still has 3 open requests for this client." in main() and "keeps working" not in main(), main())
+    first["status"] = "received"
+    opened()
         page_of.pop("events", None)
         opened()
         page.locator(f"button[aria-label='Change: {statement}']").click()

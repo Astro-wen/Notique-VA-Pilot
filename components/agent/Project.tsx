@@ -746,7 +746,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           </div>
         ) : null}
       </div>
-      <PastLine client={data.project} plain={preview} onChanged={() => (onMove?.(false)(true), reload(true))} open={preview ? undefined : { count: data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).length, va: vaName, see: at === "tasks" ? undefined : () => setTab("tasks") }} />
+      <PastLine client={data.project} plain={preview} onChanged={() => (onMove?.(false)(true), reload(true))} open={preview ? undefined : { count: data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).length, waits: waiting.length > 0, va: vaName, see: at === "tasks" ? undefined : () => setTab("tasks") }} />
 
       <Tabs
         className="mt-3"
