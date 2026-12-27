@@ -175,19 +175,22 @@ const OWN_WORK = [
   new RegExp(`^(?:(?:yes|and|so|well|good|okay|ok),?\\s+)*(?:I|we)(?:['’]ll|\\s+will)\\s+(?:email|text|call|mail|send\\s+you)\\s+[^,;:]+\\s+${ITS_DAY}$`, "i"),
 ];
 /** What a talk can set a day for that no painter and no email is. */
-const A_VISIT = /\b(?:photo(?:s|graphs?|graphers?)?|pictures?|inspect(?:or|ion)s?|showings?|tour|see|look\s+at|go\s+in)\b/i;
+const A_VISIT = /\b(?:photo(?:s|graphs?|graphers?)?|pictures?|inspect(?:or|ion)s?|showings?|tour|(?:can|could|when|to|we)\s+(?:\p{L}+\s+){0,2}see|look\s+at|go\s+in)\b/iu;
 
 /**
  * Whether the words behind "next Friday" leave it as it was settled: no other day in them, or only the day of a work that
- * is certainly another one. topic is what was said up to there. In doubt they do not, and then a person is asked.
+ * is certainly another one. topic is what was said up to there, and next the line behind it. In doubt they do not, and then a person is asked.
  */
-function leavesDay(behind: string, topic: string): boolean {
+function leavesDay(behind: string, topic: string, next: string): boolean {
   const visit = A_VISIT.test(topic) && !new RegExp(`\\b${TRADE}\\b`, "i").test(topic);
   return behind.split(/(?<!\b(?:Dr|Mrs?|Ms|St|Jan|Feb|Mar|Apr|Aug|Sept?|Oct|Nov|Dec))[.!?](?:\s+|$)|\n/).every((sentence) => {
     const text = sentence.trim();
     if (!OTHER_DAY.test(text) && !/\b(?:Sat|Sun)\b/.test(text)) return true;
     if (new RegExp(`^we(?:\\s+close|['’]re\\s+closing)\\s+${ITS_DAY}$`, "i").test(text)) return !/\bclos/i.test(topic);
-    return visit && !A_VISIT.test(text) && OWN_WORK.some((own) => own.test(text));
+    if (!visit || A_VISIT.test(text)) return false;
+    // "I'll email you the offer by Tuesday": the offer may be what is spoken of. Who gets it is no thing.
+    const thing = weigh(text.replace(/\b(?:send|email|call|text|mail)\s+\S+/i, ""));
+    return OWN_WORK[0].test(text) || (OWN_WORK[1].test(text) && !weigh(`${topic}\n${next}`).some((w) => thing.includes(w)));
   });
 }
 
@@ -234,12 +237,14 @@ export function laterDays(lines: string[], said: string, speakers: string[] = []
     const sure = new Set<number>();
     lines.forEach((line, n) => {
       if (several || !next.test(line)) return;
-      const from = [n, n - 1, n - 2].find((k) => k >= 0 && (ruled(lines[k]) >= 0 || (k < n && sure.has(k))));
+      // Said once more: everything behind the first time was looked at there.
+      if (sure.has(n - 1) || sure.has(n - 2)) return void sure.add(n);
+      const from = [n, n - 1, n - 2].find((k) => k >= 0 && ruled(lines[k]) >= 0);
       if (from === undefined) return;
       const after = [lines[from].slice(Math.max(ruled(lines[from]), 0)), ...lines.slice(from + 1, n + 3)].join("\n");
       const behind = [line.replace(new RegExp(`^.*?${next.source}`, "is"), ""), ...lines.slice(n + 1)].join("\n");
       const again = [...after.matchAll(new RegExp(THIS, "gi"))].some((m) => ruled(after.slice(Math.max(0, m.index - 20), m.index + 60)) < 0);
-      if (!again && !new RegExp(`\\b(?:${YEAR[Number(near.slice(5, 7)) - 1].slice(0, 3)}[a-z]*\\.?\\s+${Number(near.slice(8))}|the\\s+${Number(near.slice(8))}(?:st|nd|rd|th))\\b`, "i").test(after) && !back.test(behind) && leavesDay(behind.replace(same, "that day").replace(new RegExp(THIS, "gi"), (all: string, at: number, whole: string) => (ruled(whole.slice(Math.max(0, at - 20), at + 60)) < 0 ? all : "that one")), lines.slice(Math.max(0, n - 3), n + 1).join("\n"))) sure.add(n);
+      if (!again && !new RegExp(`\\b(?:${YEAR[Number(near.slice(5, 7)) - 1].slice(0, 3)}[a-z]*\\.?\\s+${Number(near.slice(8))}|the\\s+${Number(near.slice(8))}(?:st|nd|rd|th))\\b`, "i").test(after) && !back.test(behind) && leavesDay(behind.replace(same, "that day").replace(new RegExp(THIS, "gi"), (all: string, at: number, whole: string) => (ruled(whole.slice(Math.max(0, at - 20), at + 60)) < 0 ? all : "that one")), lines.slice(Math.max(0, n - 3), n + 1).join("\n"), OTHER_DAY.test(lines[n + 1] ?? "") ? "" : lines[n + 1] ?? "")) sure.add(n);
     });
     const all = lines.flatMap((line, n) => (next.test(line) ? [n] : []));
     /** Every line that is cited and says it, or every one of the talk, means the later day. */

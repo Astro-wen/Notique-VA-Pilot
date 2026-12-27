@@ -159,12 +159,21 @@ test("rd3-2: the day is only certain where nothing behind it takes it back or na
   open(["And the pictures?", OUT[0], "The photographer comes Wednesday."]);
   open(["When is the painter done?", OUT[0], "The painter comes Wednesday."]);
   open(["When can we see it?", OUT[0], "I'll call you tomorrow and we pick a day."]);
+  open(["I see.", OUT[0], "I'll email you the offer by Tuesday."]);
+  open(["Can we see it?", ...OUT, "I'll email you the offer by Tuesday."]);
   open(["When can the inspector come?", OUT[0], "I'll send you the inspector on Tuesday."]);
 
   // Nothing takes it back: said again, thanks, a month, a day of something that is certainly another work.
   const sure = (lines: string[]) => assert.equal(laterDays(lines, D).write(NOTE), "Harold will send the offer on Friday, January 8.", lines.join(" / "));
   for (const more of ["Next Friday is good. I'll take the afternoon off.", "Friday the 8th, good.", "We still move at the end of February.", "I'll send you the disclosures before then.", "Happy New Year!", "This Friday is a holiday anyway.", "We close on January 29.", "I'll call you as soon as I hear.", "The painter needs two days.", "It is on 5th Avenue."]) sure([...OUT, more]);
   for (const more of ["The repair man comes Tuesday. It's only a spring.", "The painter comes on Monday. He needs two days.", "I'll email Curtis the address and the gate code by Tuesday.", "Yes, the movers are booked for the 28th."]) sure(["And when does the photographer come?", OUT[0], more]);
+});
+
+test("rd3-2: a day said twice is judged by the first time", () => {
+  const talk = ["The next thing is their inspector.", "Not this Friday, because of the holiday. Next Friday at ten.", "Next Friday at ten. The house is empty then.", "He can use the lockbox on the back door.", "I'll email Neil the address and the lockbox code by Tuesday."];
+  const NOTE = "Neil Farrow inspects the house next Friday at ten.";
+  assert.equal(laterDays(talk, "2026-12-26").write(NOTE), "Neil Farrow inspects the house Friday, January 8 at ten.");
+  assert.equal(laterDays([...talk, "Tuesday is better for the inspection."], "2026-12-26").write(NOTE), NOTE);
 });
 
 test("va13s-2: everybody off for the holiday rules this Friday out", () => {
