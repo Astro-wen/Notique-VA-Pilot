@@ -28,6 +28,8 @@ const STUCK_MS = 5 * 60000;
  * apart. It must be longer than that, or a notice that still goes is called lost.
  */
 const LOST_MS = 35 * 60000;
+/** Why a notice failed that the service could send nowhere: every way to the User was turned off while it waited. Nothing is broken then. */
+export const NO_WAY = "no way left";
 /** She got a notice and has not opened the request: after this time the VA is offered the text again. */
 const UNOPENED_MS = 4 * 3600000;
 
@@ -370,9 +372,11 @@ export async function sendDue(agentId: string, now = new Date(), againMs?: numbe
   const link = several ? `${SITE()}/agent` : thing.link;
   const text = several ? plainText(title, body, link) : thing.text;
   const subject = several ? title : thing.subject;
+  const ways = await noticeWays(agentId).catch(() => null);
+  const off = !!ways && !ways.phone && !ways.email && !ways.text;
   const went = await send(agentId, { title, body, navigate: link, tag: (several ? null : (row.task_id ?? row.event_id)) ?? row.id }, subject, text, againMs).catch((err) => (logDetail("notice not sent", err), null));
   const words = went && went.channel !== "push" ? { subject: went.channel === "email" ? subject : null, body: text } : { subject: title, body };
-  await write(ids, { status: went ? "sent" : "failed", channel: went?.channel ?? null, recipient: went?.recipient ?? null, error: went ? null : "nothing took it", send_at: new Date(Math.max(Date.now(), now.getTime())).toISOString(), ...words });
+  await write(ids, { status: went ? "sent" : "failed", channel: went?.channel ?? null, recipient: went?.recipient ?? null, error: went ? null : off ? NO_WAY : "nothing took it", send_at: new Date(Math.max(Date.now(), now.getTime())).toISOString(), ...words });
   return { sent: went ? 1 : 0, dropped: taken.length - ids.length, failed: went ? 0 : 1 };
 }
 

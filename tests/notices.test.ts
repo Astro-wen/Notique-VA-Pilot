@@ -480,6 +480,29 @@ test("nothing took it: the ticket says so with the text to copy, and nothing is 
   assert.equal(pushed.length, 2);
 });
 
+test("hn2-3: the admin counts what the service failed to send, not a notice of a User who turned notices off", async () => {
+  const task = request("Homes");
+  const count = async () => (await call(ADMIN, "adminService")).notices_unsent;
+  await ask(task);
+  // Turned off within the two minutes.
+  tables.push_devices = [];
+  wait(2 * MINUTES);
+  await send();
+  assert.deepEqual([states(), await count()], [["question failed"], 0]);
+  // What the VA reads does not change.
+  assert.equal((await noticeOf(task))?.state, "none");
+  // A phone that was there and did not take it, and one that is gone, count.
+  for (const [i, answer] of [[503, 503], [410]].entries()) {
+    phone = makePhone();
+    tables.push_devices = [{ agent_id: RUTH.id, ...phone }];
+    push[phone.endpoint] = answer;
+    await write(task, `Words ${i}.`);
+    wait(2 * MINUTES);
+    await send();
+    assert.equal(await count(), i + 1);
+  }
+});
+
 test("only the address of a known push service is taken, whole and with its keys", () => {
   const { p256dh, auth } = phone;
   const taken = (endpoint: unknown, keys: Row = { p256dh, auth }) => !!deviceFrom({ endpoint, ...keys });

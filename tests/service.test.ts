@@ -6,7 +6,7 @@ import type { Profile, ServiceState } from "@/lib/types";
 
 // What the owner reads at the bottom of Admin: did the jobs run, and what does the reading cost.
 let jobs: { name: string; ran_at: string; failed: string[] }[] | null = [];
-let failedNotices: { id: string }[] | null = [];
+let failedNotices: { id: string; error?: string }[] | null = [];
 /** When a conversation was read last, and what failed, the newest first. */
 let lastRead: string | null = null;
 let failures: { id?: string; error: string; status_changed_at: string; /** The place of the recording. */ audio_path?: string }[] | null = [];
@@ -105,7 +105,7 @@ test("notices that fail have one row, the worst first", async () => {
   jobs = [daily, { name: "notices", ran_at: hoursAgo(0), failed: [] }];
   failedNotices = [{ id: "1" }];
   assert.deepEqual(await notices(), ["! Notices: 1 did not go out in the last 24 hours"]);
-  failedNotices = [{ id: "1" }, { id: "2" }, { id: "3" }];
+  failedNotices = [{ id: "1" }, { id: "2" }, { id: "3" }, { id: "4", error: "no way left" }];
   assert.deepEqual(await notices(), ["! Notices: 3 did not go out in the last 24 hours"]);
   jobs[1].failed = ["notices"];
   assert.match((await notices()).join(), /^! Notices: Did not go out today at \d{1,2}:\d\d [AP]M$/);

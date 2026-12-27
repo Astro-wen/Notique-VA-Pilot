@@ -1,5 +1,6 @@
 import type { ServiceState } from "@/lib/types";
 import { NOT_FINISHED, NOT_SET_UP, STOPPED, logDetail } from "./log";
+import { NO_WAY } from "./notices";
 import { OPENROUTER } from "./pipeline";
 import { db } from "./supabase";
 
@@ -25,11 +26,11 @@ async function readingCost(): Promise<ServiceState["cost"]> {
   }
 }
 
-/** How many notices failed in the last 24 hours. Not known counts as none. */
+/** How many notices failed in the last 24 hours, without those of a User who turned them off meanwhile. Not known counts as none. */
 async function unsent(now: number): Promise<number> {
-  const res = await db().from("notifications").select("id").eq("status", "failed").gte("created_at", new Date(now - 24 * HOUR).toISOString()).limit(1000);
+  const res = await db().from("notifications").select("error").eq("status", "failed").gte("created_at", new Date(now - 24 * HOUR).toISOString()).limit(1000);
   if (res.error) logDetail("notices that failed", res.error);
-  return res.data?.length ?? 0;
+  return ((res.data ?? []) as { error: string | null }[]).filter((r) => r.error !== NO_WAY).length;
 }
 
 interface Failed {
