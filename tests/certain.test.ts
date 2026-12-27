@@ -219,6 +219,19 @@ test("va13j-10: words behind what is not known yet go with it", () => {
   ]) assert.equal(plainly(text, "Adele"), want);
 });
 
+test("rd3-4: a party that a question has just named is who \"they\" are", () => {
+  const TERM = "They like it. They'll sign if we waive the inspection contingency.";
+  const doubt = (who: string, ...lines: string[]) => onlyThey(lines, "Harold Quist Nadia Farrow")(`The ${who} will sign if Nadia waives the inspection contingency.`);
+  const ASK = "Did the seller see our offer?";
+  assert.equal(doubt("seller", ASK, "I am curious too.", "Yes, this morning.", TERM), false);
+  assert.equal(doubt("seller", "Hi Tom.", ASK, "I am curious too.", "Yes.", "This morning.", TERM), false);
+  // Another party came up since, the question is about two, it is too far back, or it was no question.
+  assert.equal(doubt("lender", "Did the lender see it?", "Not yet.", "And the sellers?", "Yes, this morning.", TERM), true);
+  assert.equal(doubt("lender", "Did the lender hear from the seller?", "a", "b", TERM), true);
+  assert.equal(doubt("seller", ASK, "a", "b", "c", "d", TERM), true);
+  assert.equal(doubt("seller", "The seller has a big dog.", "a", "b", TERM), true);
+});
+
 test("ec2-2: the later day stands in the sentence as a person writes it", () => {
   const { write } = laterDays(["Not this Friday, that's New Year's Day. Next Friday at one?"], "2026-12-26");
   for (const [text, want] of [

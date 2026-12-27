@@ -390,7 +390,7 @@ const weigh = (text: string) => [...new Set((text.toLowerCase().match(/\p{L}{4,}
  * True for a text that says who sets a condition where the talk only says "they": "They'll take it if we get the inspection
  * done this week" is no word of the lender, whichever line names one. own holds the names of the User and the client, who
  * are not meant. A text about another condition, one that names nobody, and one whose party can be meant by "they" pass:
- * it stands in that very line or at the end of one of the two before, said something earlier, or has that condition in a line of its own.
+ * it stands in that very line, at the end of one of the two before or in a question before, said something earlier, or has that condition in a line of its own.
  */
 export function onlyThey(lines: string[], own: string): (text: string) => boolean {
   const lower = lines.map((line) => line.toLowerCase());
@@ -413,7 +413,14 @@ export function onlyThey(lines: string[], own: string): (text: string) => boolea
     const who = named.toLowerCase();
     const spoke = new RegExp(`${esc(who)}[^.!?]{0,30}\\b(?:calls?|called|say|says|said|came\\s+back|got\\s+back|wrote|writes|texted|emailed|told|answered|replied|responded|countered|agreed|offered)\\b|\\b(?:hear|heard|word|news)\\s+(?:back\\s+)?from\\s[^.!?]{0,30}${esc(who)}|\\b(?:talk|talked|spoke|speak)\\s+(?:to|with)\\s[^.!?]{0,30}${esc(who)}`);
     const ends = (line: string | undefined) => !!line && line.trim().split(/(?<=[.!?])\s+/).at(-1)!.includes(who);
-    return said.some(({ n, on }) => shared(on, about) && !lower[n].includes(who) && !ends(lower[n - 1]) && !ends(lower[n - 2]) && !lower.slice(0, n).some((line) => spoke.test(line)) && !lower.some((line, i) => line.includes(who) && shared(on, stems[i])));
+    // "Did the seller see our offer?" up to four lines before, and no other party since: "they" is the seller.
+    const others = (part: string) => [...part.matchAll(new RegExp(PARTY.source, "gi"))].some((m) => !who.includes(m[0].toLowerCase()) && !m[0].toLowerCase().includes(who));
+    const asked = (n: number) => [1, 2, 3, 4].some((back) => {
+      const at = (lower[n - back] ?? "").split(/(?<=[.!?])\s+/);
+      const q = at.findLastIndex((sentence) => sentence.endsWith("?") && sentence.includes(who));
+      return q >= 0 && !others([at.slice(q).join(" "), ...lower.slice(n - back + 1, n), lower[n].split(/\bthey\b/)[0]].join("\n"));
+    });
+    return said.some(({ n, on }) => shared(on, about) && !asked(n) && !lower[n].includes(who) && !ends(lower[n - 1]) && !ends(lower[n - 2]) && !lower.slice(0, n).some((line) => spoke.test(line)) && !lower.some((line, i) => line.includes(who) && shared(on, stems[i])));
   };
 }
 
