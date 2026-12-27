@@ -716,10 +716,14 @@ const PEOPLE = "\\p{Lu}[\\p{L}'\u2019-]*(?:\\s+(?:and\\s+)?\\p{Lu}[\\p{L}'\u2019
 const DAYS_BEFORE = `(?:(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\\s+)?(?:${DAY.source})(?:,\\s+\\d{4}\\b)?|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)(?:,?\\s+(?:at\\s+)?(?:\\d{1,2}(?::\\d{2})?\\s?[AaPp]\\.?[Mm]\\b|noon\\b))?`;
 /** Who agreed to a day. It only tells of the day itself. */
 const AGREED = new RegExp(`,?\\s+(?:which\\s+${PEOPLE}\\s+agreed\\s+to|and\\s+${PEOPLE}\\s+(?:agreed|(?:is|are)\\s+free\\s+then))(?=\\s*(?:[,.]|$))`, "gu");
-/** Which day it was before. In a reason it counts behind the new day only, and not where the reason gives it to another thing: "on January 27, because the closing is on January 29". */
-const LEFT_DAY = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|(?:moved|moves|changed|changes|pushed|rescheduled|shifted|switched|postponed)(?:\\s+(?:back|up|out))?\\s+from)\\s+${DAYS_BEFORE}|\\(was\\s+${DAYS_BEFORE}\\)|not\\s+(?:on\\s+)?${DAYS_BEFORE},?\\s+but(?=\\s)|(?<=${DAYS_BEFORE},?\\s+)(?:and\\s+)?(?:not|no\\s+longer)\\s+(?:on\\s+)?${DAYS_BEFORE}|(?<=${DAYS_BEFORE},?\\s+)(?:because|since)\\s[^.;]*?(?<!\\b(?:is|are|was|were|now|set|moved|due|stays?|falls?)\\s+(?:on|for|to|by)\\s+)(?<!\\p{L}|day,?\\s+)${DAYS_BEFORE})`, "gu");
-/** A sentence without the day it says something moved from. */
-export const withoutLeftDay = (text: string) => text.replace(LEFT_DAY, " ");
+/** Somebody cannot, or is away: the only reason that gives no other thing its day. */
+const CANNOT = "(?:can(?:no|['\u2019])t|could\\s*(?:not|n['\u2019]t)|is\\s+not|isn['\u2019]t|are\\s+not|aren['\u2019]t|does\\s+not|doesn['\u2019]t|did\\s+not|didn['\u2019]t|no\\s+longer|away|out\\s+of\\s+town|busy|booked|unavailable)";
+/** Which day it was before. */
+const LEFT_DAY = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|(?:moved|moves|changed|changes|pushed|rescheduled|shifted|switched|postponed)(?:\\s+(?:back|up|out))?\\s+from)\\s+${DAYS_BEFORE}|\\(was\\s+${DAYS_BEFORE}\\)|not\\s+(?:on\\s+)?${DAYS_BEFORE},?\\s+but(?=\\s)|(?<=${DAYS_BEFORE},?\\s+)(?:and\\s+)?(?:not|no\\s+longer)\\s+(?:on\\s+)?${DAYS_BEFORE})`, "gu");
+/** The same where a reason behind the new day tells why it was left: "because Dale cannot make January 5". "Because the lease ends January 31" gives the lease its day. */
+const LEFT_FOR = new RegExp(`,?\\s+(?:(?<=${DAYS_BEFORE},?\\s+)(?:because|since)\\s(?=(?:(?!\\b(?:and|but|so)\\b)[^.;])*\\b${CANNOT}(?!\\p{L}))(?:(?!\\b(?:and|but|so)\\b)[^.;,])*?(?<!\\b(?:is|are|was|were|now|set|moved|due|stays?|falls?)\\s+(?:on|for|to|by)\\s+)(?<!\\p{L}|day,?\\s+)${DAYS_BEFORE})`, "gu");
+/** A sentence without the day it says something moved from. moved: it is known to tell of a move. In any other note the day of a reason is a day of its own. */
+export const withoutLeftDay = (text: string, moved = true) => (moved ? text.replace(LEFT_FOR, " ") : text).replace(LEFT_DAY, " ");
 /** A note as it stands, without the day it says it moved from. */
 const standing = (n: ChangeNote): ChangeNote => ({ ...n, statement: withoutLeftDay(n.statement) });
 /** Setting a day up and passing on a new one: "will book the photographer for", "will tell the photographer that the photo visit is now". No place, number, person or thing. */

@@ -5439,6 +5439,28 @@ stillDay("ed2-4: the draft is told of the older price where the newer note names
   }
 });
 
+stillDay("re-4: the day of a reason belongs to what the reason speaks of", async () => {
+  const other = (statement: string): Row => ({ section: "timeline", tag: "Milestone", statement });
+  const now = "The home inspection is on Friday, January 8 at 2 PM.";
+  for (const [note, right] of [
+    ["The photo session is on Monday, January 4, since Connie travels Tuesday, January 5.", "Connie travels on Tuesday, January 5."],
+    ["The photo session is on Monday, January 4, because Connie has surgery on Tuesday, January 5.", "Connie has surgery on Tuesday, January 5."],
+    ["The deep clean is on Monday, January 4, because the painters come on Tuesday, January 5.", "The painters come on Tuesday, January 5."],
+    ["The deep clean is on Monday, January 4, because Connie is away on Tuesday, January 5.", "Connie is away on Tuesday, January 5."],
+  ]) {
+    const told = await movedIn([CHECKUP, other(note)], [[CHECKUP, now]]);
+    assert.deepEqual(await told(right), [], note);
+  }
+  // Of what moved itself, and has its older day in the reason.
+  const movers = other("The movers come on Sunday, January 31.");
+  const lease = await movedIn([movers], [[movers, "The movers come on Thursday, January 28, because the lease ends January 31."]]);
+  assert.deepEqual(await lease("Your lease ends January 31."), []);
+  for (const why of ["because Dale cannot make Tuesday, January 5", "since Dale is away on Tuesday, January 5", "because Tuesday, January 5 does not work for Dale"]) {
+    const told = await movedIn([CHECKUP], [[CHECKUP, `The home inspection is on Friday, January 8 at 2 PM, ${why}.`]]);
+    assert.deepEqual(await told("The home inspection is on Tuesday, January 5 at 9 AM."), [["Tuesday, January 5", "Friday, January 8"]], why);
+  }
+});
+
 stillDay("ed2-3: one day for one inspection, also where the newer note names the day it moved from", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const be: Row = { section: "next_steps", tag: "User", statement: "Diane will be at 62 Quarry Lane for the home inspection on Tuesday, January 5 at 9 AM." };

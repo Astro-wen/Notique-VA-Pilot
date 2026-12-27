@@ -3007,10 +3007,12 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const through = notes.flatMap((n) => n.through ?? []);
   // The promise that gave the day to what moved, and when that moved. An older note that only repeats its deadline, "confirming the net sheet by December 29", says nothing of its own by that.
   const gaveIt = (c: CorrectedAway & { by?: ChangedSince; at?: string; before?: string }) => (c.by ?? (c.before ? c : [...moved, ...through].filter((m) => m.statement === c.said && m.from === c.was).map((m) => ({ before: m.statement, at: m.at }))[0]));
-  const asNow = (statement: string, made: string, c: CorrectedAway) => {
-    const [text, gave] = [withoutLeftDay(statement), typeof c.was === "string" ? gaveIt(c) : undefined];
+  const asNow = (statement: string, made: string, c: CorrectedAway, itself = true) => {
+    const [text, gave] = [withoutLeftDay(statement, itself), typeof c.was === "string" ? gaveIt(c) : undefined];
     return gave?.before && Date.parse(made) < Date.parse(gave.at!) ? withoutRepeated(text, gave.before, c.was as string, made.slice(0, 10)) : text;
   };
+  // Only a note that itself took the place of another tells in its reason which day it left.
+  const movedItself = (n: DatedNote) => !!n.supersedes_id || changes.some((x) => !!x.before && x.statement === n.statement);
   const news = (c: CorrectedAway) => newer.map((x) => asNow(x.statement, x.promised_at ?? x.at, c)).join("\n");
   // A changed promise that still names the older amount does not keep it.
   const saying = (c: CorrectedAway & { by?: ChangedSince }) => (c.by && typeof c.was === "number" ? newer.filter((x) => !repeatsOlder(x, c.by!)).map((x) => x.statement).join("\n") : news(c));
@@ -3037,7 +3039,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const standing = (c: CorrectedAway & { by?: ChangedSince }) => {
     const has = (n: DatedNote) => [...daysIn(n, n.created_at), n.by_hand].includes(c.was as string);
     // An open question gives a thing no day.
-    return notes.filter((n) => n.section !== "questions" && (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && has(n) && !left(n, c.was as string) && !stale(n, c)).map((n) => ({ ...n, statement: asNow(n.statement, n.created_at, c) })).filter(has);
+    return notes.filter((n) => n.section !== "questions" && (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && has(n) && !left(n, c.was as string) && !stale(n, c)).map((n) => ({ ...n, statement: asNow(n.statement, n.created_at, c, movedItself(n)) })).filter(has);
   };
   /** The thing a day was said of, by the change that took it out. */
   const thingFor = (c: CorrectedAway & { by?: ChangedSince }): DayThing | null => {
@@ -3124,7 +3126,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   // A day in between, last: it takes the place of no other line. Where another thing ever had it too, "the photo session on December 30", only the words of this promise count.
   const midway = movedDaysOf(task, null, through, today).filter((c) => c.was !== day && !stillThere(news(c), [c]).length && apart(c)).flatMap((c) => {
     const chain = through.find((m) => m.from === c.was && m.statement === c.said)?.chain;
-    const theirs = notes.filter((n) => n.said && !chain?.has(n.id)).map((n) => ({ ...n, statement: asNow(n.statement, n.created_at, c) })).filter((n) => [...daysIn(n, n.created_at), n.by_hand, ...(n.through ?? []).map((m) => m.from)].includes(c.was as string)).flatMap((n) => ownThings(n.statement));
+    const theirs = notes.filter((n) => n.said && !chain?.has(n.id)).map((n) => ({ ...n, statement: asNow(n.statement, n.created_at, c, movedItself(n)) })).filter((n) => [...daysIn(n, n.created_at), n.by_hand, ...(n.through ?? []).map((m) => m.from)].includes(c.was as string)).flatMap((n) => ownThings(n.statement));
     const of = theirs.length ? (c.of ?? ownThings(c.said)).filter((w) => !theirs.includes(w)) : c.of;
     return of?.length === 0 ? [] : [{ ...c, ...(of ? { of, but: Array.from(new Set(theirs)) } : {}) }];
   }).filter((c) => ![...corrected, ...byHand, ...deadlines].some((x) => x.was === c.was && (!x.of || !c.of || c.of.some((w) => x.of!.includes(w)))));
