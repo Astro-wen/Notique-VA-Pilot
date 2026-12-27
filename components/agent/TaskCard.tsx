@@ -71,9 +71,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
   // The same words sent again are the same request, however long she waited.
   const tried = useRef<Try | null>(null);
   // What was typed for a new request waits on the device until it is sent. An edit has its request to start from.
-  const scope = `${me?.profile.id ?? ""}:${projectId}`;
+  // One that opens with words of its own has a place of its own.
+  const scope = `${me?.profile.id ?? ""}:${projectId}${start ? ":start" : ""}`;
   const [restored, setRestored] = useState(false);
-  const hasDraft = useRef(false);
+  // A chosen photo is not kept, so with one Back asks first.
+  const keeps = task || files.length ? undefined : true;
   // On the way in, the fields still hold what stood there the last time the dialog was open. They are set before the dialog is drawn, so the old words never show.
   const opening = useRef(false);
   useLayoutEffect(() => {
@@ -94,9 +96,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
     setLocked(null);
     setMissing({});
     setFailed(null);
-    // One that opens with words of its own does not take what was typed for another one.
-    const draft = task || start ? null : readRequestDraft(scope);
-    hasDraft.current = !!draft;
+    const found = task ? null : readRequestDraft(scope);
+    // The words it opens with anyway are a new request, not one from earlier.
+    const draft = found && start && found.title === start && !found.description.trim() && !found.needed ? null : found;
     tried.current = draft?.tried ?? null;
     setRestored(!!draft);
     if (draft) {
@@ -124,13 +126,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task, start, made, scope, pid, title, description, needed, hour]);
   function keepDraft() {
-    writeRequestDraft({ scope, pid, title, description, needed, hour, tried: tried.current });
-    hasDraft.current = true;
+    writeRequestDraft(scope, { pid, title, description, needed, hour, tried: tried.current });
   }
   /** Sent, cancelled or emptied: nothing of it is kept. */
   function dropDraft() {
-    if (hasDraft.current) writeRequestDraft(null);
-    hasDraft.current = false;
+    writeRequestDraft(scope, null);
   }
   const titleBox = useRef<HTMLDivElement>(null);
   useGrow(titleBox, title, 168, open);
@@ -350,7 +350,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
           <Field label="What do you need?" error={missing.title}>
             {/* It becomes the name of the request, so it wraps but holds no line breaks. */}
             <Textarea
-              data-kept={task ? undefined : true}
+              data-kept={keeps}
               rows={2}
               className="resize-none"
               value={title}
@@ -369,7 +369,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
         </div>
         {theirs ? null : (
           <Field label="Details (optional)" error={missing.details}>
-            <Textarea data-kept={task ? undefined : true} rows={4} value={description} onChange={(e) => {
+            <Textarea data-kept={keeps} rows={4} value={description} onChange={(e) => {
                 setDescription(e.target.value);
                 setMissing((m) => ({ ...m, details: undefined }));
                 setRestored(false);

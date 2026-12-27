@@ -7,7 +7,7 @@ const KEY = "notique.request.draft";
 const KEEP_MS = 3 * 24 * 3600 * 1000;
 
 export interface RequestDraft {
-  /** Who types it, and on which client's page, if any. */
+  /** Who types it, on which client's page, if any, and whether the form opened with words of its own. */
   scope: string;
   pid: string;
   title: string;
@@ -19,25 +19,35 @@ export interface RequestDraft {
   at: number;
 }
 
-export function readRequestDraft(scope: string): RequestDraft | null {
+type Drafts = Record<string, RequestDraft>;
+function store(drafts: Drafts) {
   try {
-    const draft = JSON.parse(window.localStorage.getItem(KEY) ?? "null") as RequestDraft | null;
-    if (!draft) return null;
-    if (Date.now() - draft.at > KEEP_MS) {
-      window.localStorage.removeItem(KEY);
-      return null;
-    }
-    return draft.scope === scope && typeof draft.title === "string" && typeof draft.description === "string" ? draft : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeRequestDraft(draft: Omit<RequestDraft, "at"> | null) {
-  try {
-    if (draft) window.localStorage.setItem(KEY, JSON.stringify({ ...draft, at: Date.now() }));
+    if (Object.keys(drafts).length) window.localStorage.setItem(KEY, JSON.stringify(drafts));
     else window.localStorage.removeItem(KEY);
   } catch {
     /* Storage can be full or switched off. The form works without it. */
   }
+}
+/** Every draft by the place it was typed in, so that none takes the place of another. */
+function allDrafts(): Drafts {
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(KEY) ?? "null") as Drafts | RequestDraft | null;
+    // Before there was one for each place, the one draft stood here alone.
+    const drafts = kept && typeof kept.scope === "string" ? { [kept.scope]: kept as RequestDraft } : ((kept ?? {}) as Drafts);
+    const good = Object.entries(drafts).filter(([, d]) => typeof d?.title === "string" && typeof d.description === "string" && Date.now() - d.at <= KEEP_MS);
+    if (good.length < Object.keys(drafts).length) store(Object.fromEntries(good));
+    return Object.fromEntries(good);
+  } catch {
+    return {};
+  }
+}
+
+export const readRequestDraft = (scope: string): RequestDraft | null => allDrafts()[scope] ?? null;
+
+/** Null when it was sent, cancelled or emptied. What was typed elsewhere stays. */
+export function writeRequestDraft(scope: string, draft: Omit<RequestDraft, "at" | "scope"> | null) {
+  const drafts = allDrafts();
+  delete drafts[scope];
+  if (draft) drafts[scope] = { ...draft, scope, at: Date.now() };
+  store(drafts);
 }
