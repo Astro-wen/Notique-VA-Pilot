@@ -121,7 +121,7 @@ function ProjectDialog({ open, onClose, agent, project, empty, onSaved, onDelete
                 ))}
               </Select>
             </Field>
-            <Link href="/admin" className="mt-1.5 inline-block text-[13px] font-medium text-accent hover:underline pointer-coarse:py-2">
+            <Link href="/admin?add=user" className="mt-1.5 inline-block text-[13px] font-medium text-accent hover:underline pointer-coarse:py-2">
               Add a User
             </Link>
           </div>

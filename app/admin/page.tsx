@@ -616,6 +616,13 @@ function AdminPage() {
     if (column) return setToMatch(id);
     setSaved((s) => ({ id, n: (s?.n ?? 0) + 1 }));
   }, [loaded]);
+  // "Add a User" elsewhere leads here. The address forgets it at once, so the window does not open again with the page.
+  useEffect(() => {
+    if (!loaded || new URLSearchParams(window.location.search).get("add") !== "user") return;
+    window.history.replaceState(null, "", window.location.pathname);
+    add.show("agent");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
   const [matchError, setMatchError] = useState<string | null>(null);
 
   const users = (data ?? []).filter((u) => !u.closed_at);
