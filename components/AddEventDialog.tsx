@@ -159,8 +159,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const [text, setText] = useState("");
   // Nothing was typed yet.
   const blank = !text.trim() || text.trim() === start.trim();
+  // A recording and a file are sent without the words that were typed under another kind.
+  const wordless = kind === "audio" || kind === "files";
   // With words in the box the whole form is kept on the device, so the name and the title beside them are not lost either.
-  const keptToo = blank ? undefined : true;
+  const keptToo = blank || wordless ? undefined : true;
   const [help, setHelp] = useState(false);
   const [restored, setRestored] = useState(false);
   const [phase, setPhase] = useState<"form" | "sending" | "done">("form");
@@ -232,11 +234,17 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       if (!known) setProjectId(!again.pid ? "new" : again.pid === NONE ? (canSeveral ? SEVERAL : "") : projects.some((p) => p.id === again.pid) ? again.pid : "");
       setNewClient(again.pid ? "" : again.client);
     }
-    // Words left unsent when the page went away come back.
+    restore();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  /** Words left unsent come back. */
+  function restore() {
     const draft = user && !again ? adoptDraft(slot, scope, marksOf(me?.profile.id ?? "").map(wordsUnder)) : readDraft(slot, scope);
     hasDraft.current = !!draft;
     if (draft) {
-      setKind(draft.kind);
+      // Kept from when it stood under a kind that does not show the words.
+      setKind(draft.kind === "audio" || draft.kind === "files" ? "note" : draft.kind);
       if (!known && (draft.projectId === "new" || (canSeveral && draft.projectId === SEVERAL) || projects.some((p) => p.id === draft.projectId))) setProjectId(draft.projectId);
       setNewClient(draft.newClient ?? "");
       setTitle(draft.title ?? "");
@@ -251,15 +259,14 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       }
       setRestored(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }
 
   useEffect(() => {
     if (opening.current) {
       opening.current = false;
       return;
     }
-    if (!open || phase !== "form" || !kind) return;
+    if (!open || phase !== "form" || !kind || wordless) return;
     if (!blank) {
       writeDraft(slot, scope, { kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, tried });
       hasDraft.current = true;
@@ -267,7 +274,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       writeDraft(slot, scope, null);
       hasDraft.current = false;
     }
-  }, [open, phase, kind, projectId, newClient, title, text, blank, day, when, tried, user, scope, slot]);
+  }, [open, phase, kind, wordless, projectId, newClient, title, text, blank, day, when, tried, user, scope, slot]);
 
   // The answer is typed behind the name.
   useEffect(() => {
@@ -551,7 +558,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
         event = await steady(() => rpc<EventRow>("createEvent", args, { limitMs: SEND_MS }));
       }
-      writeDraft(slot, scope, null);
+      // With a file, the words typed here did not go.
+      if (!files.length) writeDraft(slot, scope, null);
       hasDraft.current = false;
       if (watch) dropNotSent(watch.id);
       // The words were pasted in place of the file.
@@ -930,6 +938,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             onClick={() => {
               // The page behind hears about everything when the dialog closes; here the form only starts again.
               reset(true);
+              restore();
             }}
           >
             Add another
