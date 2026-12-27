@@ -639,6 +639,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     window.setTimeout(scroll, motionMs("--motion-list-collapse") + 50);
   }
 
+  /** Whether a note is on the screen: all of it but its margin, or as much of a long one as there is room for. */
+  function inView(id: string): boolean {
+    const card = document.getElementById(`fact-${id}`);
+    if (!card) return true;
+    const [box, frame] = [card.getBoundingClientRect(), card.closest("[data-notes]")!.getBoundingClientRect()];
+    const [top, bottom] = [Math.max(frame.top, 0), Math.min(frame.bottom, window.innerHeight)];
+    const seen = Math.min(box.bottom, bottom) - Math.max(box.top, top);
+    return seen > 0 && seen >= Math.min(box.height, bottom - top) - 14;
+  }
+
   function focusNextPending(afterId: string) {
     const index = facts.findIndex((f) => f.id === afterId);
     const rest = [...facts.slice(index + 1), ...facts.slice(0, index)];
@@ -1268,6 +1278,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         return;
       }
       if (readOnly || !current || editId) return;
+      // Nothing is decided unseen: the first press on a note that is out of sight only shows it.
+      if (["a", "d", "i", "u", "e"].includes(key) && !inView(current.id)) {
+        e.preventDefault();
+        setFocusId(current.id);
+        bringIn(current.id);
+        return;
+      }
       if (key === "s") askSubmit();
       else if (key === "a") approve(current);
       else if (key === "d") decide(current, "declined");
