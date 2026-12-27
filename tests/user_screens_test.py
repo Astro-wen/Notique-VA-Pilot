@@ -2022,7 +2022,7 @@ def one_client(browser, session):
     page.wait_for_selector("p:text-is('Past client')")
     page.wait_for_selector("main button:text-is('Move to past clients')", state="detached")
     check("ucj-6: the menu under the name moves the client", last_call("updateProject") == {"project_id": PID, "archive": True})
-    check("ucj-7: the page says how many requests go on", "VA1 still has 3 open requests for this client." in main(), main())
+    check("ucj-7: the page says how many requests go on", "VA1 keeps working on 3 open requests for this client." in main(), main())
     page.click("main button:text-is('See')")
     check("ucj-7: See opens Requests, and a past client has no update to ask for", page.locator("[role=tab][aria-selected=true]").inner_text() == "Requests" and "update to send" not in main().replace(asked, ""), main())
     for t in S["tasks"]:

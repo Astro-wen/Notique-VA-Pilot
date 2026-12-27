@@ -52,7 +52,7 @@ export function PastLine({ client, onChanged, plain, open }: { client: Client; o
           {open?.count ? (
             <div className="flex basis-full items-center justify-between gap-3 text-sm text-ink-2">
               <p className="min-w-0 tabular-nums">
-                {open.va ? `${open.va} still has ${open.count} open ${open.count === 1 ? "request" : "requests"} for this client.` : `${open.count} ${open.count === 1 ? "request for this client is" : "requests for this client are"} still open.`}
+                {open.va ? `${open.va} keeps working on ${open.count} open ${open.count === 1 ? "request" : "requests"} for this client.` : `${open.count} ${open.count === 1 ? "request for this client is" : "requests for this client are"} still open.`}
               </p>
               {open.see ? (
                 <Button variant="link" size="sm" className="shrink-0 pointer-coarse:!h-11" onClick={open.see}>
