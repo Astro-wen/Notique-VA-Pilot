@@ -45,8 +45,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   // The day is optional. Its field opens on demand, or when the request has one.
   const [needed, setNeeded] = useState("");
   const [dated, setDated] = useState(false);
-  // As they were when the window opened. The assistant may move the day while it is open, and that is no change of the User.
-  const [began, setBegan] = useState({ day: "", hour: "" });
+  // As they were when the window opened. The request may change elsewhere while it is open, and that is no change of the User here.
+  const [began, setBegan] = useState({ title: "", description: "", day: "", hour: "" });
   const { day: was, hour: wasHour } = began;
   // A day that has passed can stand on an old request. It cannot be chosen anew.
   const today = toLocalInput(null, me?.profile.timezone).slice(0, 10);
@@ -101,11 +101,12 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     sent.current = new Map();
     // With one client there is nothing to choose, and with none it is about no client.
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
-    setTitle(task?.title ?? start ?? "");
-    setDescription(task ? correctionForUser(task.description, me?.profile.name) : startDetails);
+    const words = { title: task?.title ?? start ?? "", description: task ? correctionForUser(task.description, me?.profile.name) : startDetails };
+    setTitle(words.title);
+    setDescription(words.description);
     const day = task?.promised ?? "";
     const at = (task && timed && hourOf(task.day_time)) || "";
-    setBegan({ day, hour: at });
+    setBegan({ ...words, day, hour: at });
     setNeeded(day);
     setHour(at);
     setDated(!!day);
@@ -248,7 +249,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       if (files.length) keepFilesLeft(user, tried.current.id, filesLeft(files, sent.current));
     }
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title: name, ...(theirs ? {} : { description: text }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await create();
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, ...(title !== began.title ? { title: name } : {}), ...(!theirs && (rest || description !== began.description) ? { description: text } : {}), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await create();
       // Sent again without the photo, nothing of it is missing any more.
       if (next && (next.id !== saved.id || !files.length)) keepFilesLeft(user, next.id, null);
       if (mine !== openings.current) return late(saved);
@@ -273,7 +274,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     const day = gone();
     setMissing({ day });
     if (day) return;
-    const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", !theirs && details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : "", dayMoved ? (needed ? `Needed by ${dayName(needed)}${hour ? ` at ${hourSaid(hour)}` : ""}` : "No day it is needed by.") : ""].filter(Boolean);
+    const parts = [title.trim() !== began.title.trim() ? `New title: ${title.trim()}` : "", !theirs && description.trim() !== began.description.trim() ? details().trim() || "Leave out the details." : "", dayMoved ? (needed ? `Needed by ${dayName(needed)}${hour ? ` at ${hourSaid(hour)}` : ""}` : "No day it is needed by.") : ""].filter(Boolean);
     if (!parts.length) {
       onClose();
       return;
