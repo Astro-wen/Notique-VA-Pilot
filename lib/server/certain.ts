@@ -906,13 +906,14 @@ export function herName(text: string, first: string | null | undefined, around =
 export const herPurpose = (body: string, first: string | null | undefined) => body.replace(/^[ \t]*Purpose:.*$/gm, (line) => herName(line, first, body));
 
 /** Another agent than the User, in a line of the check list or in the draft it is about. */
-const OTHER_AGENT = /\b(?:(?:list|sell|leas|rent|escrow|insuranc|other|their|co-?op|travel)\p{Ll}*|(?:buyer|seller|tenant|landlord|side)s?['’]?s?|\p{Lu}[\p{L}-]+['’]s)\s+agents?\b|\bagents\b|\bbroker\s+for\b/iu;
+const OTHER_AGENT = /\b(?:(?:list|sell|leas|rent|escrow|insuranc|other|their|co-?op|travel)\p{Ll}*|(?:buyer|seller|tenant|landlord|side)s?['’]?s?|\p{Lu}[\p{L}-]+['’]s)\s+agents?\b|\bagents\b|\bagent\s+(?:for|of|at|with|from|on|representing|who)\b|\brealtors?\b|\bbroker\s+for\b|\b(?:listing|seller['’]?s|other)\s+(?:side|office|broker)\b/iu;
 /**
  * "Agent phone number and email address to include" is the User's, and so is "the agent's standard cost schedule": by name.
- * Not where the line or the draft it is about knows another agent, and never for a name, because the User's is known.
+ * Not where the line or the draft it is about knows another agent, nor where given, what the draft was written from, speaks
+ * of any agent at all: then nobody can say which one is meant. Never for a name, because the User's is known.
  */
-export function herContact(gap: string, first: string | null | undefined, draft: string): string {
-  if (!first || OTHER_AGENT.test(`${draft}\n${gap}`)) return gap;
+export function herContact(gap: string, first: string | null | undefined, draft: string, given = ""): string {
+  if (!first || OTHER_AGENT.test(`${draft}\n${gap}\n${given}`) || /\b(?:agent|broker)\b/i.test(given)) return gap;
   return gap
     .replace(/(?:^|(?<=[.;]\s+))(?:The\s+)?Agent(?:['’]s)?\s+(?=(?:contact\s+details|(?:tele)?phone(?:\s+number)?|cell|email(?:\s+address)?)\b)/g, `${first}'s `)
     .replace(/\bthe\s+agent['’]s\s+(?=(?:own|standard|usual|typical|normal)\s)/g, `${first}'s `);

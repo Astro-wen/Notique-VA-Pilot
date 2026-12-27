@@ -249,6 +249,10 @@ test("ec3-3: the check list calls the User by name, and another agent stays", ()
   for (const same of ["Agent name for the greeting.", "Listing agent's phone number.", "Seller's mailing address or the agent contact the offer should be sent to.", "Agent phone number, or the buyer's agent."]) says(same, same);
   says("Agent phone number.", "Agent phone number.", "Hello,\n\nCould the listing agent send the disclosures?");
   assert.equal(herContact("Agent phone number.", null, ""), "Agent phone number.");
+  // Another agent, however the draft says it, or any agent in the request and the notes: it may be that one's number.
+  for (const draft of ["The agent for the seller, Tom Hale, opens the door at 1 PM.", "The agent representing the seller is Tom Hale.", "Please ask the agent at Windermere.", "Send this to Tom Hale, Realtor at Compass."]) says("Agent phone number.", "Agent phone number.", draft);
+  for (const given of ["Email to the listing agent of 14 Maple", "people: Tom Hale is the agent for the seller.", "Tom Hale is an agent."]) assert.equal(herContact("Agent phone number.", "Helen", "Hi Tom, has the seller received other offers?", given), "Agent phone number.", given);
+  assert.equal(herContact("Agent phone number.", "Helen", "Call for a showing.", "Flyer for 14 Maple\nOne page."), "Helen's phone number.");
 });
 
 test("va13j-10: words behind what is not known yet go with it", () => {
