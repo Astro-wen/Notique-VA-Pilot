@@ -2073,6 +2073,19 @@ def one_client(browser, session):
         check(f"hu-10: she {how}, and Save sends them to the assistant", last_call("answerFact") == {"fact_id": "price", "answer": "not_right", "from_statement": price, "statement": hers}, str(last_call("answerFact")))
         refuse.clear()
         page.clock.set_fixed_time(NOW)
+    # Her own correction stands as hers, and the assistant is the one who checked it
+    fixing(price, hers)
+    S["facts"][-1].update(verified_by_name="Jarvis Lin", confirmed_by_user=True)
+    for f in S["facts"]:
+        if f["event_id"] == EV2:
+            f.update(unverified=False, verdict="approved")
+    page_of["events"] = [dict(event(EV2, "Texts: add Irvine to the list", "submitted"), verified_by="Aaron Wen")]
+    page.clock.set_fixed_time("2026-12-14T17:11:00+00:00")
+    refresh()
+    page.wait_for_selector("text=just checked this note")
+    check("hu3-05: the message does not name the User herself", "Not saved, because Aaron just checked this note." in page.inner_text("body"), page.inner_text("body")[-300:])
+    page.locator("[id='note-price'] button:text-is('Cancel')").click()
+    page.clock.set_fixed_time(NOW)
     # She leaves right after Save, or the answer is lost
     kept_box = page.locator("[aria-label='Correct this note']")
     done = "Corrected by you. VA1 has the change."

@@ -480,7 +480,9 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
         alone = true;
         continue;
       }
-      const who = firstName(asks ? (note.asker_left ? null : note.asked_by) : note.verified_by_name) ?? assistant ?? "Notique";
+      // Of a note she put right herself the name on it is hers. Who checked it is the one who submitted the conversation.
+      const checked = note.confirmed_by_user ? data.events.find((e) => e.id === note.event_id)?.verified_by : note.verified_by_name;
+      const who = firstName(asks ? (note.asker_left ? null : note.asked_by) : checked) ?? assistant ?? "Notique";
       toast(`Not saved, because ${who} ${asks ? "has a question about" : "just checked"} this note. Your words are still in the box.`, { tone: "error" });
     }
     if (alone) toast("Not saved. Your words are at the top of Deal status.", { tone: "error" });
