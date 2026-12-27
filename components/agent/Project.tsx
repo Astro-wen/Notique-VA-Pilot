@@ -603,8 +603,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   // The newest conversation. A checked one where nothing came up is passed over. One nobody has checked yet says why it gave no notes.
   const everyNote = [...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])];
   const withNotes = new Set(everyNote.map((f) => f.event_id));
-  const recent = data.events.filter((e) => e.summary || withNotes.has(e.id)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   const tells = (e: EventRow) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review";
+  const recent = data.events.filter((e) => e.summary || tells(e)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   // A note that only names a person, say an inspector and a number, does not take the place of the last real talk and its summary. The person stands under People and roles.
   const onlyPeople = (e: EventRow) => e.source === "note" && withNotes.has(e.id) && everyNote.every((f) => f.event_id !== e.id || f.section === "people");
   const talk = recent.find((e) => tells(e) && !onlyPeople(e));
