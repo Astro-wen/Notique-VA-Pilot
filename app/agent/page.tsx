@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { rpc } from "@/lib/client/api";
 import { firstName, sentTo } from "@/lib/client/who";
 import { clientsOnly, currentClients } from "@/lib/ownCard";
+import { withMoves, type Move } from "@/lib/client/movedClients";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
@@ -99,9 +100,29 @@ function AgentApp() {
   useEffect(() => {
     if (address && address === deleted) router.replace("/agent");
   }, [address, deleted, router]);
-  const { data: listed, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects"), [], { refreshMs: 30000 });
+  // Clients moved to past clients or back on this visit, and which of those moves the server has.
+  const [moves, setMoves] = useState<Move[]>([]);
+  const saved = useRef<number[]>([]);
+  const { data: listed, error, loading, reload } = useLoad(
+    async () => {
+      const known = [...saved.current];
+      return { rows: await rpc<ProjectListItem[]>("listProjects"), known };
+    },
+    [],
+    { refreshMs: 30000 },
+  );
+  const moveCount = useRef(0);
+  /** Shows the move on the list at once. The answer says how it went. */
+  const showMove = (id: string, past: boolean) => {
+    const key = ++moveCount.current;
+    setMoves((all) => [...all, { id, past, key }]);
+    return (went: boolean) => {
+      if (went) saved.current.push(key);
+      else setMoves((all) => all.filter((m) => m.key !== key));
+    };
+  };
   // The list from before the client was deleted still holds it.
-  const data = listed?.filter((p) => p.id !== deleted) ?? null;
+  const data = listed ? withMoves(listed.rows, listed.known, moves, new Date().toISOString()).filter((p) => p.id !== deleted) : null;
   // Requests sent from here on this visit, newest first. They stand at the top, so it is clear where they went.
   const [sent, setSent] = useState<string[]>([]);
   // Coming back to the list (Back, or All projects) shows today's counts, not the ones from before.
@@ -144,6 +165,7 @@ function AgentApp() {
               router.push("/agent");
               reload(true);
             }}
+            onMove={(past) => showMove(projectId, past)}
             onDeleted={() => setDeleted(projectId)}
             onRequestClosed={() => router.replace(`/agent?project=${projectId}`, { scroll: false })}
           />

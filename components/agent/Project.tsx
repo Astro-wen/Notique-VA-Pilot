@@ -328,7 +328,7 @@ function Requests({
   );
 }
 
-export function AgentProject({ projectId, preview, onBack, onDeleted, openRequest, show, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** This client was deleted. */ onDeleted?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer: "notes", or the id of the one she tapped, which stands on top. */ show?: string | null; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
+export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, openRequest, show, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** This client is on its way to past clients, or back. Tell it how that went. */ onMove?: (past: boolean) => (went: boolean) => void; /** This client was deleted. */ onDeleted?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer: "notes", or the id of the one she tapped, which stands on top. */ show?: string | null; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
   // There is no such client, or it is not hers. Another try would find the same.
   const [missing, setMissing] = useState(false);
   const { data, error, loading, reload } = useLoad(
@@ -519,8 +519,13 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   };
 
   const toPast = async () => {
+    const told = onMove?.(true);
     try {
-      await rpc("updateProject", { project_id: projectId, archive: true });
+      await rpc("updateProject", { project_id: projectId, archive: true }).catch((err) => {
+        told?.(false);
+        throw err;
+      });
+      told?.(true);
       await reload(true);
       setContactsOpen(false);
       return true;
@@ -645,7 +650,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
           </div>
         ) : null}
       </div>
-      <PastLine client={data.project} plain={preview} onChanged={() => reload(true)} open={preview ? undefined : { count: data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).length, va: vaName, see: at === "tasks" ? undefined : () => setTab("tasks") }} />
+      <PastLine client={data.project} plain={preview} onChanged={() => (onMove?.(false)(true), reload(true))} open={preview ? undefined : { count: data.tasks.filter((t) => ["received", "in_progress", "waiting"].includes(t.status)).length, va: vaName, see: at === "tasks" ? undefined : () => setTab("tasks") }} />
 
       <Tabs
         className="mt-3"

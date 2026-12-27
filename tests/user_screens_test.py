@@ -1168,13 +1168,18 @@ def clients(browser, session):
     rows[0]["coming"] = [{"id": "f0000004-0000-4000-8000-000000000004" if i == 1 else f"n{i}", "day": d, "text": f"Something on day {i}.", "unverified": i == 2} for i, d in enumerate(days)]
     rows[1]["finished"] = [{"id": "d1", "title": "Pull the tax record", "delivered_at": "2026-12-10T18:00:00Z", "by": "Toby"}]
     card = {"empty": False, "archived_at": None, "client_name": "Walt Jensen"}
+    kept = {"on": False, "refuse": False, "held": []}
 
     def answer(route):
         body = json.loads(route.request.post_data or "{}")
         fn, args = body.get("fn"), body.get("args") or {}
         data = handle(fn, args)
         if fn == "listProjects":
+            if kept["on"]:
+                return kept["held"].append(route)
             data = rows
+        if fn == "updateProject" and kept["refuse"]:
+            return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
         if fn == "seenAssistant":
             ME.pop("new_assistant", None)
         if fn == "createProject":
@@ -1276,9 +1281,35 @@ def clients(browser, session):
     page.wait_for_selector("button:text-is('Move back to your clients')")
     check("Moved to past clients, the page says so", last_call("updateProject") == {"project_id": "c0", "archive": True} and page.locator("p:text-is('Past client')").count() == 1)
     page.wait_for_selector("[data-modal]", state="detached")
+    # The list from before the move is still on the screen while the next one is on its way.
+    kept["on"] = True
+    page.click("main button:has-text('All clients')")
+    page.wait_for_selector("[data-tour='project-list']")
+    in_list = lambda: [n.split("\n")[0] for n in listed().all_inner_texts()]
+    check("uc2j-5: a client just moved is off the list at once, and among the past ones", "Walt Jensen" not in in_list() and page.locator("button:has-text('Past clients')").inner_text().split() == ["Past", "clients", "2"], str(in_list()))
+    rows[0]["archived_at"] = NOW
+    kept["on"] = False
+    for route in kept["held"]:
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": rows}))
+    kept["held"].clear()
+    page.go_back()
+    page.wait_for_selector("button:text-is('Move back to your clients')")
     page.click("button:text-is('Move back to your clients')")
     page.wait_for_selector("button:text-is('Move back to your clients')", state="detached")
     check("Moved back, it does not", last_call("updateProject") == {"project_id": "c0", "archive": False})
+    kept["on"] = kept["refuse"] = True
+    page.click("[aria-label='Edit client']")
+    page.click("button:text-is('Move to past clients')")
+    page.wait_for_selector("text=Something went wrong.")
+    page.click("[data-modal] button[aria-label='Close']")
+    page.click("main button:has-text('All clients')")
+    page.wait_for_selector("[data-tour='project-list']")
+    page.wait_for_timeout(300)
+    check("uc2j-5: a move that failed leaves the client on the list, also one that was just moved back", "Walt Jensen" in in_list(), str(in_list()))
+    rows[0]["archived_at"] = None
+    kept["on"] = kept["refuse"] = False
+    for route in kept["held"]:
+        route.abort()
     card["empty"] = True
     page.goto(f"{BASE}/agent")
     page.locator("[data-tour='project-list'] button", has_text="Walt Jensen").click()
