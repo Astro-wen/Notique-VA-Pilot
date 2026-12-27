@@ -374,7 +374,7 @@ function Columns({ text }: { text: string }) {
   );
 }
 
-/** How high a long text stands before it is opened, in pixels: max-h-72 below. */
+/** How high a long text stands before it is opened, in pixels: max-h-72 below. One that needs less than twice as much is shown whole. */
 const SHORT = 288;
 
 /**
@@ -418,9 +418,9 @@ export function TextPreview({ file, sendTo, onUsed, instead = null, whole }: { f
   useLayoutEffect(() => {
     const node = box.current;
     if (!node) return;
-    // Only when at least two lines would be hidden. The room under the text holds none.
-    const { lineHeight, paddingBottom } = window.getComputedStyle(node);
-    setLong(!whole && node.scrollHeight - parseFloat(paddingBottom) - SHORT >= 2 * parseFloat(lineHeight));
+    // The room under the text holds no line.
+    const { paddingBottom } = window.getComputedStyle(node);
+    setLong(!whole && node.scrollHeight - parseFloat(paddingBottom) > 2 * SHORT);
   }, [text, whole]);
   useEffect(() => {
     if (!copied) return;
@@ -482,7 +482,7 @@ export function TextPreview({ file, sendTo, onUsed, instead = null, whole }: { f
   if (failed) return instead;
   return (
     <div className="rounded-lg border border-line bg-white">
-      <div ref={box} className={cx("select-text overflow-hidden whitespace-pre-wrap px-3 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]", long && !all && "max-h-72")}>
+      <div ref={box} className={cx("select-text overflow-hidden whitespace-pre-wrap px-3 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]", long && !all && "max-h-72")} style={long && !all ? { maskImage: "linear-gradient(to top, transparent, black 4rem)" } : undefined}>
         {text === null ? (
           <span className="text-ink-3">Loading</span>
         ) : (
