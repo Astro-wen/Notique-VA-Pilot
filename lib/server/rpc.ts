@@ -2952,8 +2952,8 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   // by: the change of another note that took it out. Without one it is of the promise itself, or of words no note kept.
   const away: (CorrectedAway & { by?: ChangedSince })[] = [
     ...[...own, ...due],
-    ...changes.filter((c) => c.by_user).flatMap((c) => (c.earlier ?? []).flatMap((x) => correctedAway(x, c.statement, today)).map((x) => ({ ...x, by: c }))),
-    ...[...changes.filter((c) => c.checked && !c.away), ...waiting].filter((c) => c.before).flatMap((c) => correctedAway(c.before as string, c.statement, today).filter((x) => x.now).map((x) => ({ ...x, newer: true as const, by: c }))),
+    ...changes.filter((c) => c.by_user).flatMap((c) => (c.earlier ?? []).flatMap((x) => correctedAway(x, withoutLeftDay(c.statement), today)).map((x) => ({ ...x, by: c }))),
+    ...[...changes.filter((c) => c.checked && !c.away), ...waiting].filter((c) => c.before).flatMap((c) => correctedAway(c.before as string, withoutLeftDay(c.statement), today).filter((x) => x.now).map((x) => ({ ...x, newer: true as const, by: c }))),
     ...between,
     // The day of another thing in the promise itself, which a later conversation gave anew.
     ...promise.others.map((x) => ({ was: x.was, now: longDay(x.to), said: `${x.before} ${x.statement}`, newer: true as const })),

@@ -5048,6 +5048,34 @@ stillDay("f15: while a correction waits for the VA, a day and a price that were 
   assert.ok(ticket);
 });
 
+/** An email about the deal, a draft of it, and a second conversation whose notes replace these. What the page says over a draft with these words. */
+async function movedIn(before: Row[], after: [old: Row, now: string, section?: string][], request = "Write an email to Connie about the home inspection and the photo session") {
+  clean();
+  await submit(await add(user, "First call", "text_upload", before));
+  const task = await user("createTask", { project_id: PROJECT, title: request, description: "Say where things stand." });
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(task.id);
+  await submit(await add(user, "Second call", "text_upload", after.map(([old, statement, section]) => ({ section: section ?? old.section, tag: section ? "Decision" : old.tag, statement, supersedes_id: (tables.facts.find((f) => f.statement === old.statement) as Row).id, change_type: "changed" }))));
+  return async (body: string) => (await toldOf(task.id, body)).map((c) => c.slice(0, 2));
+}
+const CHECKUP: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
+const SHOOT: Row = { section: "timeline", tag: "Milestone", statement: "The photo session is on Wednesday, December 30 at 11 AM." };
+stillDay("eo-o1: a day that moved is told also where the newer note names the day it left, or why", async () => {
+  const old = "Home inspection: Tuesday, January 5 at 9 AM.";
+  for (const now of [
+    "The home inspection moved from Tuesday, January 5 to Friday, January 8 at 2 PM.",
+    "The home inspection is on Friday, January 8 at 2 PM instead of Tuesday, January 5.",
+    "The home inspection is on Friday, January 8 at 2 PM, because Dale cannot make Tuesday, January 5.",
+    "The home inspection is on Friday, January 8 since Dale is away on Tuesday, January 5.",
+  ]) {
+    const told = await movedIn([CHECKUP], [[CHECKUP, now]]);
+    assert.deepEqual([await told(old), await told("Home inspection: Friday, January 8.")], [[["Tuesday, January 5", "Friday, January 8"]], []], now);
+  }
+  // The day in a reason is another thing's where the reason says so.
+  const told = await movedIn([{ ...SHOOT, statement: "The photo session is on Friday, January 29." }], [[{ ...SHOOT, statement: "The photo session is on Friday, January 29." }, "The photo session is on Wednesday, January 27, because the closing is on Friday, January 29."]]);
+  assert.deepEqual(await told("The closing is on Friday, January 29."), []);
+});
+
 const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };
 stillDay("f25: a promise made anew with another day for the thing it is for strikes the old one in the instruction and names it in the draft", async () => {
   const first = await add(user, "First call", "text_upload", [CHECKLIST]);

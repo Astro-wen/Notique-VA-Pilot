@@ -697,8 +697,8 @@ const PEOPLE = "\\p{Lu}[\\p{L}'\u2019-]*(?:\\s+(?:and\\s+)?\\p{Lu}[\\p{L}'\u2019
 const DAYS_BEFORE = `(?:(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\\s+)?(?:${DAY.source})(?:,\\s+\\d{4}\\b)?|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)(?:,?\\s+(?:at\\s+)?(?:\\d{1,2}(?::\\d{2})?\\s?[AaPp]\\.?[Mm]\\b|noon\\b))?`;
 /** Who agreed to a day. It only tells of the day itself. */
 const AGREED = new RegExp(`,?\\s+(?:which\\s+${PEOPLE}\\s+agreed\\s+to|and\\s+${PEOPLE}\\s+(?:agreed|(?:is|are)\\s+free\\s+then))(?=\\s*(?:[,.]|$))`, "gu");
-/** Which day it was before. */
-const LEFT_DAY = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|moved\\s+from)\\s+${DAYS_BEFORE}|\\(was\\s+${DAYS_BEFORE}\\))`, "g");
+/** Which day it was before. In a reason it counts behind the new day only, and not where the reason gives it to another thing: "on January 27, because the closing is on January 29". */
+const LEFT_DAY = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|moved\\s+from)\\s+${DAYS_BEFORE}|\\(was\\s+${DAYS_BEFORE}\\)|(?<=${DAYS_BEFORE},?\\s+)(?:because|since)\\s[^.;]*?(?<!\\b(?:is|are|was|were|now|set|moved|due|stays?|falls?)\\s+(?:on|for|to|by)\\s+)(?<!\\p{L}|day,?\\s+)${DAYS_BEFORE})`, "gu");
 /** A sentence without the day it says something moved from. */
 export const withoutLeftDay = (text: string) => text.replace(LEFT_DAY, " ");
 /** A note as it stands, without the day it says it moved from. */
