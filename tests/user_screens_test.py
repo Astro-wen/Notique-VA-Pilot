@@ -1860,7 +1860,21 @@ def one_client(browser, session):
     check("ucj-5: without a summary behind it, the note stands on top", "The note names the inspector" in main(), main())
     del page_of["events"]
     S["facts"] = [f for f in S["facts"] if f["event_id"] != "e-lone"]
+    # A note about somebody else gives no notes here
+    lone.update(summary="This note does not concern Dana Whitfield. It covers Scott Averill.", by_user=True)
+    opened()
+    top = page.locator("main div:has(> h2:text-is('Note about the inspector'))").last
+    check("ua2j-4: where the page says that a note is about somebody else, it can be moved right there", "It covers Scott Averill." in top.inner_text() and top.locator("button").all_inner_texts() == ["Move or delete"], top.inner_text())
+    top.locator("button:text-is('Move or delete')").click()
+    page.locator("[data-modal] select").select_option("new")
+    page.fill("[data-modal] input", "Scott Averill")
     S["earlier"] = []
+    page.click("[data-modal] button:text-is('Move')")
+    page.wait_for_selector("text=Moved to Scott Averill.")
+    page.wait_for_selector("text=It covers Scott Averill.", state="detached")
+    page.wait_for_selector("text=He will send the list")
+    check("ua2j-4: moved, it leaves Deal status, and the last talk stands on top without that button", last_call("moveEvent") == {"event_id": "e-lone", "client_name": "Scott Averill"} and page.locator("main button:text-is('Move or delete')").count() == 0, main()[:400])
+    S.pop("moved", None)
     page_of["pendingList"] = [{"id": "sent", "title": "Note", "occurred_at": NOW, "source": "note", "text": "Inspector is Ray Holcomb, 206-555-0184."}]
     page_of["pendingEvents"] = 1 + sum(e["status"] in ("ready", "in_review") for e in handle("getProject", {"project_id": PID})["events"])
     opened()

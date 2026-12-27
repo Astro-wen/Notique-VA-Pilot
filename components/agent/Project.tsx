@@ -543,7 +543,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const reading = data.pendingEvents - data.events.filter((e) => e.status === "ready" || e.status === "in_review").length;
   const hasNotes = data.facts.length > 0 || !!data.userAnswered?.length;
   // Her own words while a note is being read, so it is plain on this tab too that they were kept.
-  const beingRead = data.pendingList?.map((e) => (e.text ? <p key={e.id} className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-left text-ink-2 [overflow-wrap:anywhere]">{e.text}</p> : null));
+  const beingRead = data.pendingList?.map((e) => (e.text ? <p key={e.id} className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{e.text}</p> : null));
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; asks?: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = [...(data.needsInput ?? [])].sort((a, b) => Number(b.id === show) - Number(a.id === show));
@@ -570,10 +570,20 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const onlyPeople = (e: EventRow) => e.source === "note" && withNotes.has(e.id) && everyNote.every((f) => f.event_id !== e.id || f.section === "people");
   const talk = recent.find((e) => tells(e) && !onlyPeople(e));
   const latest = (talk?.summary ? talk : recent.find(tells)) ?? recent[0];
+  const wrongClient = (e: EventRow, className: string) =>
+    !preview && (e.status === "ready" || e.status === "in_review" || (e.status === "submitted" && e.by_user)) ? (
+      <Button variant="ghost" size="sm" className={cx(className, "!font-normal !text-ink-3")} onClick={() => setMisfiled(e)}>
+        {e.by_user ? "Move or delete" : "Wrong client"}
+      </Button>
+    ) : null;
+  // One that gave no notes here is most often about somebody else, and its summary says so. The way to move it stands right there.
+  const misfit = latest && !withNotes.has(latest.id) ? wrongClient(latest, "-mb-2 -ml-3 mt-1.5") : null;
   // Conversations that are with the lead are not on this page, so the one shown is not called the latest while a newer one is.
   const newer = latest ? data.events.filter((e) => e.status === "escalated" && e.occurred_at > latest.occurred_at).length : 0;
   // Nothing is checked yet, and the newest conversation says so. Then the single notes need not say it.
   const mixed = !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
+
+  const top = latest ? <Latest event={latest} older={newer > 0} facts={data.facts} due={latest.due_at ?? data.pendingDue} vaName={vaName} verifiedBy={firstName(latest.verified_by) ?? (vaName ? "your assistant" : "Notique")} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} misfiled={misfit} /> : null;
 
   // Finished work stands under the name of the one who delivered it, the newest first.
   const done = data.files.filter((f) => f.kind === "deliverable");
@@ -715,7 +725,11 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
               <span>{newer === 1 ? "Notique is checking your newer conversation. What it changes is not here yet." : `Notique is checking ${newer} newer conversations. What they change is not here yet.`}</span>
             </div>
           ) : null}
-          {latest ? <Latest event={latest} older={newer > 0} facts={data.facts} due={latest.due_at ?? data.pendingDue} vaName={vaName} verifiedBy={firstName(latest.verified_by) ?? (vaName ? "your assistant" : "Notique")} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} /> : null}
+          {top && misfit ? (
+            <Fold key={latest.id} open={leftId !== latest.id} onGone={() => void reload(true).finally(() => setLeftId(null))}>
+              {top}
+            </Fold>
+          ) : top}
           {/* What the assistant has not checked yet in the ones before it can be put right as well. */}
           {data.events.filter((e) => e.id !== latest?.id && (e.status === "ready" || e.status === "in_review")).map((e) => <Latest key={e.id} earlier event={e} facts={data.facts} vaName={vaName} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} />)}
           {suggested.length ? (
@@ -818,11 +832,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
                       ) : (
                         <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">No new notes.</p>
                       )}
-                      {!preview && (e.status === "ready" || e.status === "in_review" || (e.status === "submitted" && e.by_user)) ? (
-                        <Button variant="ghost" size="sm" className="-mr-3 !font-normal !text-ink-3" onClick={() => setMisfiled(e)}>
-                          {e.by_user ? "Move or delete" : "Wrong client"}
-                        </Button>
-                      ) : null}
+                      {wrongClient(e, "-mr-3")}
                     </div>
                   )}
                   {open ? (

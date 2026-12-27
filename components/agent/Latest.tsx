@@ -46,6 +46,7 @@ export function Latest({
   fixes,
   changes,
   onCorrect: correct,
+  misfiled,
 }: {
   event: EventRow;
   earlier?: boolean;
@@ -65,6 +66,8 @@ export function Latest({
    * Throws with a sentence for the person.
    */
   onCorrect?: (fact: Fact, to: Correction | null) => Promise<unknown>;
+  /** The way out for a conversation that gave no notes here, because it may be about another client. */
+  misfiled?: React.ReactNode;
 }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -260,6 +263,7 @@ export function Latest({
           Verified by {verifiedBy}
         </p>
       ) : null}
+      {misfiled}
     </Card>
   );
 }
