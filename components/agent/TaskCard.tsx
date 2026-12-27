@@ -42,12 +42,13 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
   // The day is optional. Its field opens on demand, or when the request has one.
   const [needed, setNeeded] = useState("");
   const [dated, setDated] = useState(false);
-  const was = task?.promised ?? "";
+  // As they were when the window opened. The assistant may move the day while it is open, and that is no change of the User.
+  const [began, setBegan] = useState({ day: "", hour: "" });
+  const { day: was, hour: wasHour } = began;
   // A day that has passed can stand on an old request. It cannot be chosen anew.
   const today = toLocalInput(null, me?.profile.timezone).slice(0, 10);
-  // Its hour, as the field holds it. The day of a showing and the day before one keep what their sentence says.
+  // Its hour is what the field holds. The day of a showing and the day before one keep what their sentence says.
   const timed = !task || (task.day_kind ?? "by") === "by";
-  const wasHour = (task && timed && hourOf(task.day_time)) || "";
   const [hour, setHour] = useState("");
   const dayMoved = needed !== was || (!!needed && hour !== wasHour);
   /** With the hour as it is when Send is pressed. A day that stays may have passed. */
@@ -93,9 +94,12 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
     setTitle(task?.title ?? start ?? "");
     setDescription(correctionForUser(task?.description ?? "", me?.profile.name));
-    setNeeded(was);
-    setHour(wasHour);
-    setDated(!!was);
+    const day = task?.promised ?? "";
+    const at = (task && timed && hourOf(task.day_time)) || "";
+    setBegan({ day, hour: at });
+    setNeeded(day);
+    setHour(at);
+    setDated(!!day);
     setByHand(false);
     setLocked(null);
     setMissing({});
