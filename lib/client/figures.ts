@@ -329,7 +329,7 @@ export function oldDayIn(text: string, due: string, was: (day: string) => boolea
   const [m, second] = mentions(text, read).filter((x) => x.due);
   if (!m || second || !m.day || m.day === due) return null;
   if (m.match.groups?.rel && reworded) return null;
-  if (!was(m.day) && !(m.day < due && /\b(?:by|no\s+later\s+than)\s+$/i.test(text.slice(0, m.start)))) return null;
+  if (!was(m.day) && !(m.day < due && /\b(?:by|before|no\s+later\s+than)\s+$/i.test(text.slice(0, m.start)))) return null;
   return { start: m.start, end: m.start + m.match[0].length };
 }
 

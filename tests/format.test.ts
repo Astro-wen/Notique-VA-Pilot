@@ -220,6 +220,8 @@ test("G6: the sentence of a promise no longer stands by the day it had", () => {
   // Moved in Edit request, or by the assistant.
   assert.equal(old(note(GLORIA, "2026-12-30"), "Gloria changed the day from Monday, December 28 to Wednesday, December 30."), "Monday, December 28");
   assert.equal(old(note(GLORIA, "2026-12-30"), "Patrick set the day to Wednesday, December 30."), "Monday, December 28");
+  // Moved twice, so the line names another day than the sentence. "Before" is a deadline as "by" is.
+  assert.equal(old(note(GLORIA.replace("by", "before"), "2027-01-06"), "Patrick changed the day from Friday, January 8 to Wednesday, January 6."), "Monday, December 28");
   assert.equal(old(note("Gloria will send the list on December 28.", "2026-12-26"), "Gloria changed the day from Monday, December 28 to Saturday, December 26."), "December 28");
   assert.equal(old(note("Gloria will send the list tomorrow.", "2026-12-30", { corrected_from: "Gloria will send the list tomorrow.", corrected_from_day: "2026-12-25" })), "tomorrow");
   for (const f of [
