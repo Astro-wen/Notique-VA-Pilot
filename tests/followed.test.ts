@@ -6508,6 +6508,30 @@ test("rc-3: an older note that is listed only for its tick stays there when it i
   assert.deepEqual([!!old.resolved_at, piano.resolved_at], [true, null]);
 });
 
+test("hv2-3: two VAs who tick earlier notes on one conversation keep each other's ticks", async () => {
+  await submit(await add(user, "First meeting", "text_upload", [{ section: "risks", statement: "The roof may leak." }, { section: "risks", statement: "The HOA may say no." }, { section: "risks", statement: "The well may be dry." }]));
+  const [roof, hoa, well] = tables.facts.map((f) => f.id);
+  const second = await add(user, "Connie called", "text_upload", [{ section: "next_steps", tag: "Other", subject: "Connie", statement: "Connie will call the lender." }]);
+  const tick = (id: string, on: boolean) => va("updateEventMeta", { event_id: second, tick: id, on });
+  const now = async () => (await va("getEvent", { event_id: second })).event.settles;
+  await tick(roof, true);
+  // The other page does not show that tick yet.
+  await tick(hoa, true);
+  assert.deepEqual(await now(), [roof, hoa]);
+  await tick(roof, false);
+  await tick(roof, false);
+  assert.deepEqual(await now(), [hoa]);
+  await tick(hoa, true);
+  await tick(randomUUID(), true);
+  assert.deepEqual(await now(), [hoa]);
+  // A page that was opened before still sends the whole set.
+  await va("updateEventMeta", { event_id: second, settles: [well] });
+  assert.deepEqual(await now(), [well]);
+  await submit(second);
+  await assert.rejects(tick(roof, true), /submitted/);
+  assert.deepEqual([roof, hoa, well].map((id) => !!tables.facts.find((f) => f.id === id)?.resolved_at), [false, false, true]);
+});
+
 test("g1: Submit does not cancel a request the User said is still needed, unless the VA ticks it by hand after that", async () => {
   for (const replaces of [true, false]) {
     const { ticket, old, second, shown, tick, title, send } = await stagers(replaces);

@@ -4725,7 +4725,7 @@ export const handlers: Record<string, Handler> = {
     const event = await loadEvent(p, args.event_id);
     const patch: Record<string, unknown> = {};
     const locked = event.status === "submitted";
-    if (locked && (args.checks || args.speaker_map || args.settles || typeof args.title === "string" || typeof args.summary === "string")) {
+    if (locked && (args.checks || args.speaker_map || args.settles || args.tick || typeof args.title === "string" || typeof args.summary === "string")) {
       throw new RpcError(SUBMITTED);
     }
     if (args.checks && typeof args.checks === "object") {
@@ -4745,8 +4745,11 @@ export const handlers: Record<string, Handler> = {
       const stands = ((event.summary as string | null) ?? "").trim();
       if (typeof args.from_summary === "string" && stands !== args.from_summary.trim() && stands !== (patch.summary ?? "")) throw new RpcError(CONVERSATION_CHANGED, 409);
     }
+    // The screen sends the one tick that was made or taken off, so what another VA ticked meanwhile stays.
+    // A page that was opened before sends the whole set it shows.
+    if (typeof args.tick === "string") args = { ...args, settles: [...(await ticksOf(event)).filter((id) => id !== args.tick), ...(args.on === true ? [args.tick] : [])] };
     if (Array.isArray(args.settles)) {
-      // The screen sends the whole set it shows; only the client's current open items are accepted.
+      // Only the client's current open items are accepted.
       const allowed = new Set((await openItemsFor(event)).map((i) => i.id));
       const ticks = Array.from(new Set((args.settles as unknown[]).filter((x): x is string => typeof x === "string" && allowed.has(x)))).slice(0, 50);
       patch.settles = ticks;

@@ -186,7 +186,7 @@ const SUBJECT_LABEL: Partial<Record<Section, string>> = { people: "Person", prop
  * Earlier open questions, concerns and next steps for this client. The VA ticks the ones this
  * conversation answers or makes no longer true; Submit retires them and withdraws their suggestions.
  */
-function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange }: { items: OpenItem[]; settles: string[]; first: string; readOnly: boolean; problem?: string; onChange: (next: string[], ticked?: string) => void }) {
+function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange }: { items: OpenItem[]; settles: string[]; first: string; readOnly: boolean; problem?: string; onChange: (id: string, on: boolean) => void }) {
   const picked = new Set(tickedRows(settles, items));
   const [open, setOpen] = useState(picked.size > 0 || items.some((i) => i.kept === "said"));
   // The AI's picks first, with what the User still needs, then by section. The order is set once, so nothing moves while the VA ticks.
@@ -220,7 +220,7 @@ function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange
                   className="mt-0.5 h-4 w-4 shrink-0 accent-[#177245]"
                   checked={picked.has(it.id)}
                   disabled={readOnly}
-                  onChange={(e) => (e.target.checked ? onChange([...settles, it.id], it.id) : onChange(settles.filter((x) => x !== it.id)))}
+                  onChange={(e) => onChange(it.id, e.target.checked)}
                 />
                 <span className="min-w-0">
                   <span className={cx("block", picked.has(it.id) ? "text-ink-3 line-through" : "text-ink")}>{it.statement}</span>
@@ -2180,11 +2180,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 first={first}
                 readOnly={readOnly}
                 problem={problems.settles}
-                onChange={(next, ticked) => {
-                  const over = detail.openItems?.some((i) => i.id === ticked && i.kept) ? ticked : undefined;
-                  setDetail((d) => (d ? { ...d, event: { ...d.event, settles: next } } : d));
+                onChange={(id, on) => {
+                  const over = on && detail.openItems?.some((i) => i.id === id && i.kept) ? id : undefined;
+                  setDetail((d) => (d ? { ...d, event: { ...d.event, settles: [...(d.event.settles ?? []).filter((x) => x !== id), ...(on ? [id] : [])] } } : d));
                   settleQueue.current = settleQueue.current.then(() =>
-                    rpc("updateEventMeta", { event_id: eventId, settles: next, over }).then(
+                    rpc("updateEventMeta", { event_id: eventId, tick: id, on, over }).then(
                       () => {
                         settleFailed.current = false;
                         say("settles", null);
