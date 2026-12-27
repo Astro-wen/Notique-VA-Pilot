@@ -763,7 +763,7 @@ function nearDay(text: string, was: string, written: string): boolean {
 function mayHold(text: string, was: number | string, now = "", written = was): boolean {
   if (typeof was === "number") {
     const forms = [was / 100, was / 1e5, was / 1e8].map(String).filter((x) => x.replace(".", "").length > 2);
-    return LOOSE_AMOUNT.test(text) || namesGone(text, [{ was, now: null, said: "" }]) || forms.some((x) => new RegExp(`(?<![\\d.,-])${x.replace(".", "\\.")}(?![-\\d]|[.,]\\d)`).test(text));
+    return LOOSE_AMOUNT.test(text) || new RegExp(`(?<![\\d.,-])${was / 100}\\s+dollars?\\b`, "i").test(text) || namesGone(text, [{ was, now: null, said: "" }]) || forms.some((x) => new RegExp(`(?<![\\d.,-])${x.replace(".", "\\.")}(?![-\\d]|[.,]\\d)`).test(text));
   }
   if (was.length === 4) return text.includes(was);
   const [weekday, month, date] = longDay(was).split(/,?\s+/);
@@ -775,7 +775,7 @@ function mayHold(text: string, was: number | string, now = "", written = was): b
 /** What has a day or is there on it. In other words, or with another day, nothing else was replaced. */
 const HAS_A_DAY = new Set("visit session appointment slot photo photographer picture shoot inspection inspector appraisal appraiser closing showing signing".split(" "));
 /** Words that say who said a thing, or how. */
-const SAYS_LITTLE = new Set("agreed agree decided decide confirmed confirm plan planned hope think like liked prefer prefers asks asking worry worries come comes coming goes going about until while between where whether which should would could must might near just again still soon later early late right good great well listed listing price amount cost morning afternoon evening named called careful long first last next".split(" "));
+const SAYS_LITTLE = new Set("time agreed agree decided decide confirmed confirm plan planned hope think like liked prefer prefers asks asking worry worries come comes coming goes going about until while between where whether which should would could must might near just again still soon later early late right good great well listed listing price amount cost morning afternoon evening named called careful long first last next".split(" "));
 /** What a sentence can begin with that is no name, and what stands in the name of a place. */
 export const NO_NAME = new Set("The An Our Their His Her They She He It We You This That These There When If Before After On In At By For With Please Also Both No Not Now All Mr Mrs Ms Dr PM AM Budget Offer Offers List Price Photos Home House Open First Second New Title Company Street St Avenue Ave Court Ct Road Rd Drive Dr Lane Ln Place Pl Boulevard Blvd Way Terrace Ter Circle Cir Parkway Pkwy Highway Hwy January February March April May June July August September October November December Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split(" "));
 /** An address with its number. "Greg Lane" is a person. */
@@ -796,6 +796,56 @@ function numbersIn(text: string): string[] {
   return [...[...said.matchAll(COUNTED)].map((m) => `${m[1]} ${m[2] === "%" ? "percent" : m[2].replace(/s$/, "")}`), ...bareYears(bare).map((y) => y.year), ...(text.match(PHONE) ?? []).map((x) => x.replace(/\D/g, ""))];
 }
 
+/** A number of three digits or more that no word counts: a lockbox code, "1,850 sq ft". No price, address, phone number or part of one. */
+const LONG_NUMBER = /(?<![\p{L}\d$.,/-]|\$\s)(?:\d{1,3}(?:,\d{3})+|\d{3,})(?![\d/]|[-.,:]\d|\s+(?!Sq)\p{Lu}\p{Ll})/gu;
+const longNumbers = (text: string) => [...text.replace(PHONE, " ").replace(WITH_NUMBER, " ").replace(DATED, " ").matchAll(LONG_NUMBER)].map((m) => m[0].replace(/,/g, ""));
+/** A small number with what it counts, in figures or in words: "3 bd", "three-bedroom" and "3 bedrooms" are one. */
+const SMALL_NUMBER = new RegExp(`(?<![\\p{L}\\d$.,/-])(\\d{1,2}(?:\\.\\d+)?|${NUMBER})[\\s-]*(\\p{L}+)`, "giu");
+const COUNTS_NOTHING = new Set("more other of and or to in on at for from by with is are was were good great big nice last first next new the a an we i you they it that this not no so but if as time thing way question st nd rd th".split(" "));
+function smallNumbers(text: string): { n: string; unit: string }[] {
+  const bare = text.replace(WITH_NUMBER, " . ").replace(DATED, " . ").replace(CLOCK, " . ");
+  return [...bare.matchAll(SMALL_NUMBER)].map((m) => {
+    const [word, unit] = [NUMBER_WORDS.indexOf(m[1].toLowerCase()), m[2].toLowerCase().replace(/s$/, "")];
+    return { n: word < 0 ? m[1] : String(word), unit: /^(?:bd|br|bdrm|bed|bedroom)$/.test(unit) ? "bedroom" : /^(?:ba|bath|bathroom)$/.test(unit) ? "bath" : unit };
+  }).filter((x) => !COUNTS_NOTHING.has(x.unit));
+}
+/** Who stands on one side of the deal: "the seller pays" is no longer so once "the buyer pays". */
+const rolesIn = (text: string) => (text.toLowerCase().match(/\b(?:seller|buyer|tenant|landlord|lender|agent)(?=s?\b)/g) ?? []) as string[];
+/** What stays with the house and what goes. One in the place of the other turns the whole sentence. */
+const STAYS = /\b(?:stays?|leaves?|includ(?:es?|ed)|remains?|keeps?)\b/i;
+const GOES = /\b(?:go(?:es)?|takes?|excluded|removes?|removed)\b/i;
+const FILLS_IN = new Set("with will have that this from your their they them were been when what which into would could should there then than also each some about".split(" "));
+/**
+ * Whether a text repeats three words in a row of the older sentence, and among them one in whose place the newer sentence has
+ * another: "the seller pays". One more word of weight stands beside it, and neither is a name in known. Or the whole older sentence.
+ */
+function repeatsReplaced(text: string, was: string, now: string, known: Set<string>): boolean {
+  const words = (t: string) => (t.replace(WITH_NUMBER, " | ").replace(DATED, " | ").replace(CLOCK, " | ").toLowerCase().match(/\p{L}[\p{L}'\u2019]*|\d+(?:[.,]\d+)*|[^\s\p{L}\d]/gu) ?? []).map((w) => (/^\p{L}/u.test(w) ? stemOf(w) : w));
+  const [a, b, body] = [words(was), words(now), ` ${words(text).join(" ")} `];
+  const isWord = (w: string | undefined) => !!w && /^[\p{L}\d]/u.test(w);
+  const names = new Set([...known].map((w) => stemOf(w.toLowerCase())));
+  const weighs = (w: string) => (w.length > 3 || /^\d/.test(w) || NUMBER_WORDS.includes(w)) && !FILLS_IN.has(w) && !names.has(w);
+  // The words both sentences have in one order. What stands between two of them in each was replaced.
+  const same = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) same[i][j] = a[i] === b[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+  const replaced = new Set<number>();
+  let [i, j, swapped] = [0, 0, false];
+  while (i < a.length && j < b.length) {
+    const [from, to] = [i, j];
+    while (i < a.length && j < b.length && a[i] !== b[j]) if (same[i + 1][j] >= same[i][j + 1]) i++; else j++;
+    if (i >= a.length || j >= b.length) [i, j] = [a.length, b.length];
+    swapped ||= a.slice(from, i).some(isWord) && b.slice(to, j).some(isWord);
+    if (b.slice(to, j).some(weighs)) for (let k = from; k < i; k++) if (weighs(a[k])) replaced.add(k);
+    i++;
+    j++;
+  }
+  const whole = a.filter((w) => w !== ".");
+  return (swapped && whole.length > 2 && whole.every(isWord) && body.includes(` ${whole.join(" ")} `)) || a.some((_, k) => {
+    const piece = a.slice(k, k + 3);
+    return piece.length === 3 && piece.every(isWord) && piece.filter(weighs).length > 1 && piece.some((_w, n) => replaced.has(k + n)) && body.includes(` ${piece.join(" ")} `) && !` ${b.join(" ")} `.includes(` ${piece.join(" ")} `);
+  });
+}
+
 /**
  * Whether finished work holds a trace of what a change replaced: the older day, hour, amount, year or number, or a word of the
  * older sentence in whose place the newer one has another: a place, a person, a colour. What the newer sentence only leaves out
@@ -809,7 +859,7 @@ function holdsTrace(text: string, c: Found, names: string[], written: string): b
   const over = !!(c.gone || c.say);
   const now = over ? "" : standing(c.note).statement.replace(OLDER_WORDS, " ");
   const then = c.stood ?? c.before ?? "";
-  const turned = over || TURNS.test(now) !== TURNS.test(then) || NOT.test(now) !== NOT.test(then);
+  const turned = over || TURNS.test(now) !== TURNS.test(then) || NOT.test(now) !== NOT.test(then) || (STAYS.test(then) && !STAYS.test(now) && GOES.test(now)) || (GOES.test(then) && !GOES.test(now) && STAYS.test(now));
   const gone = said.flatMap((x) => correctedAway(x, now, readOn(c.note)));
   if (gone.some((x) => mayHold(text, x.was, now, written))) return true;
   const past = said.flatMap(hours).filter((h) => !hours(now).some((x) => sameHour(x, h)));
@@ -820,11 +870,23 @@ function holdsTrace(text: string, c: Found, names: string[], written: string): b
   if (past.length && (HOUR_IN_WORDS.test(left) || hours(left).some((h) => past.some((x) => sameHour(x, h))))) return true;
   const [has, stays] = [numbersIn(text), numbersIn(now)];
   if (said.flatMap(numbersIn).some((x) => !stays.includes(x) && has.includes(x))) return true;
+  // Another number for the same: a code, a size, the bedrooms.
+  const [long, small] = [longNumbers(now), smallNumbers(now)];
+  const past_long = said.flatMap(longNumbers).filter((n) => !long.includes(n));
+  if (past_long.length && long.length && longNumbers(text).some((n) => past_long.includes(n))) return true;
+  const past_small = said.flatMap(smallNumbers).filter((x) => small.some((y) => y.unit === x.unit) && !small.some((y) => y.unit === x.unit && y.n === x.n));
+  if (past_small.length && smallNumbers(text).some((x) => past_small.some((y) => y.unit === x.unit && y.n === x.n))) return true;
   // Another place.
   const [were, are, here] = [said.flatMap(addresses), addresses(now), addresses(text)];
   if (were.some((x) => are.length > 0 && !are.some((y) => samePlace(x, y)) && here.some((y) => samePlace(x, y)))) return true;
   // Another person or thing.
   const known = new Set(names.flatMap((n) => n.split(/[^\p{L}-]+/u)).flatMap((w) => [w, `${w}s`]));
+  if (!over && said.some((x) => repeatsReplaced(text, x, now, known))) return true;
+  // The other side of the deal, in a sentence about the same.
+  const [sides, sides_now] = [said.flatMap(rolesIn), rolesIn(now)];
+  const lost_sides = sides_now.some((r) => !sides.includes(r)) ? sides.filter((r) => !sides_now.includes(r)) : [];
+  const matter = said.flatMap(ownThings).filter((w) => !rolesIn(w).length).map(stemOf);
+  if (lost_sides.length && text.split(/[.!?;\n]+/).some((s) => rolesIn(s).some((r) => lost_sides.includes(r)) && (s.toLowerCase().match(/\p{L}{3,}/gu) ?? []).some((w) => matter.includes(stemOf(w))))) return true;
   const people = (words: string) => namesIn(words).map((run) => run.split(/\s+/)).filter((run) => run.some((w) => !known.has(w)));
   const things = (words: string) => ownThings(words.replace(WITH_NUMBER, " ").replace(DATED, " ")).filter((w) => !SAYS_LITTLE.has(w) && (turned || !HAS_A_DAY.has(w)));
   const [people_now, things_now] = [people(now), things(now)];

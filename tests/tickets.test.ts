@@ -685,6 +685,14 @@ test("R26 re-3 ev2-2 ed2-6: finished work is marked for the User when it holds a
   const less = ["timeline", "The inspection at 9 Elm Way with Greg Lane is on Tuesday, January 5.", "The inspection is on Friday, January 8."] as const;
   const stager = ["decisions", "Nora wants a stager.", "Nora decided that no stager is needed."] as const;
   const off = ["timeline", "The inspection at 9 Elm Way is on Tuesday, January 5.", "The inspection at 9 Elm Way is called off."] as const;
+  const size = ["properties", "The house has 1,850 square feet.", "The house has 1,920 square feet."] as const;
+  const code = ["decisions", "The lockbox code is 4417.", "The lockbox code is 9921."] as const;
+  const costs = ["decisions", "The seller pays the closing costs.", "The buyer pays the closing costs."] as const;
+  const rooms = ["properties", "The house has three bedrooms.", "The house has four bedrooms."] as const;
+  const night = ["timeline", "The signing is on Tuesday, January 5 at 9 AM.", "The signing is on Tuesday, January 5 at 9 PM."] as const;
+  const half = ["timeline", "The signing is on Tuesday, January 5 at 9:00 AM.", "The signing is on Tuesday, January 5 at 9:30 AM."] as const;
+  const curtains = ["decisions", "Helen will leave the curtains.", "Helen will take the curtains."] as const;
+  const facts = "The house has 1,850 square feet. Use code 4417 on the lockbox. The seller pays the closing costs.";
   for (const [note, text] of [
     [day, "The signing is on January 5."], [day, "See you Tuesday."], [day, "We sign in two weeks."], [["timeline", "The signing is on Monday, December 21.", "The signing is on Friday, January 8."], "We sign today."],
     [hour, "I will pick you up at 1 PM."], [hour, "I will pick you up at one."],
@@ -695,12 +703,18 @@ test("R26 re-3 ev2-2 ed2-6: finished work is marked for the User when it holds a
     [["decisions", "The offer is $815,000 with a 30 day close.", "The offer is $819,000 with a 45 day close."], "They propose a 30-day close."],
     [month, "We expect to close in late January."], [month, "We close at the end of January."], [month, "We close in January, so plan for it."],
     [door, "The blue door sets the tone."],
+    // The replaced words themselves, in figures or in words.
+    [size, facts], [code, facts], [costs, facts], [size, "A 1,850-square-foot home."], [size, "1,850 sq ft of living space."], [["decisions", costs[1], "The closing costs are paid by the buyer."], "The sellers will cover the closing costs."],
+    [rooms, "This three bedroom home is bright."], [rooms, "A 3-bedroom home."], [rooms, "3 bd, 2 ba, big yard."], [["properties", "The house has 3 bedrooms.", "The house has 4 bedrooms."], "This three bedroom home is bright."],
+    [night, "Please be there at 9 AM."], [half, "Please be there at 9 AM."], [["timeline", "The signing is on Tuesday, January 5 at noon.", "The signing is on Tuesday, January 5 at 2 PM."], "We sign at 12 PM."],
+    [["decisions", "The buyers asked for a $5,000 credit.", "The buyers asked for a new roof instead of the $5,000 credit."], "They ask for a $5,000 credit."], [["budget", "The HOA fee is $85 a month.", "The HOA fee is $95 a month."], "HOA: 85 dollars a month."],
+    [curtains, "The curtains stay with the house."], [["decisions", "Park on the street.", "Park in the driveway."], "Park on the street. See you then."], [["decisions", "Use the front gate.", "Use the side gate."], "Please use the front gate."],
     // A turn takes the whole sentence with it.
     [stager, "Hi Nora, could you stage the living room?"], [off, "Please clear the attic before the inspection."],
     [["budget", "Budget is $600,000 with the furniture.", "Budget is $620,000 without the furniture."], "The furniture is included."],
   ] as [Said, string][]) assert.equal(list(note, text), 1, `${note[1]} | ${text}`);
   const thanks = "Dear Helen and Bob, thank you for your time at 9 Elm Way. Joyce";
-  for (const note of [day, hour, price, year, place, street, person, month, door, moved, less, stager, off]) assert.equal(list(note, thanks), 0, note[1]);
+  for (const note of [day, hour, price, year, place, street, person, month, door, moved, less, stager, off, size, code, costs, rooms, night, half, curtains, ["decisions", "Helen and Bob want time to think.", "Helen and Bob decided to accept the offer."] as const]) assert.equal(list(note, thanks), 0, note[1]);
   for (const [note, text] of [
     [hour, "Pre-sale checklist for the Fremont house. Fix the porch light by Sunday, January 3."],
     [day, "Thank you for your time today. Have a good weekend."], [day, "Please bring your license to First Title for the signing."], [["timeline", "The signing is on Tuesday, January 5 at 1 PM.", "The signing is on Friday, January 8 at 2 PM."], "Clear the kitchen before the photo visit on Monday, January 11 at 1 PM."],
@@ -708,6 +722,8 @@ test("R26 re-3 ev2-2 ed2-6: finished work is marked for the User when it holds a
     [year, "The roof is from 2012."],
     [month, "The signing is on January 11."], [["timeline", "The closing is on Tuesday, January 12.", "The closing is on Friday, January 15."], "We close in January."],
     [door, "The front door gets a new lock."],
+    [size, "The rent is $1,850. We meet at 1850 Oak Street."], [code, "Call me at 206 555 4417."], [costs, "Dear sellers, the photos are done."], [rooms, "All bedrooms get new paint in three days."], [half, "The office opens at 10:00 AM."],
+    [["decisions", "Joyce will show Helen two more homes.", "Joyce will show Helen three more homes."], "Two more things: bring the keys and the papers."],
     // What the newer note only leaves out was not replaced.
     [less, "Greg Lane will do the inspection at 9 Elm Way."],
     [["properties", "The photographer likes the kitchen.", "The kitchen is bright."], "The photographer needs a key."],
