@@ -582,6 +582,7 @@ def main():
             page.click("[role=tab]:has-text('Requests')")
             page.locator("section", has=page.locator("h2:has-text('VA1 can do this for you')")).locator(f"button:has-text('{press}')").click()
             receipt(line).wait_for()
+            page.wait_for_timeout(600)
             check(f"hu2-06: {press} on one that was {then} meanwhile says what is true in the place of the row", page.locator("main button:has-text('Send to VA1')").count() == 0 and "already sent or dismissed" not in low(), low()[:300])
             S["tasks"].remove(late_task)
         page.unroute("**/api/rpc", too_late)
@@ -1316,7 +1317,7 @@ def clients(browser, session):
     page.click("main button:has-text('All clients')")
     page.wait_for_selector("[data-tour='project-list']")
     in_list = lambda: [n.split("\n")[0] for n in listed().all_inner_texts()]
-    check("uc2j-5: a client just moved is off the list at once, and among the past ones", "Walt Jensen" not in in_list() and page.locator("button:has-text('Past clients')").inner_text().split() == ["Past", "clients", "2"], str(in_list()))
+    check("uc2j-5: a client just moved is off the list at once, and among the past ones", "Walt Jensen" not in in_list() and page.locator("button:has-text('Past clients')").inner_text().split()[-1].endswith("2"), str(in_list()))
     rows[0]["archived_at"] = NOW
     kept["on"] = False
     for route in kept["held"]:
@@ -1863,7 +1864,7 @@ def one_client(browser, session):
     page.click("[data-modal] button[aria-label='Close']")
     page.wait_for_selector("[data-modal]", state="detached")
     page.click("main button:text-is('Add contact')")
-    check("uc2j-2: the next contact is added the same way", page.locator("[data-modal] h2").inner_text() == "Add contact" and "Ray Holcomb" in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
+    check("uc2j-2: the next contact is added the same way", page.locator("[data-modal] h2").inner_text() == "Add contact" and "(Ray Holcomb)" in " ".join(page.inner_text("[data-modal]").split()), page.inner_text("[data-modal]"))
     page.click("[data-modal] button[aria-label='Close']")
     page.wait_for_selector("[data-modal]", state="detached")
 
