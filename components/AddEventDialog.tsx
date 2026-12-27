@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Trash2, Upload } from "lucide-react";
+import { ANSWER_KEY, DRAFT_KEY, readDraft, writeDraft, type AddKind } from "@/lib/client/addDraft";
 import { ApiError, MAX_UPLOAD_MB, SEND_MS, rpc, uploadProblem } from "@/lib/client/api";
 import { byWhen, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
@@ -15,8 +16,6 @@ import type { EventRow, EventSource, Project, Task } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
 import { NameTaken, takenBy, type Taken } from "./NameTaken";
 import { useSession } from "./Session";
-
-type AddKind = "audio" | "transcript" | "texts" | "note" | "files";
 
 /** In the order people reach for them. */
 const KINDS: { key: AddKind; name: string; /** Joins it to a client in a title: "Note about Dana Whitfield". */ link: string; icon: React.ReactNode }[] = [
@@ -83,48 +82,6 @@ function whenBack(signal: AbortSignal, ms: number): Promise<void> {
     signal.addEventListener("abort", stop);
     check();
   });
-}
-
-/* Words typed into this dialog are kept on the device until they are sent, so a reload or a phone that
-   drops the page does not lose them. A chosen file cannot be kept that way. */
-const DRAFT_KEY = "notique.add.draft";
-/** The answer to an open question has its own place, so neither form touches the words of the other. */
-const ANSWER_KEY = "notique.answer.draft";
-const DRAFT_MS = 3 * 24 * 3600 * 1000;
-interface Draft {
-  scope: string;
-  kind: AddKind;
-  projectId: string;
-  newClient: string;
-  title: string;
-  text: string;
-  /** When it happened, as chosen in the form. Drafts from before this was kept have neither. */
-  day?: "today" | "yesterday" | "other";
-  when?: string;
-  /** The last try to send it, so that the next one after a reload is still the same conversation. */
-  tried?: Try | null;
-  at: number;
-}
-function readDraft(key: string, scope: string): Draft | null {
-  try {
-    const draft = JSON.parse(window.localStorage.getItem(key) ?? "null") as Draft | null;
-    if (!draft) return null;
-    if (Date.now() - draft.at > DRAFT_MS) {
-      window.localStorage.removeItem(key);
-      return null;
-    }
-    return draft.scope === scope && typeof draft.text === "string" && draft.text.trim() ? draft : null;
-  } catch {
-    return null;
-  }
-}
-function writeDraft(key: string, draft: Draft | null) {
-  try {
-    if (draft) window.localStorage.setItem(key, JSON.stringify(draft));
-    else window.localStorage.removeItem(key);
-  } catch {
-    /* Storage can be full or switched off. The dialog works without it. */
-  }
 }
 
 const DAY = 24 * 3600 * 1000;
@@ -292,10 +249,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     }
     if (!open || phase !== "form" || !kind) return;
     if (!blank) {
-      writeDraft(slot, { scope, kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, tried, at: Date.now() });
+      writeDraft(slot, scope, { kind, projectId, newClient, title, text, ...(user ? { day } : {}), when, tried });
       hasDraft.current = true;
     } else if (hasDraft.current) {
-      writeDraft(slot, null);
+      writeDraft(slot, scope, null);
       hasDraft.current = false;
     }
   }, [open, phase, kind, projectId, newClient, title, text, blank, day, when, tried, user, scope, slot]);
@@ -525,7 +482,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         setProgress((p) => (p ? { ...p, sent: p.total, finishing: true } : p));
         event = await steady(() => rpc<EventRow>("createEvent", args, { limitMs: SEND_MS }));
       }
-      writeDraft(slot, null);
+      writeDraft(slot, scope, null);
       hasDraft.current = false;
       const result: Outcome = { event, files: kind === "files" && !several ? { pid, count: files.length } : undefined, several, client };
       if (!user) {
@@ -562,7 +519,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   }
   /** Leaving with Cancel: what is typed here is not kept. Anything sent earlier in this sitting still counts. */
   function leave() {
-    if (hasDraft.current) writeDraft(slot, null);
+    if (hasDraft.current) writeDraft(slot, scope, null);
     hasDraft.current = false;
     tell(outcome);
     onClose();
