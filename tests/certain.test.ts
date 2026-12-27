@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, numbersLeftOut, phonesIn, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -162,6 +162,21 @@ test("a phone number that was said for somebody stands in the note, or the VA lo
   reply = { facts: [people("Teri Vance", "Teri Vance at Cascade Credit Union: Monica's lender, working on her loan.", 1), people("Alan", "Alan, Monica's brother: helps her decide and knows buildings", 2)] };
   const out = await extractFacts({ lines: [TERI, ALAN].map((text) => ({ start_ms: null, speaker: "Monica", text })), eventTitle: "Texts", eventType: "messages", occurredAt: "2026-12-26T10:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Monica Sayers", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Joan", agentFullName: "Joan Hart" });
   assert.deepEqual(out.facts.map((f) => [f.statement, f.confidence]), [["Teri Vance at Cascade Credit Union: Monica's lender, working on her loan. Phone 206-555-0172.", 0.95], ["Alan, Monica's brother: helps her decide and knows buildings", 0.5]]);
+});
+
+test("rdv-1: a phone number in brackets is one", () => {
+  const read = (text: string) => phonesIn(text).map((p) => p.number);
+  assert.deepEqual(read("Howard Lim (206-555-0168), Glenn ((206) 555-0133), Paula (+1 425 555 0169)"), ["206-555-0168", "(206) 555-0133", "+1 425 555 0169"]);
+  assert.deepEqual(read("They owe ($206,555,0172), and (12-206-555-0172-9), (MLS 206-555-0172)"), []);
+  const left = (text: string, subject: string, statement: string) => [...numbersLeftOut([{ subject, statement, lineIdx: [0] }], [{ speaker: "Denise", text }], [statement], "Joan Hart")];
+  // It stands in the note already.
+  assert.deepEqual(left("Almost. I'm working with Howard Lim at Puget Credit Union, 206-555-0168.", "Howard Lim", "Howard Lim at Puget Credit Union (206-555-0168): Denise's lender on her loan."), []);
+  assert.deepEqual(left("My brother Glenn. He knows buildings. His number is 206-555-0169.", "Glenn", "Glenn, Denise's brother (206-555-0169): helping her decide."), []);
+  assert.deepEqual(left("I'm working with Howard Lim, 206-555-0168.", "Howard Lim", "Howard Lim: the lender on her loan (206-555-0168)."), []);
+  assert.deepEqual(left("I'm working with Howard Lim, 206-555-0168.", "Howard Lim", "Howard Lim: the lender on her loan, 206-555-0168."), []);
+  // Said in brackets and left out.
+  assert.deepEqual(left("I'm working with Howard Lim (206-555-0168).", "Howard Lim", "Howard Lim: Denise's lender."), [[0, "Phone 206-555-0168."]]);
+  assert.deepEqual(left("I'm working with Howard Lim ((206) 555-0168).", "Howard Lim", "Howard Lim: Denise's lender."), [[0, "Phone (206) 555-0168."]]);
 });
 
 test("a promise filed under the client's own name is the client's", () => {
