@@ -212,7 +212,7 @@ test("ra-1: what a bank or an office does on a day is not the closing", () => {
   const closing = fact(`The closing is on ${J5}.`, `The closing is on ${J4}.`);
   assert.deepEqual(now(`The bank is closed on ${J4}.`, closing, fact(`The bank is closed on ${J4}.`)), [[], false]);
   for (const said of ["The bank is closed on", "The offer window closes on", "The office on Main Street closes on", "Dana wants to see a home close to work on", "Her close friend arrives on"]) assert.deepEqual(now(`${said} ${J4}.`, closing), LINE, said);
-  for (const said of ["They close on", "Nora wants to close by", "The sale of 14 Birch Court closes on", "They hope to close escrow on", "Leo wants to offer $450,000 for 14 Birch Lane and close on", "Ruth will ask whether they can close by"]) assert.deepEqual(now(`${said} ${J4}.`, closing), [[`${J4} > ${J5}`], false], said);
+  for (const said of ["They close on", "The sale of 14 Birch Court closes on", "They hope to close escrow on", "Leo wants to offer $450,000 for 14 Birch Lane and close on"]) assert.deepEqual(now(`${said} ${J4}.`, closing), [[`${J4} > ${J5}`], false], said);
   const bank = fact(`The bank is closed on ${J4}.`);
   assert.equal(stillSays(bank, [closing, bank], DAY), null);
 });
@@ -304,6 +304,27 @@ test("ra3-3 (R36): one day behind two things to do is struck for neither, whiche
   assert.deepEqual(now(`Walter will send comps by ${J5} and call the lender by ${J4}.`, promise("call the lender", J6)), [[`${J4} > ${J6}`], false]);
   assert.deepEqual(now(`Walter will send comps by ${J4} and call the lender.`, promise("send comps", J6)), [[`${J4} > ${J6}`], false]);
   assert.deepEqual(now(`They want to sell the condo, and the inspection is on ${J4}.`, fact(`The inspection is on ${J6}.`, `The inspection is on ${J4}.`)), [[`${J4} > ${J6}`], false]);
+});
+
+/** A summary, the corrected note, what was changed in it, and the notes that stand. */
+type Case = [summary: string, before: string, was: string, is: string, ...others: string[]];
+const seen = ([summary, before, was, is, ...others]: Case) => {
+  const rest = others.map((o) => fact(o));
+  const notes = [fact(before.replace(was, is), before), ...rest];
+  return [now(summary, ...notes), rest.map((o) => stillSays(o, notes, DAY))];
+};
+const [P, Q] = ["$610,000", "$600,000"];
+
+test("d1g 1 (R36): a day to close by is not the day of the closing", () => {
+  const CLOSING = `The closing is on ${J4}.`;
+  for (const said of ["They have to close by", "Ruth will ask whether they can close by", "They have to close by 5 PM on", "Closing is due by"]) {
+    const by = `${said} ${J4}.`;
+    assert.deepEqual(seen([by, CLOSING, J4, J6]), [LINE, []], said);
+    assert.deepEqual(seen([by, CLOSING, J4, J6, by]), [LINE, [null]], said);
+    assert.deepEqual(seen([CLOSING, by, J4, J6, CLOSING]), [LINE, [null]], said);
+    // The other way: the deadline itself moved.
+    assert.deepEqual(seen([by, by, J4, J6]), [[[`${J4} > ${J6}`], false], []], said);
+  }
 });
 
 test("ed3-3 (R36): a day and its hour are struck together, or nothing is", () => {

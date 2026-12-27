@@ -116,11 +116,14 @@ function twoToDo(front: string, before: string): boolean {
 /** "After the inspection Colleen will send the net sheet on": the inspection only says when. */
 const onlyWhen = (front: string, word: string) => new RegExp(`\\b(?:after|before|following|once)\\s+(?:\\p{L}+\\s+){0,3}?${word}(?!\\p{L})`, "iu").test(front);
 
+/** In front of a day that only ends the time for a thing: "by", "by 5 PM on". What has to close by a day does not close on it. */
+const DEADLINE = /\b(?:by|due|until|no\s+later\s+than)\s+(?:(?:on|the\s+end\s+of|noon|midnight|\d{1,2}(?::\d\d)?(?:\s?[ap]\.?m\.?)?),?\s+)*$/i;
+
 /** shared: it is said once for this thing and for another one. apart: it is most likely of another one of the same kind. sure: nothing around it speaks against the same. */
 type Place = { start: number; end: number; about: "same" | "other" | "unsure" | "shared" | "apart"; sure: boolean };
 /** Where a text says what a correction took out of a sentence, and whether it says it of the same thing there. */
 function placesOf(text: string, before: string, c: CorrectedAway, read: string): Place[] {
-  const by = (sentence: string, at: number) => /\b(?:by|due|until|no later than)\s+(?:on\s+)?$/i.test(sentence.slice(0, at));
+  const by = (sentence: string, at: number) => DEADLINE.test(sentence.slice(0, at));
   const homes = [before, text].map(addresses);
   const elsewhere = homes[0].length > 0 && homes[1].length > 0 && !homes[0].some((a) => homes[1].some((b) => samePlace(a, b)));
   const own = whereNamed(before, c)[0];
@@ -143,7 +146,7 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
       // "The home inspection is on" beside a septic inspection that moved, and "the inspections are on" beside one of them.
       if (ofAnotherPart(before, part) || (own && differs(partAround(before, own.start, own.end), part, WHICH))) return "apart";
       if (theirs.word === `${mine.word}s`) return "shared";
-      if (own && (by(before, own.start) === by(text, p.start) || (mine.word === "closing" && theirs.word === "closing"))) return "same";
+      if (own && by(before, own.start) === by(text, p.start)) return "same";
       // "The condo inspection on" and "the condo net sheet by": one is due by a day, the other is on it, and only the condo is in both.
       return mine.word.replace(/s$/, "") === theirs.word.replace(/s$/, "") ? "unsure" : "other";
     }
