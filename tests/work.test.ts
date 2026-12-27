@@ -274,6 +274,8 @@ test("a document that cannot be opened says so, and nothing about trying again",
 test("hd2-4: a text saved in the older form of Windows keeps its letters", () => {
   const old = (text: string) => Buffer.from([...text].map((c) => (c === "’" ? 0x92 : c === "“" ? 0x93 : c === "”" ? 0x94 : c.charCodeAt(0))));
   for (const text of ["Mañana llamo al inspector Iñaki. ¿Cómo están?", "Dana: I’ll call Peña, the “good” one."]) assert.equal(textOf(old(text)), text);
+  // hd3-2
+  for (const text of ["¿Él viene, señora Peña?", "¡Órale! Mañana llamo a Iñaki.", "¡¿Qué?! dijo Peña", "¿Últimamente? ¡Ándale!", "José\u00a0Núñez viene", "«¿Él viene?» dijo Peña", "Dana: “¿Él?” she said", "El jardín lo cuida Íñigo Muñoz, y Zúñiga.", "LUCÍA IBÁÑEZ: ¿Él?"]) assert.equal(textOf(old(text)), text);
   assert.equal(textOf(Buffer.from("Mañana llamo a Iñaki, I’ll wait")), "Mañana llamo a Iñaki, I’ll wait");
   // One broken letter in a Unicode text costs that letter only. Chinese in its own older form was never read.
   assert.equal(textOf(Buffer.concat([Buffer.from("李丽：下周五"), Buffer.from([0xe5])])), "李丽：下周五\ufffd");

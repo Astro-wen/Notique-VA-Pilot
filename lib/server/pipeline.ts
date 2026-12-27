@@ -210,6 +210,12 @@ export async function docxToText(buffer: Buffer): Promise<string> {
   }
 }
 
+/** Signs of the older form of Windows that stand side by side in Spanish: "¿Él", "¡Órale", "¡¿Qué", and "José" with a fixed space behind it. */
+const SPANISH = /^[\x85\x91-\x97]*\xab?\xa0?(?:\xa1\xbf|\xbf\xa1|[\xa1\xbf])?[\x91\x93]?[\xc1\xc9\xcd\xd1\xd3\xda\xdc\xe0\xe1\xe9\xed\xf1\xf3\xfa\xfc]?[\x85\x91-\x97]*\xa0?\xbb?[\x85\x91-\x97]*$/;
+
+/** Two letters of the older form that stand side by side in a name: "Núñez", "Ibáñez", "Íñigo". */
+const SPANISH_NAME = /(?<=[a-z])[\xe1\xe9\xed\xf3\xfa]\xf1(?=[a-z])|(?<=[A-Z])[\xc1\xc9\xcd\xd3\xda]\xd1(?=[A-Z])|(?<=\b[A-Z])[\xe1\xe9\xed\xf3\xfa]\xf1(?=[a-z])|\xcd\xf1(?=(?:igo|aki)\b)/g;
+
 /** The text of a file, also of one that Windows saved as Unicode or in its older form. A PDF, or anything else that is no text, fails like a broken document. */
 export function textOf(buffer: Buffer): string {
   if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString("utf16le");
@@ -221,7 +227,7 @@ export function textOf(buffer: Buffer): string {
   } catch {
     // The older form of Windows: "Iñaki" in single bytes that stand alone, beside curly quotes at most. Two together are a letter of
     // another alphabet or a broken Unicode one, and a capital behind a small letter, "IÕll", is the older form of a Mac.
-    const other = /[^\x00-\x7f\ufffd]/.test(text) || (buffer.toString("latin1").match(/[\x80-\xff]+/g) ?? []).some((run) => !/^[\x85\x91-\x97]*[\x80\x82-\x8c\x8e\x91-\x9c\x9e-\xff]?[\x85\x91-\x97]*$/.test(run)) || /[a-z][\xc0-\xde]|[A-Z]\xd5[a-z]/.test(buffer.toString("latin1"));
+    const other = /[^\x00-\x7f\ufffd]/.test(text) || (buffer.toString("latin1").replace(SPANISH_NAME, "").match(/[\x80-\xff]+/g) ?? []).some((run) => !/^[\x85\x91-\x97]*[\x80\x82-\x8c\x8e\x91-\x9c\x9e-\xff]?[\x85\x91-\x97]*$/.test(run) && !SPANISH.test(run)) || /[a-z][\xc0-\xde]|[A-Z]\xd5[a-z]/.test(buffer.toString("latin1"));
     return other ? text : new TextDecoder("windows-1252").decode(buffer);
   }
 }
