@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asThing, namedAs, shareOf } from "@/lib/client/finished";
+import { asThing, expectedWork, namedAs, shareOf } from "@/lib/client/finished";
 import { dateTime } from "@/lib/client/format";
 
 test("c4: an email goes to the share sheet with its subject as the title, any other text as it is", () => {
@@ -36,4 +36,15 @@ test("ub-stage-ubs-2: finished work is named as the thing, not as the order to m
     ["Prepare an estimate of the closing costs", "Estimate of the closing costs"],
     ...["Write to the lender", "Prepare for the visit", "Draft", "Draft the", "Find two plumbers", "Draft and send the email", "Draft the email and book the room"].map((t) => [t, t]),
   ]) assert.equal(asThing(title), thing);
+});
+
+test("ub2j-4: the line under a question names the work that is expected", () => {
+  assert.equal(expectedWork("Prepare the net sheet for Raymond", "Expected Mon, Dec 28, 2:00 PM"), "Net sheet for Raymond expected Mon, Dec 28, 2:00 PM");
+  assert.equal(expectedWork("Draft a reply", "Was expected yesterday at 2:00 PM. For Thu, Dec 17."), "Reply was expected yesterday at 2:00 PM. For Thu, Dec 17.");
+  assert.equal(expectedWork("Draft the email to the listing agent for 41 Pine Street", "Expected today at 2:00 PM"), "Email to the listing agent for 41 Pine Street expected today at 2:00 PM");
+  // No thing to name, or a title with an amount or a day that may not hold any more.
+  assert.equal(expectedWork("Find two plumbers", "Expected today at 2:00 PM"), "Finished work expected today at 2:00 PM");
+  assert.equal(expectedWork("Prepare the net sheet at $695,000", "Expected today at 2:00 PM"), "Finished work expected today at 2:00 PM");
+  // The day of a promise says itself whose it is.
+  for (const line of ["Promised for Thu, Dec 17", "Needed by Sun, Dec 27", "Now promised for Thu, Dec 17"]) assert.equal(expectedWork("Prepare the net sheet", line), line);
 });

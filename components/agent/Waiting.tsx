@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { expectedOpen } from "@/lib/client/format";
-import { asThing } from "@/lib/client/finished";
+import { asThing, expectedWork } from "@/lib/client/finished";
 import { whoActed } from "@/lib/client/who";
 import type { ProjectListItem, WaitingRow } from "@/lib/types";
 import { RowTitle } from "../Amounts";
@@ -33,7 +33,10 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
   const say = (r: WaitingRow): [React.ReactNode, string?] =>
     r.kind === "unread" ? [`We could not read "${r.text}"`] : r.kind === "ready" ? [<>{r.no_file ? <>Done: {title(r)}</> : <>Ready: {thing(r)}</>}</>] : r.kind === "cancelled" || r.kind === "taken_back" ? [<>{who(r)} {r.kind === "cancelled" ? "cancelled" : "took back"}: {title(r)}</>] : [r.kind === "wrote" ? `${who(r)} wrote` : r.asker_left ? "A question for you" : `${who(r)} has a question`, r.text];
   // When it is expected is said here, as a request that asks stands nowhere else on home.
-  const when = (r: WaitingRow) => (r.request && expectedOpen(r.request, tz)) || undefined;
+  const when = (r: WaitingRow) => {
+    const due = r.request && expectedOpen(r.request, tz);
+    return due ? { ...due, text: expectedWork(r.request!.title, due.text) } : undefined;
+  };
   const lines: { key: string; words: [React.ReactNode, string?]; when?: { text: string; late: boolean }; go: () => void }[] = [
     ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), when: when(r), go: () => (r.kind === "note" || r.kind === "unread" ? onNotes(r.id) : onRequest(r.id)) })),
     ...(project.to_confirm ? [{ key: "confirm", words: [`${project.to_confirm} ${project.to_confirm === 1 ? "note" : "notes"} to confirm`] as [string], go: () => onNotes() }] : []),

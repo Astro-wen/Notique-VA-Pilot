@@ -1,3 +1,5 @@
+import { hasFigures } from "./figures";
+
 /** Finished work as the User takes it: what the phone's share sheet gets, and whether a file is named as its request. */
 
 /** A finished text for the share sheet. An email that begins with its subject gives it as the title, so a text message never says "Subject:". */
@@ -26,4 +28,13 @@ export function asThing(title: string): string {
   const m = /^(?:draft|write|prepare|create|put\s+together)\s+(?:the|an?)\s+(?=\S)/i.exec(title);
   if (!m || /\b(?:and|then)\s+(?:add|ask|book|call|check|confirm|create|draft|email|find|get|make|order|post|prepare|print|review|schedule|send|set|share|text|update|write)\b/i.test(title)) return title;
   return title[m[0].length].toUpperCase() + title.slice(m[0].length + 1);
+}
+
+/**
+ * The line that says when work is there, under a question about it: "Expected Monday" alone reads as the time by which the
+ * User must answer. A title with an amount or a day in it is not repeated: here nothing says whether that still holds.
+ */
+export function expectedWork(title: string, line: string): string {
+  const thing = hasFigures(title) ? title : asThing(title);
+  return line.replace(/^(?:Was expected|Expected)\b/, (word) => `${thing === title ? "Finished work" : thing} ${word.toLowerCase()}`);
 }
