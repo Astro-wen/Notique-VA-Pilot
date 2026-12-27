@@ -388,3 +388,19 @@ test("hn2-1: two at the same moment deliver once, and a file removed in that mom
   await assert.rejects(as(grace, "deliverTask", { task_id: request }), { status: 409, message: "The last file was removed. Add one and deliver again." });
   assert.equal(rows("tasks")[0].status, "in_progress");
 });
+
+test("hm2-2: of a long conversation all lines are kept or none, so Try again reads the whole of it", async () => {
+  const id = randomUUID();
+  const text = Array.from({ length: 1100 }, (_, i) => `Dana: This is line ${i + 1}.`).join("\n");
+  rows("events").push({ id, project_id: client, agent_id: ruth.id, title: "Call with Dana", source: "transcript_upload", status: "failed", error: "We could not read this conversation.", raw_text: text, audio_path: null, source_path: null, created_by: ruth.id, status_changed_at: "2026-12-20T10:00:00Z" });
+  const again = () => as(grace, "retryEvent", { event_id: id });
+  for (const skip of [0, 1]) {
+    broken = [{ table: "transcript_lines", method: "POST", skip }];
+    await again();
+    assert.ok([0, 1100].includes(rows("transcript_lines").length), `${rows("transcript_lines").length} lines`);
+  }
+  broken = [];
+  // The model is out of reach here, so it fails once more, with every line in place.
+  await again();
+  assert.deepEqual([rows("transcript_lines").length, rows("transcript_lines").at(-1)?.text], [1100, "This is line 1100."]);
+});

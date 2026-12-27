@@ -1024,9 +1024,8 @@ async function failEvent(id: string, err: unknown) {
 async function insertLines(eventId: string, lines: RawLine[]) {
   await db().from("transcript_lines").delete().eq("event_id", eventId);
   const rows = lines.map((l, idx) => ({ event_id: eventId, idx, start_ms: l.start_ms, speaker: l.speaker.slice(0, 60), text: l.text }));
-  for (let i = 0; i < rows.length; i += 500) {
-    wrote(await db().from("transcript_lines").insert(rows.slice(i, i + 500)).select("id"));
-  }
+  // All of them or none: whoever reads the conversation again takes the lines that are there for the whole of it.
+  if (rows.length) wrote(await db().from("transcript_lines").insert(rows).select("id"));
 }
 
 /** Who wrote a note down: the User or their assistant. A voice memo is the User talking alone, whoever added it. Null for a conversation. */
