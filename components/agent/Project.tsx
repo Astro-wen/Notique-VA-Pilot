@@ -424,7 +424,16 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
     for (const id of new Set([...(fixes.open ? [fixes.open] : []), ...fixes.begun])) {
       const note = notes.get(id);
       if (note?.unverified) {
+        const before = fixing.current.get(id);
         fixing.current.set(id, note);
+        // It was saved, and she had left before the answer came, or the answer was lost: the note says what is in the box now.
+        // Where it said so before too, she is only back at its words, and the box stays hers.
+        if (fixes.begun.includes(id) && fixes.same(note) && !(before && fixes.same(before))) {
+          away.delete(id);
+          fixes.stop(id);
+          if (box === id) box = null;
+          continue;
+        }
         if (away.has(id) && !box && !elsewhere) {
           fixes.start(id);
           box = id;

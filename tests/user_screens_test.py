@@ -1813,7 +1813,7 @@ def one_client(browser, session):
     S["confirm"] = []
     S["facts"] += [dict(fact(8, "people", None, "Ray", "Ray Holcomb is the inspector, 206-555-0184."), id="ray")]
     page_of = {}  # what getProject says beside the usual
-    slow, refuse, hang, held = [], [], [], []
+    slow, refuse, hang, held, slow_save = [], [], [], [], []
 
     def answer(route):
         body = json.loads(route.request.post_data or "{}")
@@ -1832,6 +1832,9 @@ def one_client(browser, session):
             data = page_of["contacts"]
         else:
             data = handle(fn, args)
+        if fn == "correctFact" and slow_save:
+            slow_save.clear()
+            return held.append(route)
         if fn == "updateProject" and "archive" in args:
             page_of["archived_at"] = NOW if args["archive"] else None
         if fn == "getProject":
@@ -2052,6 +2055,58 @@ def one_client(browser, session):
         check(f"hu-10: she {how}, and Save sends them to the assistant", last_call("answerFact") == {"fact_id": "price", "answer": "not_right", "from_statement": price, "statement": hers}, str(last_call("answerFact")))
         refuse.clear()
         page.clock.set_fixed_time(NOW)
+    # She leaves right after Save, or the answer is lost
+    kept_box = page.locator("[aria-label='Correct this note']")
+    done = "Corrected by you. VA1 has the change."
+    fixing(price, hers)
+    slow_save.append(1)
+    page.locator("main button:text-is('Save')").click()
+    page.click("button:has-text('All clients')")
+    page.wait_for_selector("[data-tour='project-list']")
+    for route in held:
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": {"ok": True}}))
+    held.clear()
+    opened()
+    page.wait_for_timeout(500)
+    check("ua3j-3: she left right after Save, and the saved note is closed and says who corrected it", kept_box.count() == 0 and hers in main() and done in main(), main())
+    page.reload()
+    page.wait_for_selector("section h3 button")
+    page.wait_for_timeout(300)
+    check("ua3j-3: also after the page is loaded anew", kept_box.count() == 0 and done in main(), main())
+    fixing(price, hers)
+    slow_save.append(1)
+    page.locator("main button:text-is('Save')").click()
+    page.wait_for_timeout(300)
+    held.pop().abort()
+    page.wait_for_selector("main [role=alert]")
+    page.clock.set_fixed_time("2026-12-14T17:11:00+00:00")
+    refresh()
+    kept_box.wait_for(state="detached")
+    check("ua3j-3: the answer was lost and the note was saved: the box closes at the next look, and no error stands beside it", done in main() and page.locator("main [role=alert]").count() == 0, main())
+    page.clock.set_fixed_time(NOW)
+    # A second note is open while the first one is found saved
+    fixing(price, hers)
+    slow_save.append(1)
+    page.locator("main button:text-is('Save')").click()
+    page.wait_for_timeout(300)
+    page.locator(f"button[aria-label='Change: {S['facts'][0]['statement']}']").click()
+    kept_box.fill("Jarvis will send it on Friday, December 18.")
+    page.click("button:has-text('All clients')")
+    page.wait_for_selector("[data-tour='project-list']")
+    held.pop().abort()
+    opened()
+    kept_box.wait_for()
+    check("ua3j-3: the box of another note stays open with its words", kept_box.count() == 1 and kept_box.input_value() == "Jarvis will send it on Friday, December 18." and done in main(), main())
+    page.click("main button:text-is('Cancel')")
+    # Back at the words of the note itself, she is still writing
+    fixing(price, hers)
+    kept_box.fill(price)
+    page.clock.set_fixed_time("2026-12-14T17:12:00+00:00")
+    refresh()
+    page.wait_for_timeout(700)
+    check("ua3j-3: a refresh closes no box she is writing in", kept_box.input_value() == price)
+    page.clock.set_fixed_time(NOW)
+    page.click("main button:text-is('Cancel')")
     promise = S["facts"][0]["statement"]
     fixing(promise, "Jarvis will send it on Friday, December 18.")
     refuse.append("correctFact")

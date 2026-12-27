@@ -14,6 +14,8 @@ import { FixNote, type Correction, type Fixes } from "./FixNote";
 const SHOW = 6;
 /** How long Undo stays next to a correction, the same as the line under an answered item. */
 const UNDO_MS = 8000;
+/** What went wrong with taking a correction back stands under this name, apart from what went wrong with saving one. */
+const undoOf = (id: string) => `undo ${id}`;
 /** The summary of a conversation, as it was written. What she put right in a note since is struck in it. Where that cannot be done, one line says that it is older. read: the day of the conversation. */
 export function Summary({ text, notes, read, className }: { text: string; notes: Fact[]; read: string; className?: string }) {
   const { parts, older } = summaryNow(text, notes, read);
@@ -131,12 +133,12 @@ export function Latest({
     if (!onCorrect || busy) return;
     window.clearTimeout(timers.current[fact.id]);
     setBusy(fact.id);
-    fail(fact.id, null);
+    fail(undoOf(fact.id), null);
     try {
       await onCorrect(fact, null);
       forget(fact.id);
     } catch (err) {
-      fail(fact.id, (err as Error).message);
+      fail(undoOf(fact.id), (err as Error).message);
       timers.current[fact.id] = window.setTimeout(() => forget(fact.id), UNDO_MS);
     } finally {
       setBusy(null);
@@ -167,6 +169,8 @@ export function Latest({
             {shown.map((f) => {
               const old = oldDay(f, changes?.get(f.id), tz);
               const parts = withOldDay(f.statement, f.statement_parts, old);
+              // Why it was not saved is over once nothing typed is left: the note says it now.
+              const told = errors[undoOf(f.id)] ?? (fixes.begun.includes(f.id) ? errors[f.id] : undefined);
               const still = fresh ? stillSays(f, facts, said, parts) : null;
               return (
               <li key={f.id} className="py-2.5">
@@ -215,6 +219,7 @@ export function Latest({
                             // One save at a time. The row being saved shows it.
                             if (busy) return;
                             fail(f.id, null);
+                            fail(undoOf(f.id), null);
                             fixes.start(f.id);
                           }}
                         >
@@ -239,9 +244,9 @@ export function Latest({
                         ) : null}
                       </p>
                     </Fold>
-                    {errors[f.id] ? (
+                    {told ? (
                       <p role="alert" className="mt-1 text-[13px] text-bad pointer-coarse:text-sm">
-                        {errors[f.id]}
+                        {told}
                       </p>
                     ) : null}
                   </>
