@@ -670,7 +670,7 @@ ${transcript}`;
   const rightDate = (text: string) => withoutWrongDate(text, eventDay, heard);
   const plain = (text: string) => onlySaid(withoutOnFile(rightDate(withoutPassing(asCalled(text)))), given, year);
   // What is done to what, without names, streets and numbers. Two are the same work by the thing, because "send" is in many promises (the verbs of saysWork).
-  const plainWords = (text: unknown) => (String(text ?? "").match(/(?<![\p{L}\p{N}])\p{Ll}{4,}/gu) ?? []).filter((w) => !/^(?:will|with|from|that|this)$/.test(w));
+  const plainWords = (text: unknown) => (String(text ?? "").match(/(?<![\p{L}\p{N}])\p{Ll}{4,}/gu) ?? []).filter((w) => !/^(?:will|with|from|that|this|then|them|before|after|about)$/.test(w));
   const things = (words: string[]) => words.filter((w) => !/^(?:write|send|draft|prepare|email|call|find|look|book|order)$/.test(w));
   // One that names no thing in plain words, "Walter will email Teri", is told by its verb as before.
   const sameWork = (a: string[], b: string[]) => (things(a).length && things(b).length ? things(a).some((w) => things(b).includes(w)) : a.some((w) => b.includes(w)));
