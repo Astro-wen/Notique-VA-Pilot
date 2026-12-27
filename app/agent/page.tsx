@@ -16,7 +16,7 @@ import { AgentProject } from "@/components/agent/Project";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { zoneToAsk } from "@/components/agent/ZoneCard";
 import { Coach, userWelcome } from "@/components/Coach";
-import { Button, ErrorNote, Field, Input, Logo, Modal, Spinner, composing, useLoad, useToast } from "@/components/ui";
+import { Button, ErrorNote, Field, Input, Logo, Modal, Spinner, composing, onOwnEntry, useLoad, useToast } from "@/components/ui";
 
 function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (p: Pick<Project, "id">) => void }) {
   const [name, setName] = useState("");
@@ -98,7 +98,8 @@ function AgentApp() {
   const [deleted, setDeleted] = useState<string | null>(null);
   const projectId = address === deleted ? null : address;
   useEffect(() => {
-    if (address && address === deleted) router.replace("/agent");
+    // The window that deleted it left its entry on top.
+    if (address && address === deleted) onOwnEntry(() => router.replace("/agent"));
   }, [address, deleted, router]);
   // Clients moved to past clients or back on this visit, and which of those moves the server has.
   const [moves, setMoves] = useState<Move[]>([]);

@@ -685,6 +685,12 @@ def main():
         page.wait_for_selector("[data-modal] textarea")
         check("Words not sent yet are still in the box", page.input_value("[data-modal] textarea") == "Call after 3 PM, please")
         page.click("[data-modal] button[aria-label='Close']")
+        page.wait_for_selector("[data-modal]", state="detached")
+        page.click("button:text-is('New request')")
+        page.wait_for_selector("[data-modal]")
+        page.go_back()
+        page.wait_for_selector("[data-modal]", state="detached")
+        check("uc3j-2: Back closes a window nobody typed in and stays with the client", "project=" in page.url and page.locator("[role=tab]").count() > 0, page.url)
 
         # A conversation on the wrong client
         page.click("[role=tab]:has-text('Conversations')")
@@ -1460,6 +1466,21 @@ def her_requests(browser, session):
         r.fulfill(status=200, content_type="application/json", body="{}")
     page.wait_for_selector("text=Keep this screen open until it finishes.", state="detached")
     check("hu2-04: and then it is on the request", (last_call("addFile") or {}).get("name") == "leak.png" and "did not go through" not in page.inner_text("body"), str(last_call("addFile")))
+
+    # hu3-01: a photo added to the open request, the card closed, and then the upload fails
+    page.route("**/storage/v1/**", hold)
+    held.clear()
+    page.set_input_files("[data-modal] input[type=file]", {"name": "roof.png", "mimeType": "image/png", "buffer": b"photo"})
+    page.wait_for_timeout(600)
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_selector("[data-modal]", state="detached")
+    for r in held:
+        r.abort("connectionreset")
+    page.wait_for_selector(".toast:has-text('\"roof.png\" did not go through.')")
+    page.wait_for_selector("main button:has-text('\"roof.png\" did not go through.')")
+    check("hu3-01: a photo that fails after the request was closed is told, and stands on its row", True)
+    page.unroute("**/storage/v1/**", hold)
+    page.evaluate("localStorage.removeItem('notique.request.added')")
 
     # hu2-03: an edit of one request is not the end of the words kept for another. The day is sent only when the User changed it.
     sign = dict(task(5, "received", "in_app", "Order the sign"), needed_by="2027-01-07", is_request=True)
