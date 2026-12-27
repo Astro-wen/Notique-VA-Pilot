@@ -19,18 +19,20 @@ import { notesIn, openGaps, openNotes, workName, type FirstNotes } from "./words
 
 /* What the VA typed is also kept in this browser until the server has it, so a dropped connection,
    a reload or a closed tab loses nothing. `stamp` names the written draft the edits belong to,
-   `base` the state of it that they were typed over. */
+   `base` the state of it that they were typed over. `sent`: the server had these words, and the VA asked for a new
+   draft in their place. They are only there to be brought back once that draft has come. */
 const keepKey = (taskId: string) => `notique.draft.${taskId}`;
 interface KeptDraft {
   stamp: string;
   body: string;
   base?: string | null;
+  sent?: boolean;
 }
 function readKept(taskId: string): KeptDraft | null {
   try {
     const raw = window.localStorage.getItem(keepKey(taskId));
-    const kept = raw ? (JSON.parse(raw) as { stamp?: unknown; body?: unknown; base?: unknown }) : null;
-    return kept && typeof kept.stamp === "string" && typeof kept.body === "string" ? { stamp: kept.stamp, body: kept.body, base: typeof kept.base === "string" ? kept.base : null } : null;
+    const kept = raw ? (JSON.parse(raw) as { stamp?: unknown; body?: unknown; base?: unknown; sent?: unknown }) : null;
+    return kept && typeof kept.stamp === "string" && typeof kept.body === "string" ? { stamp: kept.stamp, body: kept.body, base: typeof kept.base === "string" ? kept.base : null, sent: kept.sent === true } : null;
   } catch {
     return null;
   }
@@ -140,6 +142,16 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
   const pending = useRef<{ taskId: string; body: string } | null>(null);
   const timer = useRef<number | null>(null);
   const saving = useRef(false);
+  /** The new draft that was asked for and has not come yet: the words it takes the place of, and the draft they belong to. */
+  const awaited = useRef<{ stamp: string | null; body: string | null } | null>(null);
+  /** The panel is on the screen. */
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const box = useRef<HTMLDivElement>(null);
   const hasBody = !!draft?.body;
   // No draft could be written and the box started empty. This holds while the VA writes it by hand,
@@ -230,7 +242,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
         if (warned.current) void onChanged();
         const now = answer.saved_file;
         if (now && !now.newer_draft && job.body.trim()) setFile((f) => (f?.id === now.id && f.text === null ? { ...f, text: job.body } : f));
-        if (readKept(job.taskId)?.body === job.body) keep(job.taskId, null);
+        if (!awaited.current && readKept(job.taskId)?.body === job.body) keep(job.taskId, null);
         setNotYours(false);
         if (!pending.current) setSaveState("saved");
       } catch (err) {
@@ -264,6 +276,27 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
     const body = draft.body ?? "";
     const other = draft.changed_by ? { by: draft.changed_by, body, version } : null;
     if (base.current !== null) {
+      // Asked for here, in another tab, or before the VA left this ticket and came back.
+      const stored = readKept(taskId);
+      const asked = awaited.current ?? (stored?.sent ? stored : null);
+      if (asked && asked.stamp !== draft.updated_at && Date.parse(version) > Date.parse(base.current)) {
+        awaited.current = null;
+        if (draft.status === "ready" && !(other && typed.current)) {
+          // The new draft came without its answer. It takes the place of the words here, as it does with one.
+          take(body, version, !!draft.edited_at);
+          setProblem(null);
+          setInstructions("");
+          setRewrite(false);
+          const back = asked.body ? asked : stored?.sent ? stored : null;
+          if (back?.body && back.body !== body) {
+            setReplaced(back.body);
+            if (back.stamp) keep(taskId, { stamp: back.stamp, body: back.body, sent: true });
+          }
+          return;
+        }
+        // It could not be written, so the words were never replaced.
+        if (stored?.sent && stored.body === body) keep(taskId, null);
+      }
       const kept = readKept(taskId);
       if (Date.parse(version) > Date.parse(base.current)) {
         // Newer than what stands here. A box nobody typed in takes it, and so does one that says the same.
@@ -278,12 +311,14 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
         }
       }
       // Writing again failed, or the VA changed it in another tab: the text here is still the VA's own, and the kept copy follows.
-      if (kept) keep(taskId, { stamp: draft.updated_at, body: textRef.current, base: base.current });
+      if (kept && !kept.sent) keep(taskId, { stamp: draft.updated_at, body: textRef.current, base: base.current });
       return;
     }
     base.current = version;
     const kept = readKept(taskId);
-    if (kept && other && kept.stamp === draft.updated_at && kept.body !== body && !(kept.base && Date.parse(kept.base) >= Date.parse(version))) {
+    // The new draft has not come yet, or never will. The words are the ones that stand here.
+    const early = !!kept?.sent && kept.stamp === draft.updated_at;
+    if (kept && !early && other && kept.stamp === draft.updated_at && kept.body !== body && !(kept.base && Date.parse(kept.base) >= Date.parse(version))) {
       // Typed earlier and never saved, and somebody else changed the draft since.
       setText(kept.body);
       textRef.current = kept.body;
@@ -293,7 +328,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
       pending.current = { taskId, body: kept.body };
       return ask(other);
     }
-    if (kept && kept.stamp === draft.updated_at && kept.body !== (draft.body ?? "")) {
+    if (kept && !early && kept.stamp === draft.updated_at && kept.body !== (draft.body ?? "")) {
       // Typed earlier and never reached the server. It comes back as it was left, and is saved now.
       setText(kept.body);
       dirty.current = true;
@@ -303,7 +338,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
     }
     // Typed against an earlier draft and never saved, and the draft was written again since. It is offered back, not dropped.
     if (kept && kept.stamp !== draft.updated_at && kept.body.trim() && kept.body !== (draft.body ?? "")) setReplaced(kept.body);
-    else if (kept) keep(taskId, null);
+    else if (kept && !early) keep(taskId, null);
     setText(draft.body ?? "");
     // Edits saved earlier, even in another visit, count as the VA's work: writing again must say so first.
     if (draft.edited_at) dirty.current = true;
@@ -392,6 +427,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
   function edit(next: string) {
     dirty.current = true;
     typed.current = true;
+    // The VA goes on with these words. A draft that still comes does not take their place.
+    awaited.current = null;
     setText(next);
     setProblem(null);
     pending.current = { taskId, body: next };
@@ -409,7 +446,14 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
       // What was typed reaches the server first, so the server never holds the older of two copies.
       await flush.current();
       if (asking.current) return;
+      awaited.current = { stamp: stampRef.current, body: mine };
+      // Kept on the device as well: the answer can be lost, or the page left before it comes. Words that did not reach the server are kept there already.
+      if (mine && stampRef.current && !pending.current && !saving.current) keep(taskId, { stamp: stampRef.current, body: mine, base: base.current, sent: true });
       const next = await rpc<TaskDraft | null>("redraftTask", { task_id: taskId, instructions, base: base.current });
+      // Whoever comes back to this ticket is offered the kept words.
+      if (!here.current) return void (await onChanged());
+      awaited.current = null;
+      if (next?.status !== "ready" && mine && readKept(taskId)?.sent) keep(taskId, null);
       setRewriteFailed(next?.status === "failed");
       if (next?.status === "ready") {
         // The new draft takes the place of what was in the box. The earlier words can be brought back.
@@ -419,9 +463,10 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
         dirty.current = false;
         typed.current = false;
         base.current = next.updated_at;
-        keep(taskId, null);
+        if (mine || replaced === null) keep(taskId, null);
         setText(next.body ?? "");
-        setReplaced(mine);
+        // Written again without a word of the VA in between: the words from before are still the ones to bring back.
+        setReplaced(mine ?? replaced);
         setInstructions("");
         setRewrite(false);
         setSaveState("idle");
@@ -430,8 +475,16 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
       await onChanged();
     } catch (err) {
       setProblem({ at: "redraft", message: (err as Error).message });
+      const { status = 0 } = err as { status?: number };
+      if (status >= 400 && status < 500) {
+        // Turned down, so nothing was replaced.
+        awaited.current = null;
+        if (here.current && mine && readKept(taskId)?.sent) keep(taskId, null);
+      }
+      // Only the answer may be lost: then the server holds another text by now, or soon.
+      else setSaveState((now) => (now === "saved" ? "idle" : now));
       // Somebody else changed it a moment ago: the box shows their words.
-      if ((err as { status?: number }).status === 409) void onChanged();
+      if (status === 409 || status === 0 || status >= 500) void onChanged();
     } finally {
       setBusy(null);
     }
@@ -670,7 +723,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
           {adminOnly ?? "The draft could not be written. Try again."}
         </p>
       ) : null}
-      {problem ? (
+      {problem && !writing ? (
         <p role="alert" className="mt-2 text-[13px] text-bad">
           {problem.message}
         </p>
