@@ -662,7 +662,8 @@ ${transcript}`;
   // The numbers of the lines are no days that somebody said.
   const heard = given.replace(transcript, () => input.lines.map((l) => l.text).join("\n"));
   // "Next Friday" where the talk has just ruled this Friday out: that is one day, and nobody has to be asked.
-  const later = laterDays(input.lines.map((l) => l.text), eventDay);
+  const later = laterDays(input.lines.map((l) => l.text), eventDay, input.lines.map((l) => l.speaker));
+  const withDays = [...rawFacts.filter((f) => f.section !== "questions").map((f) => later.write(String(f.statement ?? ""), Array.isArray(f.lines) ? f.lines.map((n) => Number(n) - 1) : [])), later.write(String(raw?.summary ?? ""))];
   let answered = false;
   // Who sets a condition is not certain where the talk only says "they", also when another line names somebody.
   const guessedParty = onlyThey(input.lines.map((l) => l.text), `${input.agentFullName ?? ""} ${input.agentName ?? ""} ${input.project.client_name}`);
@@ -685,7 +686,7 @@ ${transcript}`;
       .filter((n) => Number.isInteger(n) && n >= 0 && n < input.lines.length);
     const unique = Array.from(new Set(lineIdx)).slice(0, 4);
     if (unique.length === 0) continue;
-    if (section === "questions" && later.answered(found, unique)) {
+    if (section === "questions" && later.answered(found, unique, withDays)) {
       answered = true;
       continue;
     }
@@ -717,7 +718,7 @@ ${transcript}`;
     const changed = f.change_type === "changed";
     const asked = allowTask && st && typeof st.title === "string" && st.title.trim() ? { title: plain(withoutAmount(withoutWeekday(st.title), String(st.description ?? ""))), description: plain(withoutSource(String(st.description ?? "").trim())) } : null;
     const work = `${asked?.title}. ${asked?.description}`;
-    const task = asked && { title: herName(asked.title, input.agentName, work), description: later.write(herName(asked.description, input.agentName, work), unique) };
+    const task = asked && { title: later.write(herName(asked.title, input.agentName, work), unique), description: later.write(herName(asked.description, input.agentName, work), unique) };
     const wrote = asked ? `${st?.title}. ${st?.description ?? ""}` : "";
     // A day or an amount that is certainly not as it was said, or a figure in the work that nobody said: the VA looks at the note closely.
     const doubt = found !== dated || daysInDoubt(statement, eventDay, date) || (!!task && daysInDoubt(work, eventDay, date)) || workedOut(statement, given) || (!!task && stillUnsaid(work, given, year).length > 0);

@@ -128,11 +128,52 @@ test("ec2-2, va12s-1: a talk that rules this Friday out right before means the l
   // Said on a Friday, "this Friday" can be the day itself.
   assert.equal(write(["Not this Friday. Next Friday at one?"], undefined, "2026-12-25"), "Helen will show the house next Friday at one.");
   const day = ["Not this Friday, that's New Year's Day. Next Friday at one?"];
-  for (const [text, want] of [["The buyers have until next Friday at noon.", "The buyers have until Friday, January 8 at noon."], ["Next Friday at one, Helen shows it.", "On Friday, January 8 at one, Helen shows it."], ["Comps by Tuesday, December 29. The photos are set for next Friday.", "Comps by Tuesday, December 29. The photos are set for Friday, January 8."], ["Helen will bring keys to next Friday's showing.", ""], ["It is next Friday, January 8.", ""], ["This Friday or next Friday.", ""], ["Ida visits next weekend.", ""], ["Dale paints next Wednesday.", ""]]) assert.equal(write(day, text), want || text);
+  for (const [text, want] of [["The buyers have until next Friday at noon.", "The buyers have until Friday, January 8 at noon."], ["Next Friday at one, Helen shows it.", "Friday, January 8 at one, Helen shows it."], ["Comps by Tuesday, December 29. The photos are set for next Friday.", "Comps by Tuesday, December 29. The photos are set for Friday, January 8."], ["Helen will bring keys to next Friday's showing.", ""], ["It is next Friday, January 8.", ""], ["This Friday or next Friday.", ""], ["Ida visits next weekend.", ""], ["Dale paints next Wednesday.", ""]]) assert.equal(write(day, text), want || text);
   // One of two lines that say it is not certain, so a note about both is not either.
   const both = [day[0], "a", "b", "c", "My sister comes next Friday."];
   assert.deepEqual([write(both, undefined, undefined, [0]), write(both, undefined, undefined, [0, 4]), laterDays(both, "2026-12-26").write("Next Friday.")], [LATER, "Helen will show the house next Friday at one.", "Next Friday."]);
   assert.equal(laterDays(["Hello."], "2026-12-26").write("Next Friday."), "Next Friday.");
+});
+
+test("ec2-2: the later day stands in the sentence as a person writes it", () => {
+  const { write } = laterDays(["Not this Friday, that's New Year's Day. Next Friday at one?"], "2026-12-26");
+  for (const [text, want] of [
+    ["Nadia wants next Friday at one.", "Nadia wants Friday, January 8 at one."],
+    ["Next Friday is the deadline for the offer.", "Friday, January 8 is the deadline for the offer."],
+    ["Nadia's next Friday showing is at one.", "Nadia's Friday, January 8 showing is at one."],
+    ["The showing was moved to next Friday at one.", "The showing was moved to Friday, January 8 at one."],
+    ["Nadia is free Thursday and next Friday.", "Nadia is free Thursday and Friday, January 8."],
+    ["Next Friday Helen will show the house.", "On Friday, January 8 Helen will show the house."],
+    ["Helen will take the photos next Friday morning.", "Helen will take the photos on Friday, January 8 in the morning."],
+    ["Helen will offer Nadia next Friday.", "Helen will offer Nadia Friday, January 8."],
+    ["Helen will send the list Nadia wants next Friday.", "Helen will send the list Nadia wants Friday, January 8."],
+  ]) assert.equal(write(text, [0]), want);
+});
+
+test("ec2-2: the day is open where the talk takes it back or is of several days, and another question stays", () => {
+  const OUT = "Not this Friday, that's New Year's Day. Next Friday at one?";
+  const D = "2026-12-26";
+  const NOTE = "Helen will show the house next Friday at one.";
+  const WHICH = "Which Friday is meant by next Friday?";
+  for (const back of ["Actually, Friday works after all.", "Sorry, I do have time on New Year's Day. Let's do that one.", "Hm, I would rather do the first one.", "Hm, the first.", "I can do the 1st.", "Friday is fine too.", "Can we do 1/1?", "那就第一个吧"]) {
+    for (const lines of [[OUT, back, "Great."], [OUT, "Fine.", "And the roof?", "It is new.", back]]) {
+      const later = laterDays(lines, D);
+      assert.equal(later.write(NOTE, [0]), NOTE, back);
+      assert.equal(later.answered(WHICH, [0], [NOTE]), false, back);
+    }
+  }
+  for (const more of ["Great, see you then.", "Happy New Year!", "The first offer was low.", "See you Friday the 8th.", "We close on January 29."]) assert.notEqual(laterDays([OUT, more], D).write(NOTE, [0]), NOTE, more);
+  // A chat pasted later: its days are not counted from today.
+  for (const lines of [[`[12/21/26, 2:30:11 PM] Nadia: ${OUT}`, "[12/26/26, 9:00:11 AM] Nadia: Hello."], [`21/12/2026, 14:30 - Nadia: ${OUT}`], [`2026-12-21 14:30 Nadia: ${OUT}`], ["Date: December 21, 2026", OUT], ["Yesterday 2:30 PM", OUT]]) assert.equal(laterDays(lines, D).write(NOTE), NOTE, lines[0]);
+  assert.equal(laterDays([OUT], D, ["Nadia, Mon Dec 21"]).write(NOTE), NOTE);
+  assert.notEqual(laterDays([`[12/26/26, 2:30:11 PM] Nadia: ${OUT}`], D).write(NOTE), NOTE);
+
+  const later = laterDays(["The lender needs my papers by Friday.", "Which Friday?", "I will ask them.", OUT], D);
+  const told = [later.write(NOTE, [3])];
+  assert.equal(later.answered(WHICH, [3], told), true);
+  for (const cited of [[0], [0, 3]]) assert.equal(later.answered("Which Friday does the lender need the papers, January 1 or January 8?", cited, told), false);
+  // The day has to be told somewhere, and nowhere left open.
+  assert.deepEqual([later.answered(WHICH, [3], ["Helen will call."]), later.answered(WHICH, [3], [...told, "The next Friday is fine."])], [false, false]);
 });
 
 test("ec2-2: then nobody is asked, and the note, its work and the summary carry the day", async () => {
