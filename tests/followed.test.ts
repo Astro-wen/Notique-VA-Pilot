@@ -7569,27 +7569,54 @@ stillDay("es-es-2: work that was taken back stands on home until the User has op
   assert.deepEqual(await kinds(), []);
 });
 
-stillDay("hn2-4: that the work was taken back is said also when an older message was never opened", async () => {
+stillDay("hn2-4: that the work was taken back is said also when an older message was never opened, and what the VA wrote since the reopening stays", async () => {
   const task = await user("createTask", { project_id: PROJECT, title: "Make a flyer" });
   const row = tables.tasks.find((t) => t.id === task.id) as Row;
   const tick = () => { clock += 60000; mock.timers.setTime(clock); };
   const home = async () => (await onHome()).filter((w) => w.id === task.id).map((w) => w.kind);
-  tick();
-  await va("sendTaskMessage", { task_id: task.id, body: "I start on this now." });
+  const wrote = async () => ((await user("getProject", { project_id: PROJECT })).tasks as Row[]).find((t) => t.id === task.id)?.wrote ?? null;
+  const say = async (body: string) => { tick(); await va("sendTaskMessage", { task_id: task.id, body }); };
+  const deliver = async () => {
+    tick();
+    const file = { id: randomUUID(), project_id: PROJECT, task_id: task.id, kind: "deliverable", status: "draft", name: "Flyer.pdf", path: null, url: "https://example.com", uploaded_by: VA.id, uploaded_role: "va", created_at: new Date(clock).toISOString() };
+    tables.files.push(file);
+    if (row.status === "received") row.status = "in_progress";
+    await va("deliverTask", { task_id: task.id });
+    return file.id;
+  };
+  const reopen = async () => { tick(); await va("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" }); };
+  const remove = async (id: string) => { tick(); await va("deleteFile", { file_id: id }); };
+  await say("I start on this now.");
   assert.deepEqual(await home(), ["wrote"]);
-  const file = { id: randomUUID(), project_id: PROJECT, task_id: task.id, kind: "deliverable", status: "delivered", name: "Flyer.pdf", path: null, url: "https://example.com", uploaded_by: VA.id, uploaded_role: "va", created_at: new Date(clock).toISOString() };
-  tables.files.push(file);
-  row.status = "in_progress";
-  tick();
-  await va("deleteFile", { file_id: file.id });
-  assert.deepEqual(await home(), ["taken_back"]);
+  const first = await deliver();
+  await reopen();
+  await remove(first);
+  assert.deepEqual([await home(), await wrote()], [["taken_back"], null]);
   // Words written after it are the newer thing, and opening it ends both.
-  tick();
-  await va("sendTaskMessage", { task_id: task.id, body: "The new one comes today." });
+  await say("The new one comes today.");
   assert.deepEqual(await home(), ["wrote"]);
   tick();
   await user("getTask", { task_id: task.id });
   assert.deepEqual(await home(), []);
+  // A question asked after the reopening is not lost when the old file goes after it.
+  const second = await deliver();
+  await reopen();
+  await say("Which photo do you want on it?");
+  const mark = await wrote();
+  assert.ok(mark);
+  await remove(second);
+  assert.deepEqual([await home(), await wrote()], [["wrote"], mark]);
+  // Cancelled and opened again since: the question is still what she has not read.
+  tick();
+  await va("cancelTask", { task_id: task.id, reason: "Sent to the printer." });
+  tick();
+  await va("reopenTask", { task_id: task.id });
+  assert.deepEqual(await home(), ["wrote"]);
+  // Delivered, opened again and taken back once more: now that is the newer thing.
+  const third = await deliver();
+  await reopen();
+  await remove(third);
+  assert.deepEqual(await home(), ["taken_back"]);
 });
 
 test("eu-F4: a file of hers that nobody can read waits on home until it is added again or removed", async () => {
