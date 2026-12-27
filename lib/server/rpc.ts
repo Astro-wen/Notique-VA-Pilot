@@ -1255,7 +1255,10 @@ async function putBefore(event: { occurred_at: string }, zone: string, id: strin
         if (done.length === 0) throw new Error("the later note was changed meanwhile");
       });
     }
-    const [by] = await newerAccepted([{ id }]);
+    // By the time it was submitted, not by its state: another older note may have it open for its own write just now.
+    const after = ((await laterNotes([id])).get(id) ?? []).filter((x) => ["approved", "edited"].includes(x.verdict));
+    const submitted = await inParts(after.map((x) => x.event_id), 100, async (part) => q(await db().from("events").select("id").in("id", part).not("submitted_at", "is", null)) as { id: string }[]);
+    const by = after.find((x) => submitted.some((e) => e.id === x.event_id));
     if (!by) return;
     wrote(await db().from("facts").update({ resolved_at: new Date().toISOString() }).eq("id", id).select("id"));
     await audit(null, CLOSES, "fact", by.id, { resolved: [id] });
@@ -2014,8 +2017,8 @@ async function takeSubmitBack(event: { id: string; project_id: string }, said: s
   const answered = await closedByAnswers(event.id);
   restore = Array.from(new Set([...restore, ...answered.resolved]));
   if (restore.length) {
-    // Leave a fact resolved when another submitted conversation also replaced it.
-    const others = await inParts(restore, 100, async (part) => q(await db().from("facts").select("id,supersedes_id,event_id").in("supersedes_id", part).neq("event_id", event.id).in("verdict", ["approved", "edited"])) as { id: string; supersedes_id: string; event_id: string }[]);
+    // Leave a fact resolved when another submitted conversation also replaced it, or replaced the note of this one that did.
+    const others = [...(await laterNotes(restore))].flatMap(([old, notes]) => notes.filter((n) => n.event_id !== event.id && ["approved", "edited"].includes(n.verdict)).map((n) => ({ ...n, supersedes_id: old })));
     const otherEvents = (await inParts(Array.from(new Set(others.map((o) => o.event_id))), 100, async (part) => q(await db().from("events").select("id").in("id", part).eq("status", "submitted")) as { id: string }[])).map((e) => e.id);
     const kept = others.filter((o) => otherEvents.includes(o.event_id));
     const keep = new Set(kept.map((o) => o.supersedes_id));

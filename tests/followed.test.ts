@@ -1421,6 +1421,22 @@ test("hm3-1: an older conversation takes its place between the two it lies betwe
   assert.deepEqual([await readsNow(), !!factOf(first).resolved_at], [["Connie's budget is $550,000."], true]);
 });
 
+test("hm3-1: the middle one of three that is opened again brings the first one not back beside the last", async () => {
+  const first = await add(user, "First", "text_upload", [budget("$480,000")], [], TALK, DEC10);
+  await submit(first);
+  const middle = await add(user, "Middle", "text_upload", [budget("$500,000", factOf(first), "$480,000")], [], TALK, DEC21);
+  await submit(middle);
+  const last = await add(user, "Last", "text_upload", [budget("$550,000", factOf(middle), "$500,000")], [], TALK, DEC26);
+  await submit(last);
+  await va("reopenEvent", { event_id: middle });
+  assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
+  await va("submitEvent", { event_id: middle, checks: CHECKS });
+  assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
+  await va("deleteEvent", { event_id: last });
+  await va("deleteEvent", { event_id: middle });
+  assert.deepEqual(await readsNow(), ["Connie's budget is $480,000."]);
+});
+
 test("hm3-1: a conversation of a later day, and one of the same day that is added later, replace as before", async () => {
   for (const [one, two] of [[DEC21, DEC26], [DEC26, "2026-12-26T07:00:00-07:00"]]) {
     Object.assign(tables, { events: [], facts: [], audit_log: [], transcript_lines: [] });
