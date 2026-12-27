@@ -1,7 +1,7 @@
 /* Words typed into New request are kept on the device until they are sent, so a reload, an ended session or a
    slip of the finger does not lose them. Chosen files cannot be kept that way. */
 
-import type { Try } from "./tries";
+import { sameTry, type Try } from "./tries";
 
 const KEY = "notique.request.draft";
 const KEEP_MS = 3 * 24 * 3600 * 1000;
@@ -54,6 +54,12 @@ export function writeRequestDraft(scope: string, draft: Omit<RequestDraft, "at" 
 
 /** What tells one request from another: its words, client and day. The files are not part of it, or the same words without the photo that could not be kept would be a second request. */
 export const tryOf = ({ pid, title, description, needed, hour }: Pick<RequestDraft, "pid" | "title" | "description" | "needed" | "hour">) => ({ pid, title, description, needed, hour });
+
+/** That try has arrived: its words go, unless others were typed in their place since. */
+export function dropSent(scope: string, sent: Try) {
+  const kept = readRequestDraft(scope);
+  if (kept && sameTry(kept.tried, tryOf(kept)).id === sent.id) writeRequestDraft(scope, null);
+}
 
 /** The most the name of a request holds, as the server cuts it. */
 export const TITLE_MAX = 140;

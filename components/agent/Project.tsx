@@ -1031,9 +1031,10 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
         start={newTask ?? undefined}
         details={asking ? askFor(asking).details : undefined}
         update={update}
-        onSaved={(t) => {
+        onSaved={(t, later) => {
           if (asking) unsaved.drop(asking);
           reload(true);
+          if (later) return;
           setTab("tasks");
           setTaskId(t.id);
         }}

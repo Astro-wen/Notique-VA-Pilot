@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { TITLE_MAX, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
+import { TITLE_MAX, dropSent, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { sameTry } from "@/lib/client/tries";
 
 const kept = new Map<string, string>();
@@ -111,4 +111,18 @@ test("hu3-06, rb3-1: after a lost answer the same words are the same request, wi
   const back = readRequestDraft("u1:p1")!;
   assert.equal(sameTry(back.tried, tryOf(back)).id, tried.id);
   for (const other of [{ title: "Order two signs" }, { pid: "p2" }, { needed: "2026-12-31" }, { hour: "" }, { description: "" }]) assert.notEqual(sameTry(back.tried, tryOf({ ...back, ...other })).id, tried.id);
+});
+
+test("hu3-07: an answer that comes late takes only the words it is about", () => {
+  const tried = sameTry(null, tryOf(typed));
+  writeRequestDraft("u1:p1", { ...typed, tried });
+  writeRequestDraft("u1:", { ...typed, tried: sameTry(null, tryOf(typed)) });
+  dropSent("u1:p1", tried);
+  assert.equal(readRequestDraft("u1:p1"), null);
+  assert.equal(readRequestDraft("u1:")?.title, typed.title);
+  // Typed since, in the same form: the last try is still the old one.
+  writeRequestDraft("u1:p1", { ...typed, title: "Ask the city about the permit", tried });
+  dropSent("u1:p1", tried);
+  assert.equal(readRequestDraft("u1:p1")?.title, "Ask the city about the permit");
+  dropSent("u2:", tried);
 });

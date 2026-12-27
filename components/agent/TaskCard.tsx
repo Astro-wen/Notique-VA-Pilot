@@ -6,7 +6,7 @@ import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, c
 import { backLine, dayGone, notStartedBack, whatComes, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
-import { DETAILS_MAX, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
+import { DETAILS_MAX, dropSent, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { addToRequest, fileMark, filesLeft, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
 import { useKeepOpen } from "@/lib/client/keepOpen";
@@ -35,7 +35,7 @@ const TOO_LONG = "This is too long. Put the rest in a file or a message.";
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
 
-export function TaskFormDialog({ open, onClose, projectId, task, start, details: startDetails = "", update, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; /** What its details say then. */ details?: string; /** On a client's page: the words that ask for an update, offered while nothing is typed. */ update?: string; onSaved: (task: Task) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
+export function TaskFormDialog({ open, onClose, projectId, task, start, details: startDetails = "", update, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; /** What its details say then. */ details?: string; /** On a client's page: the words that ask for an update, offered while nothing is typed. */ update?: string; /** `later`: the form was closed before the answer came and stands open again with other words, so it stays. */ onSaved: (task: Task, later?: boolean) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
   const toast = useToast();
   const { me } = useSession();
   const assistant = firstName(me?.assistant);
@@ -85,9 +85,15 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   const keeps = task || files.length ? undefined : true;
   // On the way in, the fields still hold what stood there the last time the dialog was open. They are set before the dialog is drawn, so the old words never show.
   const opening = useRef(false);
+  // An answer can come when the form was closed since, or opened again for something else.
+  const openings = useRef(0);
+  const shown = useRef(open);
   useLayoutEffect(() => {
+    shown.current = open;
     if (!open) return;
     opening.current = true;
+    openings.current += 1;
+    setBusy(false);
     setFiles([]);
     setFileProblem(null);
     setMade(null);
@@ -112,8 +118,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     const draft = found && start && found.title === start && !found.description.trim() && !found.needed ? null : found;
     tried.current = draft?.tried ?? null;
     // The words came back and the photo that went with them could not.
-    const gone = draft?.tried ? (readFilesLeft(user, draft.tried.id)?.left ?? []) : [];
-    if (gone.length) setFileProblem(gone.length === 1 ? `Choose "${gone[0].name}" again.` : `Choose the ${gone.length} files again.`);
+    const photos = draft?.tried ? (readFilesLeft(user, draft.tried.id)?.left ?? []) : [];
+    if (photos.length) setFileProblem(photos.length === 1 ? `Choose "${photos[0].name}" again.` : `Choose the ${photos.length} files again.`);
     setRestored(!!draft);
     if (draft) {
       if (projects && (draft.pid === NONE || clients.some((c) => c.id === draft.pid))) setPid(draft.pid);
@@ -221,6 +227,18 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     };
     setMissing(gaps);
     if (Object.values(gaps).some(Boolean)) return;
+    const mine = openings.current;
+    const asked = next ? { id: next.id, project_id: pid, title: name, description: text, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) } : null;
+    const create = () => rpc<Task>("createTask", asked!, { limitMs: SEND_MS });
+    /** It arrived, and what the form shows now is not about it. */
+    const late = (saved: Task) => {
+      if (next) dropSent(scope, next);
+      onSaved(saved, true);
+    };
+    const notSent = () => {
+      const start = name.length > 60 ? `${name.slice(0, 60).trimEnd()}...` : name;
+      toast(`Not sent: "${start}"`, { tone: "error", action: { label: "Try again", run: () => void create().then((saved) => { late(saved); toast("Sent."); }, notSent) } });
+    };
     setFailed(null);
     setBusy(true);
     if (next) {
@@ -230,18 +248,21 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       if (files.length) keepFilesLeft(user, tried.current.id, filesLeft(files, sent.current));
     }
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title: name, ...(theirs ? {} : { description: text }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { id: tried.current?.id, project_id: pid, title: name, description: text, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) }, { limitMs: SEND_MS });
-      dropDraft();
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title: name, ...(theirs ? {} : { description: text }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await create();
       // Sent again without the photo, nothing of it is missing any more.
       if (next && (next.id !== saved.id || !files.length)) keepFilesLeft(user, next.id, null);
+      if (mine !== openings.current) return late(saved);
+      if (next) dropSent(scope, next);
       if (!task && files.length) return await sendFiles(saved);
       finish(saved);
     } catch (err) {
+      // Closed since, nobody would read it in the form.
+      if (mine !== openings.current || !shown.current) return task ? toast(`Not saved. ${(err as Error).message}`, { tone: "error" }) : notSent();
       // Someone else moved the request on while this was open. Keep what was typed and offer the next best path.
       if (task && (err as { status?: number }).status === 409) setLocked((err as Error).message);
       else setFailed((err as Error).message);
     } finally {
-      setBusy(false);
+      if (mine === openings.current) setBusy(false);
     }
   }
   // Said, never in the way: she may still choose that day, and do it herself.
