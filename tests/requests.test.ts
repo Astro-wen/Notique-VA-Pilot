@@ -174,7 +174,7 @@ test("the form says that the request went and which file did not", () => {
 const { hourChanged, hourSaid, withHour } = await import("@/lib/server/hour");
 const { firstOpened } = await import("@/lib/server/opened");
 const { NEEDED_BY, dayKinds, daysSet, actsIn } = await import("@/lib/server/needed");
-const { notStarted, withBack } = await import("@/lib/client/back");
+const { notStarted, notStartedBack, whatComes, withBack } = await import("@/lib/client/back");
 const { hourOf } = await import("@/lib/client/format");
 
 test("an hour is kept as a sentence writes it, and the field reads it back", () => {
@@ -232,6 +232,21 @@ test("a promise for a day before her assistant is back says when that is", () =>
   assert.equal(line({ is_request: true, seen_by: "Tess" }), `${alone}. Tess has seen it.`);
   assert.equal(line({ seen_by: "Tess" }), `${alone}. Toby is back Monday.`);
   assert.equal(line({ is_request: true, seen_by: "Tess", eta: "2026-12-26T18:00:00Z" }), alone);
+});
+
+test("uc2j-3, ud2j-4: a request nobody has started says when the assistant is back and what comes next", () => {
+  const saturday = new Date("2026-12-27T02:00:00Z");
+  const say = (now: Date, seen_by?: string, who: string | null = "Toby") => notStartedBack({ seen_by }, who, "America/Los_Angeles", now);
+  assert.equal(say(saturday), "Not started yet. Toby is back Monday.");
+  // On a working day he is there, whoever has seen it is not away, and without an assistant nobody comes back.
+  assert.equal(say(new Date("2026-12-22T20:00:00Z")), "Not started yet");
+  assert.equal(say(saturday, "Toby"), "Toby has seen it");
+  assert.equal(say(saturday, undefined, null), "Not started yet");
+  const t = { status: "received" as const, eta: null, maybe_dropped: null, requested_via: "in_app" };
+  const next = (over: Partial<Parameters<typeof whatComes>[0]> = {}, who: string | null = "Toby") => whatComes({ ...t, ...over } as Parameters<typeof whatComes>[0], who);
+  assert.equal(next(), "Toby will give you a time and send the finished work here.");
+  for (const over of [{ status: "in_progress" }, { status: "suggested" }, { status: "delivered" }, { eta: "2026-12-28T20:00:00Z" }, { maybe_dropped: "Call" }, { requested_via: "several" }]) assert.equal(next(over as never), null);
+  assert.equal(next({}, null), null);
 });
 
 /* ---------- one note about several clients ---------- */

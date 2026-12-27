@@ -3,7 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { SEND_MS, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, openedLine, requestParts, taskState, toLocalInput } from "@/lib/client/format";
-import { backLine, notStarted, withBack } from "@/lib/client/back";
+import { backLine, notStartedBack, whatComes, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
 import { readRequestDraft, writeRequestDraft } from "@/lib/client/requestDraft";
@@ -643,10 +643,12 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
         : task.status === "received"
           ? task.maybe_dropped
             ? ""
-            : notStarted(task)
+            : notStartedBack(task, vaName, tz)
           : suggested
             ? originLine(task) ?? "Suggested follow-up"
             : "";
+
+  const next = task ? whatComes(task, vaName) : null;
 
   const amounts = (text: string) =>
     task ? <Amounts text={text} changes={task.changed_since} corrected={[...(corrected ?? []).map((c) => ({ ...c, day: task.promised })), ...(task.corrected ? [task.corrected] : [])]} hand={task} /> : null;
@@ -728,6 +730,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
               {when ? <span className={cx("text-[13px] tabular-nums [overflow-wrap:anywhere] pointer-coarse:text-sm", due?.late && !suggested ? "text-warn" : "text-ink-2")}>{when}</span> : null}
               {task.maybe_dropped ? <span className="text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
             </div>
+            {next ? <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">{next}</p> : null}
             {suggested && due ? <p className={cx("mt-1 text-[13px] tabular-nums pointer-coarse:text-sm", due.late ? "text-warn" : "text-ink-2")}>{due.text}</p> : null}
             {requestBelow || !request ? null : <div className="mt-2">{request}</div>}
             {requestBelow ? null : changed}

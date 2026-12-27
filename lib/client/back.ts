@@ -1,4 +1,5 @@
 import { backOn } from "@/lib/server/time";
+import { SEVERAL } from "@/lib/several";
 import type { DayWord, Task } from "@/lib/types";
 import { dayName, toLocalInput } from "./format";
 
@@ -24,6 +25,17 @@ export function backLine(assistant: string, day: string, kind: DayWord | null | 
 
 /** Where a request stands that nobody has started: "Patrick has seen it" once a VA opened it. */
 export const notStarted = (t: Pick<Task, "seen_by">): string => (t.seen_by ? `${t.seen_by} has seen it` : "Not started yet");
+
+/** What a new request that names no day says where it stands: also when the assistant is back, while that is not now and no VA opened it. "Not started yet. Patrick is back Monday." */
+export function notStartedBack(t: Pick<Task, "seen_by">, assistant: string | null | undefined, tz?: string | null, now = new Date()): string {
+  const zone = tz ?? "America/Los_Angeles";
+  const back = assistant && !t.seen_by ? backOn(now, zone) : null;
+  return back ? `${notStarted(t)}. ${assistant} is back ${dayAhead(back, toLocalInput(now.toISOString(), zone).slice(0, 10))}.` : notStarted(t);
+}
+
+/** What comes next on a request that nobody has started. Null once a time was given, while it may be off, and for notes about several clients, which come back without work. */
+export const whatComes = (t: Pick<Task, "status" | "eta" | "maybe_dropped" | "requested_via">, assistant: string | null | undefined): string | null =>
+  assistant && t.status === "received" && !t.eta && !t.maybe_dropped && t.requested_via !== SEVERAL ? `${assistant} will give you a time and send the finished work here.` : null;
 
 /**
  * The day a request is wanted by, while no time was given for it, with what she would ask next in one sentence behind it.
