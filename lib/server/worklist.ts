@@ -358,8 +358,11 @@ const MOVED_THING = "(?:\\s+(?:the|their|her|his)\\s+(?:[a-z-]+\\s+){0,2}(?:clos
 /** "Moved from December 29 to December 31", "on December 31 instead of December 29". The first says the older day first. */
 const MOVED_TO = new RegExp(`(\\b(?:moved|rescheduled|pushed|changed)${MOVED_THING}(?:\\s+(?:back|up|out))?)\\s+from\\s+${WITH_HOUR},?(?=\\s+to\\s+${WITH_HOUR}(?![\\w/:]))`);
 const IN_PLACE_OF = new RegExp(`(\\bon\\s+${WITH_HOUR}),?\\s+instead\\s+of\\s+(?:on\\s+)?${WITH_HOUR}(?![\\w/:])`);
-/** Somebody only wants, asks or passes on the other day, it may not hold, or it is taken back. */
-const NOT_SETTLED = /[?]|\b(?:not|never|cannot|can|could|would|should|might|may|maybe|perhaps|possibl[ey]|probably|likely|if|whether|unless|until|once|or|nor|wants?|wanted|needs?|asks?|asked|asking|prefers?|preferred|propos\w+|suggest\w*|requests|requested|offered|hop(?:es?|ed|ing)|plan(?:s|ned) to|tr(?:y|ies|ied|ying) to|thinks?|thought|believes?|guess\w*|sure|seems?|tentativ\w*|pending|subject to|await\w*|wait\w*|still|to be|tell|let|remind|inform|notify|confirm|check|then|again|back to|back on|wrong|mistake|nobody|no one|neither|without|unclear|unknown|in case|refus\w*|declin\w*|reject\w*|consider\w*|discuss\w*|talk(?:s|ed|ing)? about)\b|n['\u2019]t\b/i;
+/** Nobody has settled the other day: it is only wanted, asked for or possible. */
+const MAYBE = "may|maybe|might|could|would|should|perhaps|possibl[ey]|probably|likely|if|whether|unless|until|wants?|wanted|asks?|asked|asking|prefers?|preferred|propos\\w+|suggest\\w*|requests|requested|offered|hop(?:es?|ed|ing)|tr(?:y|ies|ied|ying) to|thinks?|thought|believes?|guess\\w*|sure|seems?|tentativ\\w*|pending|subject to|await\\w*|unclear|unknown|in case|refus\\w*|declin\\w*|reject\\w*|consider\\w*|discuss\\w*|talk(?:s|ed|ing)? about";
+const UNSURE = new RegExp(`[?]|\\b(?:${MAYBE})\\b`, "i");
+/** The same, or the new day is only passed on, taken back or not so. */
+const NOT_SETTLED = new RegExp(`${UNSURE.source}|\\b(?:not|never|cannot|can|once|or|nor|needs?|plan(?:s|ned) to|wait\\w*|still|to be|tell|let|remind|inform|notify|confirm|check|then|again|back to|back on|wrong|mistake|nobody|no one|neither|without)\\b|n['\u2019]t\\b`, "i");
 
 /** The sentence without the day it left, where it says for certain that a thing moved from one day to another and names no third. Null for any other. */
 export function withoutDayLeft(text: string): string | null {
@@ -644,14 +647,17 @@ export function noteDay(n: NoteIn, now: Date, tz: string, stays = false): number
 
 /**
  * The day each of these notes comes up, by note. An appointment whose day moved gives way only to another note of its
- * client that comes up on the new day and is not certainly about another thing.
+ * client that comes up on the new day and is not certainly about another thing. It also goes where such a note only says
+ * that the new day may be: "may be moved from December 29 to December 31".
  */
 export function daysUp(notes: NoteIn[], now: Date, tzOf: (userId: string) => string): Map<string, number> {
   const sure = new Map(notes.flatMap((n) => { const day = noteDay(n, now, tzOf(n.agent_id)); return day === null ? [] : [[n.id, day] as const]; }));
-  const thing = (n: NoteIn, day: number) => Number.isNaN(Date.parse(n.said_at)) ? null : thingOf(withoutDayLeft(n.as_now ?? n.statement) ?? n.as_now ?? n.statement, new Date(day * DAY_MS).toISOString().slice(0, 10), new Date(localDay(new Date(n.said_at), tzOf(n.agent_id)) * DAY_MS).toISOString().slice(0, 10));
+  const ymd = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
+  const maybe = (n: NoteIn, day: number) => namesDay(n.statement, ymd(day)) && UNSURE.test(n.statement.replace(WRITTEN_DATE, " "));
+  const thing = (n: NoteIn, day: number) => Number.isNaN(Date.parse(n.said_at)) ? null : thingOf(withoutDayLeft(n.as_now ?? n.statement) ?? n.as_now ?? n.statement, ymd(day), new Date(localDay(new Date(n.said_at), tzOf(n.agent_id)) * DAY_MS).toISOString().slice(0, 10));
   const kept = notes.flatMap((n) => {
     const day = sure.has(n.id) ? null : noteDay(n, now, tzOf(n.agent_id), true);
-    if (day === null || notes.some((x) => x.project_id === n.project_id && sure.get(x.id) === day && !otherThing(thing(n, day), thing(x, day)))) return [];
+    if (day === null || notes.some((x) => x.id !== n.id && x.project_id === n.project_id && (sure.get(x.id) === day || maybe(x, day)) && !otherThing(thing(n, day), thing(x, day)))) return [];
     return [[n.id, day] as const];
   });
   return new Map([...sure, ...kept]);

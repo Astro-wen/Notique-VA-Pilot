@@ -455,6 +455,9 @@ test("rf3-1: an appointment whose day moved gives way only to a note about the s
   // The same thing of another client, and another thing of this one on that day, say nothing of the appointment.
   assert.deepEqual(up(other("The home inspection is on Thursday, December 31.", { project_id: "card-other" })), ["meets 0", "other 0"]);
   assert.deepEqual(up(other("The photo session is on Thursday, December 31 at 9 AM.")), ["meets 0", "other 0"]);
+  // Nobody has settled the new day.
+  assert.deepEqual(up(other("The home inspection may be moved from Tuesday, December 29 to Thursday, December 31 at 2 PM.")), []);
+  assert.deepEqual(up(other("The photos may be moved from Tuesday, December 29 to Thursday, December 31.")), ["meets 0"]);
   // Too far ahead for the list, it is on it under no day.
   assert.deepEqual([...daysUp([{ ...moved, as_now: moved.as_now!.replace("Thursday, December 31", "Friday, January 15") }], la(26), () => LA)], []);
 });
