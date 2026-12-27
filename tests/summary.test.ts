@@ -207,6 +207,19 @@ test("ra-1: an older day or amount that stays plain in the summary has the line"
   assert.deepEqual(now(`The home inspection is on ${J5}.`, fact("Judith will send the net sheet by Friday, January 8.", `Judith will send the net sheet by ${J5}.`), fact(`The home inspection is on ${J5} at 9 AM.`, undefined, { verdict: "declined" })), LINE);
 });
 
+test("es2-1: what is struck in the note is not said any more", () => {
+  const WAS = "27 Fernwood Lane is to be listed at $640,000.";
+  const fixed = fact(WAS.replace("640", "645"), WAS);
+  const mail = fact("Margo will email Eleanor the $640,000 list price by Monday, December 28.");
+  const struck = [{ text: "Margo will email Eleanor the " }, { text: "$640,000", now: "$645,000" }, { text: " list price by Monday, December 28." }];
+  assert.equal(stillSays(mail, [fixed, mail], DAY), "$640,000");
+  assert.equal(stillSays(mail, [fixed, mail], DAY, struck), null);
+  // Another place that is not struck, and another thing that is.
+  const twice = fact("The list price is $640,000. The flyer has the $640,000 list price.");
+  assert.equal(stillSays(twice, [fixed, twice], DAY, [{ text: "The list price is " }, { text: "$640,000", now: "$645,000" }, { text: ". The flyer has the $640,000 list price." }]), "$640,000");
+  assert.equal(stillSays(mail, [fixed, mail], DAY, [{ text: "Margo will email Eleanor the $640,000 list price by " }, { text: "Monday, December 28", now: "" }, { text: "." }]), "$640,000");
+});
+
 test("uaj-3, eu-F3: another note that still says the older day or amount is named", () => {
   const says = (before: string, statement: string, other: string, more: Record<string, unknown> = {}) => { const o = fact(other, undefined, more); return stillSays(o, [fact(statement, before), o], DAY); };
   const [WAS, IS] = ["Judith's photographer comes for the listing photos on Wednesday, January 6 at 1 PM.", "Judith's photographer comes for the listing photos on Friday, January 8 at 1 PM."];

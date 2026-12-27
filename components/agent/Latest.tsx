@@ -159,7 +159,8 @@ export function Latest({
           <ul className="mt-0.5 divide-y divide-line">
             {shown.map((f) => {
               const old = oldDay(f, changes?.get(f.id), tz);
-              const still = fresh ? stillSays(f, facts, said) : null;
+              const parts = withOldDay(f.statement, f.statement_parts, old);
+              const still = fresh ? stillSays(f, facts, said, parts) : null;
               return (
               <li key={f.id} className="py-2.5">
                 {fixes.open === f.id && onCorrect ? (
@@ -180,7 +181,7 @@ export function Latest({
                   <>
                     <div className="flex items-start gap-3">
                       <p className="min-w-0 flex-1 text-sm text-ink-2">
-                        {withOldDay(f.statement, f.statement_parts, old).flatMap((part, i) =>
+                        {parts.flatMap((part, i) =>
                           part.now !== undefined ? (
                             <Struck key={i} part={part} />
                           ) : (

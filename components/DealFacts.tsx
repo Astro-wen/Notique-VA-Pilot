@@ -51,6 +51,9 @@ const withPhones = (text: string) =>
     ),
   );
 
+/** What a note that nobody has checked yet still says as it was before the User put it right in another one, for the row of the User that shows it. What is struck in the row is not said. */
+export const stillIn = (f: Fact, facts: Fact[], tz?: string, change?: string | null): string | null => (f.unverified && f.event_occurred_at ? stillSays(f, facts, toLocalInput(f.event_occurred_at, tz).slice(0, 10), withOldDay(f.statement, f.statement_parts, f.follow_up_condition ? null : oldDay(f, change, tz))) : null);
+
 /**
  * `sourced` is for a note under a heading that already names its conversation: only the quote is left to open.
  * The User reads "Not checked yet" on a note only with `mixed`, when others beside it are checked, and never "Verified".
@@ -339,7 +342,7 @@ export function DealFacts({
     }
   }
 
-  const still = (f: Fact) => (asUser && f.unverified && f.event_occurred_at ? stillSays(f, facts, toLocalInput(f.event_occurred_at, tz).slice(0, 10)) : null);
+  const still = (f: Fact) => (asUser ? stillIn(f, facts, tz, changes?.get(f.id)) : null);
   const fixBox = (f: Fact, fixes: Fixes) => (
     <div className="py-3">
       {/* What she answers stays in sight. */}

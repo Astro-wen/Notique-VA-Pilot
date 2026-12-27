@@ -136,14 +136,18 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
   return { parts: [...parts, { text: summary.slice(at) }].filter((p) => p.text), older };
 }
 
-/** The amount or day that this note, which nobody has checked yet, still says as it was before the User corrected it in another note of the same conversation. */
-export function stillSays(note: Reworded, notes: Reworded[], read: string): string | null {
+/**
+ * The amount or day that this note, which nobody has checked yet, still says as it was before the User corrected it in another
+ * note of the same conversation. parts: the note as the screen shows it. What is struck there is not said any more.
+ */
+export function stillSays(note: Reworded, notes: Reworded[], read: string, parts: AmountPart[] = [{ text: note.statement }]): string | null {
   if (note.verdict === "declined") return null;
+  const said = parts.map((p) => (p.now === undefined ? p.text : "_".repeat(p.text.length))).join("");
   for (const n of notes) {
     if (n.id === note.id || n.event_id !== note.event_id || n.verdict === "declined" || !n.corrected_from || n.corrected_from === n.statement) continue;
     for (const c of correctedAway(n.corrected_from, n.statement, read)) {
-      const place = placesOf(note.statement, n.corrected_from, c, read).find((p) => p.about === "same" || (p.about === "unsure" && typeof c.was === "number"));
-      if (place && !WAS_BEFORE.test(note.statement.slice(0, place.start))) return note.statement.slice(place.start, place.end);
+      const place = placesOf(said, n.corrected_from, c, read).find((p) => p.about === "same" || (p.about === "unsure" && typeof c.was === "number"));
+      if (place && !WAS_BEFORE.test(said.slice(0, place.start))) return said.slice(place.start, place.end);
     }
   }
   return null;
