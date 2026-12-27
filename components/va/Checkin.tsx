@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
-import { MOST_ASKED, asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, mailTo, nothingOpen, sendStep, toAsk, withLine, withoutLine, type Heard, type TookUp } from "./checkinWords";
+import { MOST_ASKED, asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, mailTo, nothingOpen, sendStep, toAsk, withLine, withoutLine, type AskedItem, type Heard, type TookUp } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
@@ -31,7 +31,7 @@ interface Draft {
   /** The last try to log or send it, so that the same words sent again are the same check-in. */
   tried?: Try | null;
   /** What those words ask, as the VA took them up. */
-  took?: CheckinItem[] | null;
+  took?: AskedItem[] | null;
 }
 function readDraft(vaId: string, agentId: string): Draft | null {
   try {
@@ -159,7 +159,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
       </div>
     );
 
-  const asked = () => (took.current?.message === message ? took.current.items : picked);
+  const asked = (): AskedItem[] => (took.current?.message === message ? took.current.items : picked);
 
   /** The words in the box, what they ask, and how they go, kept for a look elsewhere and back. */
   function keep(text: string, items: CheckinItem[], way: string | null, keys = pickedKeys) {
@@ -183,6 +183,14 @@ export function Checkin({ nav }: { nav: VaNav }) {
   }
 
   holdNow.current = () => hold();
+
+  /** An answer the VA writes down during a call belongs to that call. What it answers stays in the box until the call is logged. */
+  function onCall(key: string, on: boolean) {
+    const mark = (items: AskedItem[]) => items.map((it) => (keyOf(it) === key ? { ...it, on_call: on } : it));
+    if (took.current) took.current = { ...took.current, items: mark(took.current.items) };
+    const kept = readDraft(vaId, nav.agent.id);
+    if (kept?.took) keepDraft(vaId, nav.agent.id, { ...kept, took: mark(kept.took) });
+  }
 
   /** The VA says how the words went out. A call whose answer was written down first asked what stood in the message then. */
   function went(way: string) {
@@ -296,6 +304,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     const left = fn === "dismissTask";
     const forUser = nav.agent.id;
     if (left) answered.hold(item);
+    if (how === "call" && touched) onCall(key, true);
     try {
       await rpc(fn, { task_id: item.task_id, requested_via: channel });
       if (!touched && current.current === forUser) heard.current = heardWith(heard.current, item, picked);
@@ -306,6 +315,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
         answered.settle(item.id, `Left with ${first}.`, async () => {
           await rpc("dismissTask", { task_id: item.task_id, undo: true });
           heard.current = null;
+          onCall(key, false);
           await reload(true);
           nav.refreshCounts();
         });
@@ -325,8 +335,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
   };
 
   const titles = [`Needs ${first}'s answer`, `Waiting for ${first} to decide`, "Delivered, no answer yet", "Still open"];
-  // The User has answered what the held words ask, or it was settled another way.
-  const over = touched && nothingOpen(message, asked(), live, first, mine);
+  // The User has answered what the held words ask, or it was settled another way. A call whose answer the VA wrote down still has to be logged.
+  const over = touched && nothingOpen(message, asked(), live, first, mine) && !(how === "call" && asked().some((it) => it.on_call));
   const canSend = data.reach.email || data.reach.sms;
 
   // What came back since. Nobody has to be asked about it again.

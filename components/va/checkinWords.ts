@@ -75,14 +75,16 @@ function numbered(lines: string[]): { lines: string[]; last: number; next: numbe
 /** The words in the box as the VA took them up, with what they ask. */
 export interface TookUp {
   message: string;
-  items: CheckinItem[];
+  items: AskedItem[];
 }
+/** on_call: the VA wrote down the answer to it during the call. */
+export type AskedItem = CheckinItem & { on_call?: boolean };
 
 /**
  * What the words in the box ask: what is picked, and what they asked when the VA took them up, also once the User has
  * answered it. One whose sentence the VA takes out of the words is no longer asked. took: before the last change.
  */
-export function asksIn(text: string, picked: CheckinItem[], took: TookUp | null): CheckinItem[] {
+export function asksIn(text: string, picked: CheckinItem[], took: TookUp | null): AskedItem[] {
   if (!text.trim()) return [];
   const before = (took?.items ?? []).filter((it) => picked.some((p) => keyOf(p) === keyOf(it)) || text.includes(askLine(it)) || !took?.message.includes(askLine(it)));
   return [...before, ...picked.filter((p) => !before.some((it) => keyOf(it) === keyOf(p)))];
