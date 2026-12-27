@@ -26,7 +26,7 @@ import { checkBy,
   promisedDay,
   daysUp,
 } from "@/lib/server/worklist";
-import { afterPromise, byDue, openDue } from "@/components/va/due";
+import { afterPromise, byDue, etaWords, openDue } from "@/components/va/due";
 import { laterThanPromised } from "@/components/va/promisedHour";
 import { oneDay, writtenDates } from "@/lib/client/figures";
 import { dueOrder, expected, toLocalInput } from "@/lib/client/format";
@@ -1304,6 +1304,17 @@ test("f51: work without an ETA is overdue once the hour it is needed by has pass
   };
   assert.deepEqual([soon(-2.01).group, soon(-2.01).text, soon(-2.01).tone], ["overdue", "Overdue by 2 hours", "bad"]);
   assert.notEqual(soon(1).group, "overdue");
+});
+
+test("va23j-4: an ETA of tomorrow names the day as well, and every other one stays as it was", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const eta = (at: Date) => at.toISOString();
+  assert.equal(etaWords(eta(la(24, 11)), LA, true), "tomorrow, Thu, Dec 24, at 11:00 AM PST");
+  assert.equal(openDue(ticket({ status: "in_progress", eta: eta(la(24, 11)) }) as unknown as Task, LA, "Jarvis").text, "Due tomorrow, Thu, Dec 24, at 11:00 AM");
+  assert.equal(etaWords(eta(la(23, 17)), LA, true), "today at 5:00 PM PST");
+  assert.equal(etaWords(eta(la(30, 11)), LA, true), "Wed, Dec 30, 11:00 AM PST");
+  // The day is the User's: 11 PM in Los Angeles is the day after in Denver.
+  assert.equal(etaWords(eta(la(23, 23, 30)), DENVER), "tomorrow, Thu, Dec 24, at 12:30 AM");
 });
 
 /* ---------- Round 29, the last repair ---------- */

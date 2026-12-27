@@ -1,5 +1,5 @@
 /* Where an open ticket stands on the screens of the VA: its group, its words and its place. Pure functions. */
-import { dateTime, inSentence, remaining, spanWords } from "@/lib/client/format";
+import { dateTime, dayText, inSentence, remaining, spanWords } from "@/lib/client/format";
 import { nextWorkDay } from "@/lib/server/time";
 import { hourPassed, inOrder, standsAt, type Standing } from "@/lib/ticketOrder";
 import type { Task } from "@/lib/types";
@@ -15,6 +15,11 @@ const ymd = (tz: string, at = new Date()) => {
     return of("America/Los_Angeles");
   }
 };
+
+/** The ETA as the VA reads it back: "tomorrow, Mon, Dec 28, at 11:00 AM PST". The User's tomorrow can be the VA's today, so the day is named as well. */
+export function etaWords(eta: string, tz: string, withZone = false): string {
+  return inSentence(dateTime(eta, tz, withZone)).replace(/^tomorrow at /, `tomorrow, ${dayText(ymd(tz, new Date(eta)), ymd(tz))}, at `);
+}
 
 /** The days after today that cannot wait for later: tomorrow, and every day before the next working day. */
 const soonEnd = (tz: string) => Math.max(Date.parse(ymd(tz)) + 86400000, Date.parse(nextWorkDay(new Date(), tz)) - 86400000);
@@ -73,8 +78,8 @@ export function openDue(task: Task, tz: string, userFirst: string): { group: Due
     return { group: "overdue", text: missed ? `Overdue by ${missed}` : remaining(eta, tz)?.text ?? "Overdue", tone: "bad" };
   }
   // The ETA is still ahead, so it is said plainly. The day it misses stands beside it in colour.
-  if (missedDay(task, tz)) return { group: promisedFor(task, tz)?.group ?? "later", text: `ETA ${inSentence(when)}`, tone: "plain" };
-  return when.startsWith("Today") ? { group: "today", text: `Due ${inSentence(when)}`, tone: "warn" } : { group: Date.parse(ymd(tz, new Date(eta))) <= soonEnd(tz) ? "soon" : "later", text: `Due ${inSentence(when)}`, tone: "plain" };
+  if (missedDay(task, tz)) return { group: promisedFor(task, tz)?.group ?? "later", text: `ETA ${etaWords(eta, tz)}`, tone: "plain" };
+  return when.startsWith("Today") ? { group: "today", text: `Due ${etaWords(eta, tz)}`, tone: "warn" } : { group: Date.parse(ymd(tz, new Date(eta))) <= soonEnd(tz) ? "soon" : "later", text: `Due ${etaWords(eta, tz)}`, tone: "plain" };
 }
 
 /** Open tickets in the order to work them: what is overdue, due today and due before the next working day, the ones without a day, the rest, then what waits on the User. */

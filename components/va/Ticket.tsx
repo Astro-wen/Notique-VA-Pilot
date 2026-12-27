@@ -24,7 +24,7 @@ import { etaPresets, laterThanPromised, whyIsOpen } from "./promisedHour";
 import { NoticeLine } from "./NoticeLine";
 import { OpenQuestions } from "./OpenQuestions";
 import { DayForm } from "./SetDay";
-import { MinutesField, Swap, afterPromise, copyWords, heading, openDue, promisedFor, rowH, rowHSmall, useFlash } from "./ticketBits";
+import { MinutesField, Swap, afterPromise, copyWords, etaWords, heading, openDue, promisedFor, rowH, rowHSmall, useFlash } from "./ticketBits";
 
 /** The line that opened a thread. The ticket says it under its text. */
 const OPENED = /^(\S+ (promised|asked for) this in "|Opened automatically from ")/;
@@ -808,7 +808,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </div>
               <p className="mt-1.5 text-xs tabular-nums text-ink-3" aria-live="polite">
                 {picked ? (
-                  `${first} will see ${inSentence(dateTime(picked, tz, true))}`
+                  `${first} will see ${etaWords(picked, tz, true)}`
                 ) : task.eta_older ? (
                   <>
                     This ETA is older than the new day, so {first} does not see it.{" "}
