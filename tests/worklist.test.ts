@@ -329,7 +329,7 @@ test("a conversation that could not be prepared has a group of its own", () => {
 });
 
 test("an escalated conversation is in the last group and says who it waits on", () => {
-  assert.deepEqual(placeConversation(conversation({ status: "escalated", created_at: la(22, 10).toISOString() }), NOW, LA), { group: "escalated", rank: 0, at: la(22, 10).getTime(), reason: "Waiting on your Notique lead", tone: "waiting", when: "Added yesterday" });
+  assert.deepEqual(placeConversation(conversation({ status: "escalated", created_at: la(22, 10).toISOString() }), NOW, LA), { group: "escalated", rank: 0, at: la(22, 10).getTime(), reason: "Waiting on your admin", tone: "waiting", when: "Added yesterday" });
 });
 
 test("a conversation that is being prepared or submitted is left out", () => {

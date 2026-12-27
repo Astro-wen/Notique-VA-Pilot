@@ -727,7 +727,7 @@ async function withLateDays(facts: Fact[]): Promise<Fact[]> {
 /** The day a screen sent with a correction: a day, null for none, or undefined when it sent nothing. */
 function sentDay(args: any): string | null | undefined {
   const sent = "follow_up_date" in args ? args.follow_up_date || null : undefined;
-  if (sent && (typeof sent !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sent) || dayOf(sent) === null || sent < "2000-01-01" || sent > "2099-12-31")) throw new RpcError("Choose a date.");
+  if (sent && (typeof sent !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(sent) || dayOf(sent) === null || sent < "2000-01-01" || sent > "2099-12-31")) throw new RpcError("Choose a day.");
   return sent;
 }
 
@@ -4644,7 +4644,7 @@ export const handlers: Record<string, Handler> = {
     if (!["pending", "approved", "edited", "declined", "insufficient"].includes(verdict)) throw new RpcError(DID_NOT_WORK);
     // Setting only the day decides nothing: who verified the note, when, and its wording stay as they are.
     const dayOnly = args.day_only === true || (verdict === fact.verdict && "follow_up_date" in args && !["section", "tag", "subject", "follow_up_condition", "suggested_task"].some((key) => key in args) && (args.statement === undefined || args.statement === fact.statement));
-    if (dayOnly && !("follow_up_date" in args)) throw new RpcError("Choose a date.");
+    if (dayOnly && !("follow_up_date" in args)) throw new RpcError("Choose a day.");
     if (dayOnly && verdict !== fact.verdict) throw new RpcError(NOTE_CHANGED, 409);
     const patch: Record<string, unknown> = dayOnly ? {} : { verdict };
     if (dayOnly) for (const key of Object.keys(args)) if (!["fact_id", "follow_up_date", "from", "from_statement", "from_follow_up_date"].includes(key)) delete args[key];

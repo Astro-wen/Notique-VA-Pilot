@@ -228,9 +228,9 @@ test("a day that is not real, or outside 2000 to 2099, is refused in Verify too,
   // D4: the year typed as 26. The product erased the day and told the User that her assistant removed it.
   const open = promise();
   for (const day of ["0026-12-30", "2026-02-30", "1999-12-31", "2100-01-01", "soon"]) {
-    await assert.rejects(va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: MOVED, follow_up_date: day }), { message: "Choose a date." });
-    await assert.rejects(va("setVerdict", { ...DAY_ONLY, follow_up_date: day }), { message: "Choose a date." });
-    await assert.rejects(user("correctFact", { fact_id: NOTE, follow_up_date: day }), { message: "Choose a date." });
+    await assert.rejects(va("setVerdict", { fact_id: NOTE, verdict: "edited", statement: MOVED, follow_up_date: day }), { message: "Choose a day." });
+    await assert.rejects(va("setVerdict", { ...DAY_ONLY, follow_up_date: day }), { message: "Choose a day." });
+    await assert.rejects(user("correctFact", { fact_id: NOTE, follow_up_date: day }), { message: "Choose a day." });
   }
   assert.deepEqual([note().statement, note().follow_up_date, note().verdict, open.description, tables.task_messages], [PROMISE, "2026-12-25", "pending", TEXT, []]);
 });
@@ -405,7 +405,7 @@ test("a correction that leaves the date alone leaves the day alone", async () =>
 });
 
 test("a day that does not exist is refused, and a VA cannot correct as the User", async () => {
-  for (const day of ["2026-02-31", "soon", 7]) await assert.rejects(user("correctFact", { fact_id: NOTE, follow_up_date: day }), { message: "Choose a date." });
+  for (const day of ["2026-02-31", "soon", 7]) await assert.rejects(user("correctFact", { fact_id: NOTE, follow_up_date: day }), { message: "Choose a day." });
   await assert.rejects(va("correctFact", { fact_id: NOTE, statement: RIGHT }), { status: 403 });
   assert.equal(note().statement, WRONG);
 });
@@ -461,7 +461,7 @@ test("an answer stores the day she gives with it, and Undo brings back the earli
   await user("answerFact", { fact_id: NOTE, answer: "fix", statement: PROMISE, follow_up_date: null });
   assert.equal(note().follow_up_date, null);
   await user("answerFact", { fact_id: NOTE, answer: "undo" });
-  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "fix", statement: MOVED, follow_up_date: "2026-02-31" }), { message: "Choose a date." });
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "fix", statement: MOVED, follow_up_date: "2026-02-31" }), { message: "Choose a day." });
   // Nothing is read out of the sentence, and a plain yes changes nothing.
   assert.equal((await user("answerFact", { fact_id: NOTE, answer: "fix", statement: MOVED })).follow_up_date, "2026-12-25");
   await user("answerFact", { fact_id: NOTE, answer: "undo" });
@@ -656,7 +656,7 @@ test("setting only the day leaves who decided the note, and the User can still u
   await user("correctFact", { fact_id: NOTE, undo: true });
   // The words go back. The day was set by the VA, not by the correction.
   assert.deepEqual([note().statement, note().follow_up_date], ["Jarvis will send Dana comps.", "2026-12-30"]);
-  await assert.rejects(va("setVerdict", { ...DAY_ONLY }), { message: "Choose a date." });
+  await assert.rejects(va("setVerdict", { ...DAY_ONLY }), { message: "Choose a day." });
 });
 
 test("the User and their VA see what a note said before the correction", async () => {

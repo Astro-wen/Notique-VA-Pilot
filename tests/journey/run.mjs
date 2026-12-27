@@ -466,7 +466,7 @@ async function main() {
     });
 
     await step("The VA delivers it", async (check) => {
-      await press(desk, desk.getByRole("button", { name: "Save to deliverables", exact: true }));
+      await press(desk, desk.getByRole("button", { name: "Save as finished work", exact: true }));
       const deliver = desk.locator("main").getByRole("button", { name: /^Deliver to / });
       await until("the ticket is ready to deliver", SOON, () => deliver.isEnabled());
       await shot(desk, "va-ready-to-deliver");

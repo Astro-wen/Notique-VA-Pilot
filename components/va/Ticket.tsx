@@ -809,7 +809,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
       {deliverables.length || open ? (
         <div>
-          <h3 className={heading}>Deliverables</h3>
+          <h3 className={heading}>Finished work</h3>
           <div className="mt-2 space-y-2">
             {(rounds?.latest ?? listed).map((f) => (
               <Fold key={f.id} open enter={!known.current?.has(f.id)}>
@@ -868,7 +868,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       {open ? (
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-white px-4 py-3">
           <span className={cx("min-w-0 flex-1 basis-40 text-[13px] tabular-nums", stale ? "text-warn" : "truncate text-ink-3")} aria-live="polite">
-            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || noFile ? null : deliverables.length ? "Add the new version first." : last === "asked" ? `${first} has not answered your question yet.` : own ? `Write to ${first} or add a deliverable first.` : "Add a deliverable first."}
+            {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || noFile ? null : deliverables.length ? "Add the new version first." : last === "asked" ? `${first} has not answered your question yet.` : own ? `Write to ${first} or add the finished work first.` : "Add the finished work first."}
           </span>
           {stale ? (
             <Button variant="primary" busy={busy === "file"} onClick={() => void updateFile()}>

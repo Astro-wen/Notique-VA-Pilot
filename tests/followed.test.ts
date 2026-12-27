@@ -681,7 +681,7 @@ test("the day the User needs a request by is on every list, also when the VA log
     // Words alone leave the day alone.
     assert.deepEqual([(await who("updateTask", { task_id: made.id, title: "Sign riders" })).promised, tables.tasks.find((t) => t.id === made.id)?.title], [DAY, "Sign riders"]);
   }
-  for (const needed_by of ["2026-02-31", "Friday", 7]) await assert.rejects(user("createTask", { project_id: PROJECT, title: "x", needed_by }), { message: "Choose a date." });
+  for (const needed_by of ["2026-02-31", "Friday", 7]) await assert.rejects(user("createTask", { project_id: PROJECT, title: "x", needed_by }), { message: "Choose a day." });
   assert.equal(tables.tasks.length, 2);
   const plain = await user("createTask", { project_id: PROJECT, title: "No day" });
   assert.deepEqual([plain.promised, plain.is_request], [null, false]);

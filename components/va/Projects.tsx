@@ -629,7 +629,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
             <FindNotes notes={[...data.facts, ...data.needsInput, ...replies, ...(data.userDeclined ?? [])]} earlier={[...(data.historyFacts ?? []), ...(data.closed ?? [])]} tz={tz} userName={first}>
             <Fold open={unsure.live} onGone={unsure.sweep}>
               <section className="rounded-xl border border-[#f0d9a8] bg-white px-4 pt-3">
-                <SectionTitle count={unsure.open.length}>Waiting for {first}</SectionTitle>
+                <SectionTitle count={unsure.open.length}>Waiting on {first}</SectionTitle>
                 <div className="divide-y divide-line">
                   {unsure.list.map((f) => (
                     <AnswerRow key={f.id} answered={unsure} row={f}>

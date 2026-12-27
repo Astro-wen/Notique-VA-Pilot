@@ -542,5 +542,5 @@ export function keepWords(fix: Fix): Fix {
 export function missingInFix(fix: Fix, arranged = false): string | null {
   if (!fix.text.trim()) return "Write what is right.";
   if (fix.asked) return arranged ? "Set the day." : "Set the day it is due.";
-  return fix.day && !usable(fix.day) ? "Choose a date." : null;
+  return fix.day && !usable(fix.day) ? "Choose a day." : null;
 }

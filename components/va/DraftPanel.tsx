@@ -653,7 +653,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
                 <Input id={`file-name-${taskId}`} className={cx(rowH, "min-w-0 flex-1 xl:max-w-80")} maxLength={100} value={shownName} disabled={sameAsSaved} onChange={(e) => setFileName(e.target.value)} />
               </div>
               <Button className={cx(rowH, "shrink-0")} variant={next ? "primary" : "outline"} busy={busy === "save"} disabled={sameAsSaved || !!theirs} onClick={() => void save()}>
-                <Swap a={stale ? "Update file" : "Save to deliverables"} b="Saved to deliverables" second={(flashed === "save" && !stale) || sameAsSaved} />
+                <Swap a={stale ? "Update file" : "Save as finished work"} b="Saved as finished work" second={(flashed === "save" && !stale) || sameAsSaved} />
               </Button>
             </div>
           ) : null}

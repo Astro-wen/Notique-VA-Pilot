@@ -130,7 +130,7 @@ function toDraft(f: Fact): Draft {
 }
 
 /** What the server says to a day it cannot keep. In the edit form it stands under the field. */
-const NO_DATE = "Choose a date.";
+const NO_DATE = "Choose a day.";
 
 /** One quote under a note: the sentences that carry the note, or else the passage. The rest of a long one is a press away. */
 function QuoteLine({ ev, note, context, speaker, onJump }: { ev: Evidence; note: string; context: NoteContext; speaker: string | null; onJump: () => void }) {
@@ -1198,7 +1198,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (f.verdict === "declined") return saidNotTrue(f) ? `${first} said this is not true.` : "Declined";
     if (f.verdict === "insufficient" && f.resolved_at) return f.answer ? `Answered by ${first}` : "Resolved";
     // Nobody is asked before the conversation is submitted.
-    if (f.verdict === "insufficient") return event.status === "submitted" ? `Waiting for ${first}` : readOnly ? `To ask ${first}` : `Will ask ${first} when you submit`;
+    if (f.verdict === "insufficient") return event.status === "submitted" ? `Waiting on ${first}` : readOnly ? `To ask ${first}` : `Will ask ${first} when you submit`;
     if (byUser(f)) return `Corrected by ${first}`;
     if (f.verdict !== "edited" || (f.origin === "ai" && !isReworded(f)) || corrected.current[f.id] === f.statement) return "Approved";
     if (f.verified_by === myId) return "Approved with your edit";

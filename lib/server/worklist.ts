@@ -524,7 +524,7 @@ export function placeConversation(e: ConversationIn, now: Date, tz: string, admi
   }
   if (e.status === "escalated") {
     const added = new Date(e.created_at);
-    return { group: "escalated", rank: 0, at: added.getTime(), reason: admin ? "Waiting on you" : "Waiting on your Notique lead", tone: "waiting", when: `Added ${dayWords(localDay(added, tz), localDay(now, tz))}` };
+    return { group: "escalated", rank: 0, at: added.getTime(), reason: admin ? "Waiting on you" : "Waiting on your admin", tone: "waiting", when: `Added ${dayWords(localDay(added, tz), localDay(now, tz))}` };
   }
   return null;
 }

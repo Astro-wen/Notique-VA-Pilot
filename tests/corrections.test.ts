@@ -293,7 +293,7 @@ test("a note without a day never takes one from its words", () => {
 });
 
 test("a day that is not real, or outside 2000 to 2099, is refused", () => {
-  for (const bad of ["0026-12-30", "1999-12-31", "2100-01-01", "2026-02-30"]) assert.deepEqual(seen(box(B, FRI, { pick: bad })), [B, bad, "Choose a date."], bad);
+  for (const bad of ["0026-12-30", "1999-12-31", "2100-01-01", "2026-02-30"]) assert.deepEqual(seen(box(B, FRI, { pick: bad })), [B, bad, "Choose a day."], bad);
 });
 
 test("R6: the summary is older than a correction only when the words of a note changed", () => {

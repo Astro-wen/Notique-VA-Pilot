@@ -42,7 +42,7 @@ export function OpenQuestions({ taskId, tz, userFirst, onOpen }: { taskId: strin
                     {q.state === "answered" ? null : (
                       <span className={cx("inline-flex items-center gap-1 text-xs", q.state === "verified" ? "text-ok" : "font-medium text-warn")}>
                         {q.state === "verified" ? <BadgeCheck className="h-3.5 w-3.5" aria-hidden /> : q.state === "waiting" ? <Clock className="h-3.5 w-3.5" aria-hidden /> : <CircleDashed className="h-3.5 w-3.5" aria-hidden />}
-                        {q.state === "verified" ? "Verified" : q.state === "waiting" ? `Waiting for ${userFirst}` : "Unverified"}
+                        {q.state === "verified" ? "Verified" : q.state === "waiting" ? `Waiting on ${userFirst}` : "Unverified"}
                       </span>
                     )}
                   </div>

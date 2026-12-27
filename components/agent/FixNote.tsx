@@ -139,7 +139,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
       original={fact.statement}
       max={MAX}
       busy={busy}
-      error={error ?? (halfDate ? "Choose a date." : null)}
+      error={error ?? (halfDate ? "Choose a day." : null)}
       onChange={(next) => {
         pressed.current = false;
         fixes.type(fact, next);
