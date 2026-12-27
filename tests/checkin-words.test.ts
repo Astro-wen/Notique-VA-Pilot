@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, mailTo, nothingOpen, sendStep, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
+import { asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, mailTo, nothingOpen, sendStep, showsStep, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
 import { askAboutNote, askedFrom, hereToday, questionToUser, reachedAt, waitFromQuestion, saysWho } from "@/lib/server/checkin";
 import { askWith } from "@/lib/server/questions";
 import type { CheckinItem } from "@/lib/types";
@@ -112,6 +112,14 @@ test("hv3-1: held words are settled too when the User answered them and another 
   assert.equal(over(RATE, { ...RATE, ask: anew }), false);
   assert.equal(over(RATE, { ...RATE, here_today: true }), false);
   assert.equal(over({ ...RATE, here_today: true }, { ...RATE, ask: anew, here_today: true }), false);
+});
+
+test("the step to send is named only over words that can go out", () => {
+  assert.equal(showsStep("Hi Janet, it's Ruth.", false, "email"), true);
+  assert.equal(showsStep("", false, "email"), false);
+  assert.equal(showsStep(" \n", false, "text"), false);
+  assert.equal(showsStep("Hi Janet, it's Ruth.", true, "text"), false);
+  assert.equal(showsStep("Hi Janet, it's Ruth.", false, "call"), false);
 });
 
 test("va33-F2: the line names the step by what is on file, and the address opens a mail with the message in it", () => {

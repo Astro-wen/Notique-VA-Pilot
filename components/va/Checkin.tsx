@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
-import { MOST_ASKED, asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, mailTo, nothingOpen, sendStep, toAsk, withLine, withoutLine, type AskedItem, type Heard, type TookUp } from "./checkinWords";
+import { MOST_ASKED, asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, mailTo, nothingOpen, sendStep, showsStep, toAsk, withLine, withoutLine, type AskedItem, type Heard, type TookUp } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
@@ -542,7 +542,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
             <div className={cx(canSend && "border-t border-line pt-4")}>
               {/* Under the buttons that send, it is the other way to do it. */}
-              {over || how === "call" ? null : <p className="mb-2 text-[13px] text-ink-2">{canSend ? "Send it yourself, then log it." : sendStep(first, !!data.reach.smsTo, !!data.reach.emailTo)}</p>}
+              {!showsStep(message, over, how) ? null : <p className="mb-2 text-[13px] text-ink-2">{canSend ? "Send it yourself, then log it." : sendStep(first, !!data.reach.smsTo, !!data.reach.emailTo)}</p>}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <CopyButton
                   label="Copy message"

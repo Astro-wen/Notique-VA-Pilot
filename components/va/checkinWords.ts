@@ -145,3 +145,5 @@ export const mailTo = (address: string, message: string): string => `mailto:${en
 
 /** The step beside the message that the VA takes themselves, by what is on file for the User. */
 export const sendStep = (userFirst: string, phone: boolean, email: boolean): string => (phone || email ? `${phone && email ? "Text or email" : phone ? "Text" : "Email"} this to ${userFirst}, then log it.` : "Send it yourself, then log it.");
+/** The step stands only over words that can go out: not over an empty box, a call, or a question that is no longer open. */
+export const showsStep = (message: string, over: boolean, how: string | null): boolean => !!message.trim() && !over && how !== "call";
