@@ -2,7 +2,7 @@
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
 export { titleFrom } from "@/lib/server/work";
 export { wantedText } from "@/lib/client/format";
-import { daysInDoubt, numbersLeftOut, phonesIn } from "@/lib/server/certain";
+import { daysInDoubt, laterDays, numbersLeftOut, onlyThey, phonesIn } from "@/lib/server/certain";
 import { saidDays, STREET_NEXT } from "@/lib/client/figures";
 import { NAME_MAX, namedAs } from "@/lib/client/finished";
 import { dayText, missesDay } from "@/lib/client/format";
@@ -164,6 +164,8 @@ export interface NoteContext {
   own: string[];
   /** The transcript, and the names of its speakers. */
   lines: { speaker: string; text: string }[];
+  /** The day of the conversation, where it is known. */
+  said?: string;
 }
 
 const NOBODY: NoteContext = { own: [], lines: [] };
@@ -268,7 +270,12 @@ type Quoted = Pick<Fact, "statement"> & { evidence: { speaker: string; quote: st
 
 /** The first thing of a note that its quotes do not carry, as Verify says it. */
 function notCarried(note: Quoted, context: NoteContext): string | null {
-  const which = FULL_DATE.test(note.statement) ? note.evidence.map((q) => undatedNext(q.quote)).find(Boolean) : null;
+  // "Not this Friday. Next Friday at one?" is one day, and the note holds it as it was worked out.
+  const settled = (words: string) => {
+    const day = context.said && laterDays(context.lines.map((l) => l.text), context.said, context.lines.map((l) => l.speaker)).write(words).match(FULL_DATE)?.[0];
+    return !!day && new RegExp(`\\b${day}\\b`).test(note.statement);
+  };
+  const which = FULL_DATE.test(note.statement) ? note.evidence.flatMap((q) => undatedAll(q.quote)).find((words) => !settled(words)) : null;
   if (which) return `The quote says "${which}" and no date.`;
   const quotes = quotesFor(note.evidence, note.statement).map((q) => ({ ...q, quote: shownOf(q.quote, note.statement, context) }));
   const text = quotes.map((q) => q.quote).join("\n");
@@ -303,6 +310,7 @@ export function whyClosely(note: Quoted & Pick<Fact, "section" | "subject" | "fo
     day(note.statement, "") ??
     (note.section === "people" && numbersLeftOut([{ subject: note.subject ?? null, statement: note.statement, lineIdx: note.evidence.map((_, i) => i) }], note.evidence.map((q) => ({ speaker: q.speaker, text: q.quote })), notes, context.own[0]).size ? leftOut(note.evidence.map((q) => q.quote), notes) : null) ??
     notCarried(note, context) ??
+    (onlyThey(context.lines.map((l) => l.text), context.own.join(" "))(note.statement) ? 'The conversation says "they" and no name.' : null) ??
     (task ? day(`${task.title}. ${task.description}`, " on the ticket") : null)
   );
 }

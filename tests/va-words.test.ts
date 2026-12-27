@@ -318,6 +318,29 @@ test("va12j-2 (R20): a next Friday with no date beside it is no clear note, and 
   assert.equal(passingIn("They met.", []), null);
 });
 
+test("R20 and R28 together: a next Friday that the talk settles needs no look, and the reasons use the same rules as the reading", () => {
+  const statement = "Dana will come to the showing on Friday, January 8 at one.";
+  const quote = "Next Friday at one?";
+  const talk = (...texts: string[]) => ({ own: ["Nora Vance", "Dana Whitfield"], lines: texts.map((text) => ({ speaker: "Nora", text })), said: "2026-12-26" });
+  const note = (over: Partial<Fact> = {}) => ({ section: "timeline" as const, subject: "Dana", statement, follow_up_date: null, suggested_task: null, ...over, evidence: [{ speaker: "Nora", quote }] });
+  const settled = talk("Not this Friday, that's New Year's Day.", quote);
+  assert.equal(isCarried(note(), settled), true);
+  assert.equal(whyClosely(note(), settled, settled.said, [statement]), null);
+  // The nearer day is not what the talk settled, nothing rules it out here, and here it is taken back.
+  const reason = 'The quote says "next Friday" and no date.';
+  for (const [n, context] of [[note({ statement: statement.replace("January 8", "January 1") }), settled], [note(), talk(quote)], [note(), talk("Not this Friday, that's New Year's Day.", quote, "Actually, Friday works after all.")]] as const) {
+    assert.equal(isCarried(n, context), false);
+    assert.equal(whyClosely(n, context, context.said, []), reason);
+  }
+  // The question that quotes the words is about that day too.
+  assert.equal(passingIn("The showing is next Friday.", [{ section: "questions", verdict: "pending", resolved_at: null, statement: '"Next Friday at one": is that Friday, January 1 or Friday, January 8?' } as Fact]), null);
+  // Who sets the condition was never said.
+  const they = talk("They said they will pay the closing fees if the inspection is done this week.");
+  const lender = { ...note({ section: "decisions", statement: "Puget Credit Union will pay the fees if the inspection is done this week." }), evidence: [{ speaker: "Nora", quote: "Puget Credit Union. " + they.lines[0].text }] };
+  assert.equal(whyClosely(lender, they, they.said, []), 'The conversation says "they" and no name.');
+  assert.equal(whyClosely({ ...lender, statement: "The fees are paid if the inspection is done this week." }, they, they.said, []), null);
+});
+
 test("va12j-6 and rd-5 (R28): a note to look at closely says why wherever it can be told", () => {
   const said = "2026-12-26";
   const context = { own: ["Nora Vance", "Dana Whitfield"], lines: [{ speaker: "Dana", text: "I am moving from Tucson, my number is 206-555-0142." }, { speaker: "Nora", text: "Then Teri comes by." }] };

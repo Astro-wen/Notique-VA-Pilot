@@ -598,8 +598,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }, [more]);
   const pending = facts.filter((f) => f.verdict === "pending").length;
   // Undecided notes that are clear. They can be approved together.
-  const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [] }), [nav.agent.name, detail?.project.client_name, detail?.lines]);
   const saidOn = event ? toLocalInput(event.occurred_at, tz).slice(0, 10) : "";
+  const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [], said: saidOn }), [nav.agent.name, detail?.project.client_name, detail?.lines, saidOn]);
   const clear = useMemo(() => facts.filter((f) => !saidNotTrue(f) && isConfident(f, context, saidOn)).map((f) => f.id), [facts, context, saidOn]);
   // One with words that wait to be saved is not approved in its old ones. The words are not in the state, so this is read each time.
   const unsaved = (f: Fact) => {
@@ -1883,7 +1883,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const undated = !readOnly && f.verdict === "pending" && f.section !== "questions" ? dayMissing(f.statement) : null;
                       // The bulk button leaves this note out and no line of its own says why, so the eye is sent to it.
                       const closer = !unsure && !done && !readOnly && f.origin === "ai" && f.section !== "questions" && !isReworded(f) && !saidNotTrue(f) && !clear.includes(f.id) && !lacksDay(f) && otherDays(f, saidOn).length === 0 && !guesses.note.length && !guesses.ticket.length;
-                      const why = undated ? writeTheDay(undated) : unsure || closer ? whyClosely(f, context, saidOn, facts.filter((x) => x.verdict !== "declined").map((x) => x.statement)) : null;
+                      const why = undated ? writeTheDay(undated) : unsure || closer ? whyClosely(f, context, saidOn, facts.filter((x) => x.verdict !== "declined" && x.section !== "questions").map((x) => x.statement)) : null;
                       // A source of one line stands beside the notes as it is.
                       const quotes = f.evidence.length && detail.lines.length > 1 ? (
                         <div className="space-y-1.5">
