@@ -582,7 +582,7 @@ function LastHere({ user }: { user: AdminUser }) {
 }
 
 // The last columns are a fixed width, so the headings line up with the rows under them.
-const USER_COLS = "lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_7.5rem_10.5rem]";
+const USER_COLS = "lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_6.5rem_minmax(0,1fr)_7.5rem_10.5rem]";
 const VA_COLS = "lg:grid-cols-[minmax(0,1fr)_8.5rem_7.5rem_10.5rem]";
 const PLAIN_COLS = "lg:grid-cols-[minmax(0,1fr)_7.5rem_10.5rem]";
 const ROW = "grid grid-cols-1 items-center gap-x-4 gap-y-1 px-4 py-3";
@@ -690,12 +690,12 @@ function AdminPage() {
 
   const who = (u: AdminUser) => (
     <div className="min-w-0">
-      <div className="truncate font-medium">
+      <div className="font-medium [overflow-wrap:anywhere]">
         {u.name}
         {u.id === myId ? <span className="font-normal text-ink-3"> (you)</span> : null}
         {u.role === "agent" && u.company ? <span className="font-normal text-ink-3">, {u.company}</span> : null}
       </div>
-      <div className="truncate text-[13px] text-ink-3">{u.email}</div>
+      <div className="text-[13px] text-ink-3 [overflow-wrap:anywhere]">{u.email}</div>
     </div>
   );
 
