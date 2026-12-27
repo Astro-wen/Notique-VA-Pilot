@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asThing, expectedWork, namedAs, shareOf, usedByOpening } from "@/lib/client/finished";
+import { asThing, expectedWork, namedAs, onlyThanks, shareOf, usedByOpening } from "@/lib/client/finished";
 import { dateTime } from "@/lib/client/format";
 
 test("c4: an email goes to the share sheet with its subject as the title, any other text as it is", () => {
@@ -56,4 +56,10 @@ test("eu3-F1: opened from Files, finished work counts as used only while the Use
   // Changes were asked for and the new version is here.
   assert.equal(usedByOpening({ status: "delivered", agent_feedback: "revision_requested" }), true);
   assert.equal(usedByOpening({ status: "in_progress", agent_feedback: null }), false);
+});
+
+test("eu4-F3: only a plain thank you is one, whatever else is said may ask for a change", () => {
+  for (const said of ["Thank you Nora", "Thank you, very nice", "thanks!", "Thank you so much, Nora.", "OK great, thanks a lot"]) assert.ok(onlyThanks(said, "Nora"), said);
+  for (const said of ["Thank you, but the day is wrong", "Thanks. Make it Monday", "Thanks, not good", "Thank you?", "Thanks, 3 PM", "Thank you Kim", "Great", "Nora", "", "Thank you for this, can you add the price"]) assert.ok(!onlyThanks(said, "Nora"), said);
+  assert.ok(onlyThanks("Thank you", null) && !onlyThanks("Thank you Nora", null));
 });

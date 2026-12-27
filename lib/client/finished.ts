@@ -16,6 +16,14 @@ export function shareOf(text: string): { title?: string; text: string } {
 /** Whether opening this work from Files makes it used. What the User answered about it stays until the User changes it: "I will not use this" too. */
 export const usedByOpening = (t: Pick<Task, "status" | "agent_feedback">): boolean => t.status === "delivered" && !["used_as_is", "edited", "not_used"].includes(t.agent_feedback ?? "");
 
+const THANKS = /^(?:thank|thanks|you|so|very|much|a|lot|again|ok|okay|great|good|nice|perfect|wonderful|lovely)$/;
+/** Whether a message on finished work only says thank you, to nobody or to the assistant by first name. With any other word, a figure or a question mark it may ask for something. */
+export function onlyThanks(body: string, name: string | null): boolean {
+  if (/[^\p{L}\s.,!]/u.test(body)) return false;
+  const words = body.toLowerCase().match(/\p{L}+/gu) ?? [];
+  return words.some((w) => w.startsWith("thank")) && words.every((w) => THANKS.test(w) || w === name?.toLowerCase());
+}
+
 /** The most the name of a text saved in the app holds, as the server cuts it. */
 export const NAME_MAX = 100;
 const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");

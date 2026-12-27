@@ -9,7 +9,7 @@ import { hourSaid } from "@/lib/server/hour";
 import { DETAILS_MAX, dropSent, readRequestDraft, splitRequest, tryOf, withRest, withoutRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { addToRequest, fileMark, filesLeft, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
-import { usedByOpening } from "@/lib/client/finished";
+import { onlyThanks, usedByOpening } from "@/lib/client/finished";
 import { useKeepOpen } from "@/lib/client/keepOpen";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
@@ -763,9 +763,9 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
     </div>
   ) : null;
 
-  // A message does not open finished work again. Right under one written in this visit, the way that does.
+  // A message does not open finished work again. Right under one written in this visit, the way that does. A thank you asks for nothing.
   const lastSaid = data?.messages.findLast((m) => m.sender_role !== "system");
-  const onFinished = !preview && delivered && rounds?.latest.length && task?.delivered_at && lastSaid?.sender_id === reader && Date.parse(lastSaid.created_at) > Date.parse(task.delivered_at) && before !== undefined && lastSaid.id !== before ? lastSaid : null;
+  const onFinished = !preview && delivered && rounds?.latest.length && task?.delivered_at && lastSaid?.sender_id === reader && Date.parse(lastSaid.created_at) > Date.parse(task.delivered_at) && before !== undefined && lastSaid.id !== before && !onlyThanks(lastSaid.body, vaName) ? lastSaid : null;
   const newestSaid = data ? (lastSaid?.id ?? null) : undefined;
   useEffect(() => {
     if (newestSaid !== undefined) setBefore((id) => (id === undefined ? newestSaid : id));
