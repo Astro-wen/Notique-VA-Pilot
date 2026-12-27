@@ -5108,6 +5108,10 @@ stillDay("eo-o4: two things that left one day for different ones are each told t
   // Both went to one day: one line.
   const both = await movedIn([visit, check], [[visit, "The photo visit is on Monday, January 11 at 10 AM."], [check, "The home inspection is on Monday, January 11 at 2 PM."]]);
   assert.deepEqual(await both("The photo visit and the home inspection are both on Friday, January 8."), [["Friday, January 8", "Monday, January 11"]]);
+  // A third note that still names the day for one of the two takes the line of neither.
+  const movers: Row = { ...SHOOT, section: "next_steps", tag: "User", statement: "Diane will send Connie two movers by Monday, January 4, a day before the home inspection on Friday, January 8." };
+  const third = await movedIn([visit, check, movers], [[visit, "The photo visit is on Wednesday, January 20 at 10 AM."], [check, "The home inspection is on Monday, January 11 at 2 PM."]]);
+  assert.deepEqual(await third("The home inspection is on Friday, January 8. The photo visit is on Friday, January 8."), [["Friday, January 8", "Monday, January 11"], ["Friday, January 8", "Wednesday, January 20"]]);
   // Which one it is stands nowhere.
   const loose: Row = { ...SHOOT, statement: "The photo session is on Friday, January 8." };
   const unsure = await movedIn([visit, loose], [[visit, "The photo visit is on Wednesday, January 20."], [loose, "The photo session is on Monday, January 11."]]);

@@ -3032,7 +3032,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const several = (c: (typeof toldOf)[number]) => {
     const days = (all: CorrectedAway[]) => all.filter((x) => typeof c.was === "string" && x.was === c.was && x.now);
     const [here, there] = [days(toldOf), days(hands).filter((x) => eachOfItsOwn([{ thing: thingFor(c), now: c.now }, { thing: thingFor(x), now: x.now }]))];
-    return c.now && here.every((x) => !x.of) && new Set([...here, ...there].map((x) => x.now)).size > 1 ? [...here, ...there] : [];
+    return c.now && !(here.length && here.every((x) => x.of)) && new Set([...here, ...there].map((x) => x.now)).size > 1 ? [...here, ...there] : [];
   };
   const corrected = toldOf
     .flatMap((c): (typeof toldOf)[number][] => {
@@ -3041,7 +3041,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
       const own = eachOfItsOwn(all.map((x) => ({ thing: thingFor(x), now: x.now })));
       if (!own) return [{ ...c, now: null, newer: true, moved: undefined }];
       // The day a promise got by hand is told with the first of them.
-      return all.flatMap((x, i) => (x === c || (c === all[0] && hands.includes(x)) ? [{ ...x, ...own[i] }] : []));
+      return all.flatMap((x, i) => (x === c || (c === all[0] && hands.includes(x)) ? [{ ...x, ...own[i], but: Array.from(new Set([...own[i].but, ...(x.but ?? [])])) }] : []));
     })
     // Two things can have left the same day: one line speaks of both when they went to one day.
     .map((c, _, all) => (c.of ? { ...c, of: Array.from(new Set(all.filter((x) => x.was === c.was && x.now === c.now).flatMap((x) => x.of ?? []))) } : c))
