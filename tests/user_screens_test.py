@@ -2022,6 +2022,10 @@ def one_client(browser, session):
     S["facts"].pop()
     page_of["events"] = [lone, dict(event(EV2, "Texts: add Irvine to the list", "submitted"), summary=None), dict(event(EV1, "Office meeting", "submitted"), summary=None)]
     opened()
+    # Corrected, and then put back to its first words
+    offer.update(statement=offer["corrected_from"])
+    opened()
+    check("eu3-F5: one she changed back to its first words still says that she corrected it", figures.inner_text().count("Corrected by you") == 1 and "$700,000" in figures.inner_text(), figures.inner_text())
     check("ucj-5: without a summary behind it, the note stands on top", "The note names the inspector" in main(), main())
     del page_of["events"]
     S["facts"] = [f for f in S["facts"] if f["event_id"] != "e-lone"]
