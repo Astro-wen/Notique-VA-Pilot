@@ -787,18 +787,24 @@ interface Held {
   notes: Set<string>;
   /** Oldest first. */
   moves: Move[];
+  /** Older notes of the promise that were only read after the ticket was there. It goes to one when nothing newer stands. */
+  older: Set<string>;
 }
+
+/** On a ticket: this older note of its promise was read after the newer one that opened it. */
+const READ_LATE = "task.older";
 
 /** The rows of these kinds in the audit log about these notes or tickets, oldest first. */
 const logOf = (actions: string[], ids: string[]): Promise<LogRow[]> => logRows(actions, ids, unread);
 
 /** These tickets with the notes of their promises. The log knows them also after a conversation was deleted. */
 async function heldBy(tasks: Task[]): Promise<Held[]> {
-  const rows = await logOf(["task.follow"], tasks.map((t) => t.id));
+  const rows = await logOf(["task.follow", READ_LATE], tasks.map((t) => t.id));
   return tasks.map((task) => {
+    const older = new Set(rows.flatMap((r) => (r.object_id === task.id && r.action === READ_LATE ? [r.detail.note as string] : [])));
     const moves = rows.filter((r) => r.object_id === task.id && r.detail?.from && r.detail?.to).map((r) => r.detail as Move);
-    const notes = new Set([...moves.flatMap((m) => [m.from, m.to]), ...(task.origin_fact_id ? [task.origin_fact_id] : [])]);
-    return { task, first: moves[0]?.from ?? task.origin_fact_id, notes, moves };
+    const notes = new Set([...moves.flatMap((m) => [m.from, m.to]).filter((id) => !older.has(id)), ...(task.origin_fact_id ? [task.origin_fact_id] : [])]);
+    return { task, first: moves[0]?.from ?? task.origin_fact_id, notes, moves, older };
   });
 }
 
@@ -840,16 +846,26 @@ async function withDays(projectId: string, notes: Fact[]): Promise<Fact[]> {
  */
 async function settleTickets(held: Held[], { said, gone = [], since }: { said?: string; gone?: string[]; since?: string | null } = {}): Promise<void> {
   if (held.length === 0) return;
-  const ids = Array.from(new Set(held.flatMap((h) => [...h.notes])));
+  const ids = Array.from(new Set(held.flatMap((h) => [...h.notes, ...h.older])));
   const tasks = held.map((h) => h.task);
-  const facts = await inParts(ids, 100, async (part) => q(await db().from("facts").select("id,event_id,section,tag,statement,verdict,follow_up_date,created_at").in("id", part)) as (TicketNote & { id: string; event_id: string; statement: string; created_at: string })[]);
-  const events = await inParts(Array.from(new Set(facts.map((f) => f.event_id))), 100, async (part) => q(await db().from("events").select("id,title").in("id", part)) as { id: string; title: string }[]);
+  const facts = await inParts(ids, 100, async (part) => q(await db().from("facts").select("id,event_id,section,tag,statement,suggested_task,verdict,follow_up_date,created_at").in("id", part)) as (TicketNote & { id: string; event_id: string; statement: string; suggested_task: SuggestedTask | null; created_at: string })[]);
+  const events = await inParts(Array.from(new Set(facts.map((f) => f.event_id))), 100, async (part) => q(await db().from("events").select("id,title,occurred_at").in("id", part)) as { id: string; title: string; occurred_at: string }[]);
   const rows = await logOf(BY_HAND, [...ids, ...tasks.map((t) => t.id)]);
   const { acts, arrived } = actsIn(rows, await nameMap(rows.map((r) => r.actor_id)));
   const [writers, set] = [await writersOf(tasks), await daysSet(tasks.map((t) => t.id), unread)];
   const note = (id: string | null) => facts.find((f) => f.id === id);
-  for (const { task: t, first, notes, moves } of held) {
-    const chain = chainOf(first, notes, facts, arrived, (id) => events.find((e) => e.id === note(id)?.event_id)?.title ?? "", gone);
+  for (const { task: t, first, notes: known, moves, older } of held) {
+    const of = (id: string) => events.find((e) => e.id === note(id)?.event_id);
+    const chained = (from: string | null, some: Set<string>) => chainOf(from, some, facts, arrived, (id) => of(id)?.title ?? "", gone);
+    let notes = new Set([...known].filter((id) => !older.has(id)));
+    let chain = chained(first, notes);
+    if (older.size) {
+      // By the day it was said, and not by when it was read. One whose task the VA took off is no work.
+      const all = new Set([...notes, ...[...older].filter((id) => id === t.origin_fact_id || note(id)?.suggested_task)]);
+      const day = (id: string) => Date.parse(of(id)?.occurred_at ?? "") || 0;
+      const whole = chained(null, all).map((n) => (older.has(n.id) ? { ...n, at: of(n.id)?.occurred_at ?? n.at } : n)).sort((a, b) => day(a.id) - day(b.id));
+      if (older.has(whole.findLast((n) => !n.fallen)?.id ?? "")) [notes, chain] = [all, whole];
+    }
     // A ticket that opened after a correction tells it only while the note still says what the User wrote.
     const told = (a: Act) => !a.changed || !t.created_at || a.at > t.created_at || a.changed.statement === note(a.note)?.statement;
     const now = hangsOn(chain, acts.filter((a) => (a.note ? notes.has(a.note) : a.ticket === t.id)).map((a) => (told(a) ? a : { ...a, changed: undefined })));
@@ -860,9 +876,10 @@ async function settleTickets(held: Held[], { said, gone = [], since }: { said?: 
     // What was delivered keeps its text.
     const open = t.status !== "delivered";
     let words: Move["after"] = t;
+    const own = note(to)?.suggested_task;
     const last = moves.at(-1);
     const same = (w: TicketText | undefined) => !!w && w.title === t.title && withoutCorrection(w.description) === withoutCorrection(t.description);
-    if (open && moved && (writers.has(t.id) || same(last?.after))) words = moves.findLast((m) => m.from === to)?.before ?? moves.findLast((m) => m.to === to)?.after ?? t;
+    if (open && moved && (writers.has(t.id) || same(last?.after))) words = moves.findLast((m) => m.from === to)?.before ?? moves.findLast((m) => m.to === to)?.after ?? (to && older.has(to) && own ? { title: own.title, description: own.description || (note(to)?.statement ?? "") } : t);
     const text = { title: words.title, description: open ? withCorrection(withoutCorrection(words.description), now.line) : t.description };
     if (!same(words)) await wroteTicket({ id: t.id, ...text }, words.va);
     if (text.title !== t.title || text.description !== t.description) Object.assign(patch, text);
@@ -874,7 +891,8 @@ async function settleTickets(held: Held[], { said, gone = [], since }: { said?: 
     const write = db().from("tasks").update(patch).eq("id", t.id);
     const done = wrote(await (moved && t.origin_fact_id ? write.eq("origin_fact_id", t.origin_fact_id) : write).select("id")) as { id: string }[];
     const standing = chain.find((n) => n.id === to);
-    const says = said ?? (standing && standing !== chain[0] ? afterLine(standing.title, standing.statement, now.day) : null);
+    // To an older one that was read late, and back from it, the request does change.
+    const says = (standing && (older.has(standing.id) || older.has(t.origin_fact_id ?? "")) ? afterLine(standing.title, standing.statement, now.day) : said) ?? (standing && standing !== chain[0] ? afterLine(standing.title, standing.statement, now.day) : null);
     if (done.length && moved && says && OPEN_WORK.includes(t.status)) await systemMessage(t.id, says);
   }
 }
@@ -1210,9 +1228,10 @@ async function runExtraction(eventId: string) {
     const { error } = await db().from("projects").update({ deal_type: result.deal }).eq("id", project.id).eq("deal_type", "other");
     if (error) logDetail("buyer or seller not saved", error);
   }
-  if (ready.length) for (const f of inserted) if (turned.has(f.position)) await putBefore(event, zone, f.id, turned.get(f.position) as string);
   // The work of a note that a later one replaced is the work of the later one.
-  const untouched = inserted.filter((f) => !turned.has(f.position));
+  const behind = new Set<string>();
+  if (ready.length) for (const f of inserted) if (turned.has(f.position) && (await putBefore(event, zone, f, turned.get(f.position) as string))) behind.add(f.id);
+  const untouched = inserted.filter((f) => !behind.has(f.id));
   // A promise made anew keeps the ticket it already has. Only then is it known which notes still need one.
   const followed = ready.length ? await followPromises(event, untouched.map((f) => ({ ...f, heard: heard[f.position] })), settles, [agentRow?.name ?? "", project.client_name]) : [];
   // Action items open only once the notes are in place, so a ticket never points at a conversation that is not there.
@@ -1231,9 +1250,12 @@ async function runExtraction(eventId: string) {
 
 /**
  * Puts a note of a conversation that was read late before the later one it speaks of: between that one and what that one
- * had replaced. A later note that counts already closes it at once, as its submit would have done.
+ * had replaced. A later note that counts already closes it at once, as its submit would have done. The ticket of the
+ * later one learns of a promise, so it can go there when the later one falls. Answers whether the note stands there now.
  */
-async function putBefore(event: { occurred_at: string }, zone: string, id: string, later: string): Promise<void> {
+async function putBefore(event: { occurred_at: string; project_id: string }, zone: string, older: ActionSource, later: string): Promise<boolean> {
+  const id = older.id;
+  let over: string | null = null;
   type Link = { id: string; event_id: string; supersedes_id: string | null; events: { occurred_at: string } };
   const read = async (note: string) => q(await db().from("facts").select("id,event_id,supersedes_id,events!inner(occurred_at)").eq("id", note).maybeSingle()) as unknown as Link | null;
   const put = async () => {
@@ -1244,17 +1266,18 @@ async function putBefore(event: { occurred_at: string }, zone: string, id: strin
       if (!before || userDay(before.events.occurred_at, zone) <= userDay(event.occurred_at, zone)) break;
       at = before;
     }
-    const { id: over, supersedes_id: was } = at;
-    if (over === id) return;
+    const { id: next, supersedes_id: was } = at;
+    if (next === id) return;
     if (was !== id) {
       wrote(await db().from("facts").update({ supersedes_id: was }).eq("id", id).select("id"));
       await whileOpen([at.event_id], async () => {
-        const write = db().from("facts").update({ supersedes_id: id }).eq("id", over);
+        const write = db().from("facts").update({ supersedes_id: id }).eq("id", next);
         const done = wrote(await (was ? write.eq("supersedes_id", was) : write.is("supersedes_id", null)).select("id")) as { id: string }[];
         // Another conversation that is read at the same moment took this place.
         if (done.length === 0) throw new Error("the later note was changed meanwhile");
       });
     }
+    over = next;
     // By the time it was submitted, not by its state: another older note may have it open for its own write just now.
     const after = ((await laterNotes([id])).get(id) ?? []).filter((x) => ["approved", "edited"].includes(x.verdict));
     const submitted = await inParts(after.map((x) => x.event_id), 100, async (part) => q(await db().from("events").select("id").in("id", part).not("submitted_at", "is", null)) as { id: string }[]);
@@ -1265,6 +1288,13 @@ async function putBefore(event: { occurred_at: string }, zone: string, id: strin
   };
   // The conversation is read by now, and its tickets still have to open.
   await put().catch(put).catch((err) => logDetail("an older note was not put before the later one", err));
+  if (!over) return false;
+  const tell = async (newer: string[]) => {
+    const tasks = (await everyRow((from, to) => db().from("tasks").select("*").eq("project_id", event.project_id).order("id").range(from, to))) as Task[];
+    for (const h of await heldBy(tasks)) if (newer.some((n) => h.notes.has(n) || h.older.has(n))) await audit(null, READ_LATE, "task", h.task.id, { note: id });
+  };
+  if (older.section === "next_steps" && isWork(older.tag) && older.suggested_task) await tell([over, later]).catch((err) => logDetail("a ticket was not told of its older note", err));
+  return true;
 }
 
 /**
@@ -2104,13 +2134,13 @@ async function ticketsLeaving(p: Profile, event: { id: string; agent_id?: string
   const mine = new Set(notes.map((n) => n.id));
   const all = (await everyRow((from, to) => db().from("tasks").select("*").eq("project_id", event.project_id).order("created_at").order("id").range(from, to))) as Task[];
   const held = await heldBy(all.filter((t) => t.origin_event_id === event.id || (t.origin_fact_id && mine.has(t.origin_fact_id))));
-  const others = Array.from(new Set(held.flatMap((h) => [...h.notes]))).filter((id) => !mine.has(id));
-  const standing = (await inParts(others, 100, async (part) => q(await db().from("facts").select("id,event_id,created_at").in("id", part).neq("verdict", "declined")) as { id: string; event_id: string; created_at: string }[])).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const others = Array.from(new Set(held.flatMap((h) => [...h.notes, ...h.older]))).filter((id) => !mine.has(id));
+  const standing = (await inParts(others, 100, async (part) => q(await db().from("facts").select("id,event_id,suggested_task,created_at").in("id", part).neq("verdict", "declined")) as { id: string; event_id: string; suggested_task: unknown; created_at: string }[])).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const why = await holding(p, event, held.map((h) => h.task));
   const out: Leaving = { gone: [], open: [], asked: [], history: [], staying: [] };
   const stops: { title: string; held: Hold }[] = [];
-  for (const { task: t, notes: chain } of held) {
-    const home = standing.findLast((n) => chain.has(n.id));
+  for (const { task: t, notes: chain, older } of held) {
+    const home = standing.findLast((n) => chain.has(n.id)) ?? standing.findLast((n) => older.has(n.id) && n.suggested_task);
     // It came from an earlier conversation and goes back to it.
     if (home && t.origin_event_id !== event.id) continue;
     const closed = t.status === "cancelled" || t.status === "dismissed";

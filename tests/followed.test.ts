@@ -1474,6 +1474,72 @@ test("hm3-1: a promise that a later conversation made anew opens no second ticke
   assert.deepEqual([tables.tasks.length, ticket.status, ticket.origin_fact_id], [1, "received", factOf(newer).id]);
 });
 
+/** A promise to send the sales by this day of December. */
+const sales = (day: string, date: string, over: Row = {}): Row => ({ ...COMPS, statement: `Diane will send Connie the sales by ${day}.`, follow_up_date: date, suggested_task: { ...SALES, description: `Three sales by ${day}.` }, ...over });
+const [WED, THU] = [["Wednesday, December 30", "2026-12-30"], ["Thursday, December 31", "2026-12-31"]] as const;
+/** Every request of the client, with the sentence of its note, the day it is wanted by and its text. */
+const requests = async () => (await va("getProject", { project_id: PROJECT })).tasks.map((t: Row) => [t.status, factById(t.origin_fact_id)?.statement, t.promised, t.description]);
+const factById = (id: string) => tables.facts.find((f) => f.id === id);
+
+for (const how of ["declined", "deleted by the VA", "deleted by the User", "moved by the VA"]) for (const checked of ["checked before", "checked after"]) {
+  test(`hm3-1: the later promise is ${how}, and the older one, ${checked}, has its request`, async () => {
+    const newer = await add(user, "Saturday", "text_upload", [sales(...THU)], [], TALK, DEC26);
+    const [ticket] = tables.tasks;
+    const older = await add(user, "Monday", "text_upload", [sales(...WED, { supersedes_id: factOf(newer).id, change_type: "changed" })], [], TALK, DEC21);
+    const kept = factOf(older).id;
+    const as = { ...ticket };
+    if (checked === "checked before") await submit(older);
+    // As long as the later one stands, nothing on its request tells of the older one.
+    assert.deepEqual([tables.tasks.length, tables.tasks[0], threadOf(ticket).length], [1, as, 1]);
+    if (how === "declined") await submit(newer, [factOf(newer).id]);
+    else if (how === "moved by the VA") {
+      const gil = randomUUID();
+      tables.projects.push({ ...tables.projects[0], id: gil, client_name: "Gil Ortiz" });
+      answer = { summary: "A summary.", settles: [], speakers: {}, facts: [] };
+      await va("moveEvent", { event_id: newer, project_id: gil });
+      await new Promise((r) => setTimeout(r, 100));
+    } else await (how === "deleted by the VA" ? va : user)("deleteEvent", { event_id: newer });
+    const right = [["received", "Diane will send Connie the sales by Wednesday, December 30.", "2026-12-30", "Three sales by Wednesday, December 30."]];
+    assert.deepEqual([await requests(), ticket.origin_fact_id], [right, kept]);
+    assert.equal(threadOf(ticket).at(-1), 'After "Monday": Diane will send Connie the sales by Wednesday, December 30.');
+    if (checked === "checked after") await submit(older);
+    assert.deepEqual([await requests(), await readsNow()], [right, ["Diane will send Connie the sales by Wednesday, December 30."]]);
+    // It falls as well: then nobody needs it.
+    if (checked === "checked before") await va("reopenEvent", { event_id: older });
+    if (checked === "checked before") {
+      await submit(older, [kept]);
+      assert.equal(ticket.status, "cancelled");
+    }
+  });
+}
+
+test("hm3-1: a later promise that is declined and approved again has its request back, with its own day and words", async () => {
+  const newer = await add(user, "Saturday", "text_upload", [sales(...THU)], [], TALK, DEC26);
+  await add(user, "Monday", "text_upload", [sales(...WED, { supersedes_id: factOf(newer).id, change_type: "changed" })], [], TALK, DEC21);
+  const at = (statement: string, day: string, text: string) => [["received", statement, day, text]];
+  const [wed, thu] = [at("Diane will send Connie the sales by Wednesday, December 30.", "2026-12-30", "Three sales by Wednesday, December 30."), at("Diane will send Connie the sales by Thursday, December 31.", "2026-12-31", "Three sales by Thursday, December 31.")];
+  for (let i = 0; i < 2; i += 1) {
+    assert.deepEqual(await requests(), thu);
+    await va("setVerdict", { fact_id: factOf(newer).id, verdict: "declined" });
+    assert.deepEqual(await requests(), wed);
+    await va("setVerdict", { fact_id: factOf(newer).id, verdict: "approved" });
+  }
+  assert.deepEqual(await requests(), thu);
+  assert.equal(threadOf(tables.tasks[0]).at(-1), 'After "Saturday": Diane will send Connie the sales by Thursday, December 31.');
+});
+
+test("hm3-1: a middle promise read last gets the request when the last one falls, and not before", async () => {
+  const first = await add(user, "First", "text_upload", [sales("Monday, December 28", "2026-12-28")], [], TALK, DEC10);
+  await submit(first);
+  const newer = await add(user, "Saturday", "text_upload", [sales(...THU, { supersedes_id: factOf(first).id, change_type: "changed" })], [], TALK, DEC26);
+  await submit(newer);
+  const middle = await add(user, "Monday", "text_upload", [sales(...WED, { supersedes_id: factOf(newer).id, change_type: "changed" })], [], TALK, DEC21);
+  await submit(middle);
+  assert.deepEqual((await requests()).map((r: Row) => r.slice(0, 3)), [["received", "Diane will send Connie the sales by Thursday, December 31.", "2026-12-31"]]);
+  await va("deleteEvent", { event_id: newer });
+  assert.deepEqual((await requests()).map((r: Row) => r.slice(0, 3)), [["received", "Diane will send Connie the sales by Wednesday, December 30.", "2026-12-30"]]);
+});
+
 test("hm3-1: moved to a client whose newer conversation says otherwise, the older one stays behind it", async () => {
   const other = randomUUID();
   tables.projects.push({ ...tables.projects[0], id: other, client_name: "Dana Whitfield" });
