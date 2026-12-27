@@ -5424,6 +5424,27 @@ stillDay("R9 also-p6: every note that changed after a draft was written is told 
   assert.deepEqual((await list())[1], []);
 });
 
+stillDay("re-2: a phone number or a person that changed after the draft is told before delivery, and only there", async () => {
+  const [lender, escrow, brother] = ["Nora Hale is the lender, at 206 555 0110.", "Escrow is with Sam Ortiz at Puget Escrow.", "Abe Lind is the brother of Connie."].map(visitor);
+  const [now, jill, right] = ["Nora Hale is the lender, at 206 555 0199.", "Escrow is with Jill Moss at Puget Escrow.", "Nora Hale is the lender, at 206 555 0177."];
+  await movedIn([lender, escrow, brother], [[lender, now], [escrow, jill]]);
+  const [task] = tables.tasks;
+  const list = async () => { const t = await va("getTask", { task_id: task.id }); return [t.task.changed_since.map((c: Row) => c.statement), (t.draft.changed ?? []).map((c: Row) => c.statement).sort()]; };
+  assert.deepEqual(await list(), [[], [jill, now].sort()]);
+  // The User corrects it once more: one line, with the words that stand now.
+  const note = tables.facts.find((f) => f.statement === now) as Row;
+  await user("answerFact", { fact_id: note.id, answer: "not_right", from_statement: now, statement: right });
+  assert.deepEqual((await list())[1], [jill, right].sort());
+  await user("answerFact", { fact_id: note.id, answer: "undo" });
+  assert.deepEqual((await list())[1], [jill, now].sort());
+  // What the User says is not true is told as well.
+  await user("answerFact", { fact_id: (tables.facts.find((f) => f.statement === brother.statement) as Row).id, answer: "not_right", from_statement: brother.statement });
+  assert.deepEqual((await list())[1], ["Diane said this is not true: Abe Lind is the brother of Connie.", jill, now].sort());
+  // A draft written after that knows them.
+  await redraft(task.id);
+  assert.deepEqual(await list(), [[], []]);
+});
+
 const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };
 stillDay("f25: a promise made anew with another day for the thing it is for strikes the old one in the instruction and names it in the draft", async () => {
   const first = await add(user, "First call", "text_upload", [CHECKLIST]);

@@ -471,9 +471,9 @@ const newest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date
 /**
  * The notes that stand now and replaced an older one, or that the User corrected, between these two times. Each change once.
  * A promise counts when a newer note gave it another day, hour or amount. The promise of an open ticket is left out: its
- * first line says it. before is what was said until then, where a note carries that.
+ * first line says it. before is what was said until then, where a note carries that. people: the notes about a person count too.
  */
-function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, from: number, to: number): Found[] {
+function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, from: number, to: number, people = false): Found[] {
   const during = (iso: string) => Date.parse(iso) > from && Date.parse(iso) <= to;
   const stepsOf = (n: ChangeNote) => stepsIn(steps.get(n.id), from, to);
   const known = new Map(notes.map((n) => [n.id, n]));
@@ -522,10 +522,10 @@ function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordSt
     return [...new Set(said)];
   };
   const own = (n: ChangeNote) => n.section === PROMISES && task.status !== "delivered" && n.id === task.origin_fact_id;
-  const told = (n: ChangeNote, section: string, before: string | null) => MATTERS.includes(section) || (section === PROMISES && !own(n) && movedFigure(stood(n) ?? before ?? "", n));
+  const told = (n: ChangeNote, section: string, before: string | null) => MATTERS.includes(section) || (people && section === "people") || (section === PROMISES && !own(n) && movedFigure(stood(n) ?? before ?? "", n));
   for (const n of notes) {
     // Of a chain only the newest still stands.
-    if (!counts(n) || n.resolved_at || replaced.has(n.id) || n.section === "people") continue;
+    if (!counts(n) || n.resolved_at || replaced.has(n.id) || (n.section === "people" && !people)) continue;
     if (firstLine.includes(plain(n.statement))) continue;
     const made = stepsOf(n);
     const last = made.at(-1);
@@ -546,7 +546,7 @@ function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordSt
   }
   // A note that was there and was taken away since. The one before it stands again. Without one, only what the User said is not true is told.
   for (const n of notes) {
-    if (replaced.has(n.id) || during(n.created_at) || ![...MATTERS, PROMISES].includes(n.section)) continue;
+    if (replaced.has(n.id) || during(n.created_at) || ![...MATTERS, PROMISES, ...(people ? ["people"] : [])].includes(n.section)) continue;
     // Said by the User, and still with the VA.
     if (n.denied && during(n.denied.at) && n.section !== PROMISES) found.push({ note: { ...n, checked: false }, say: `${n.denied.by} said this is not true: ${n.statement}`, before: null, old: [n.statement], gone: n.statement, at: n.denied.at, byUser: false, again: true });
     const gone = steps.get(n.id)?.findLast((s) => !s.undone);
@@ -598,9 +598,9 @@ export function changedSince(task: AnyTask, notes: ChangeNote[], steps: Map<stri
   return shown(withOtherDays({ ...task, text: null }, notes, kept, Date.parse(task.created_at), to, names[0], names[1]));
 }
 
-/** All that changed for the client since a draft of this open ticket was written, whether or not it seems to touch the work. The ticket's own promise has its words on top. */
+/** All that changed for the client since a draft of this open ticket was written, whether or not it seems to touch the work, also a phone number or who somebody is. The ticket's own promise has its words on top. */
 export function changedAll(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>): ChangedSince[] {
-  return shown(changesIn(task, notes, steps, Date.parse(task.created_at), Infinity).filter((c) => !c.early && c.note.id !== task.origin_fact_id), Infinity);
+  return shown(changesIn(task, notes, steps, Date.parse(task.created_at), Infinity, true).filter((c) => !c.early && c.note.id !== task.origin_fact_id), Infinity);
 }
 
 /** The older deadline of another promise, and the note that gives it a new one. */
