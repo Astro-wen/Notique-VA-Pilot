@@ -31,10 +31,16 @@ export function withOldDay(statement: string, parts: AmountPart[] | null | undef
 
 /** The same for a promise that was moved by hand: now is its whole sentence with the day it has now. Null where the two differ in more than that day. */
 export function withDayNow(statement: string, now: string, old: { start: number; end: number }, parts?: AmountPart[] | null): AmountPart[] | null {
-  const [front, behind] = [statement.slice(0, old.start), statement.slice(old.end)];
-  if (!now.startsWith(front) || !now.endsWith(behind)) return null;
-  const day = now.slice(front.length, now.length - behind.length);
-  return withOldDay(statement, parts, old).map((p) => (p.now === "" && p.text === statement.slice(old.start, old.end) ? { ...p, now: day } : p));
+  // The hour of the older day went with it: "by noon on Tuesday, December 29", "by Tuesday, December 29 at noon".
+  const first = /(?<=\s)(?:noon|midnight|\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?),?\s+(?:on\s+)?$/i.exec(statement.slice(0, old.start))?.[0].length ?? 0;
+  const last = /^,?\s+(?:at|by|before)\s+(?:noon|midnight|\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?)(?![\p{L}\d])/iu.exec(statement.slice(old.end))?.[0].length ?? 0;
+  for (const { start, end } of [old, { start: old.start - first, end: old.end }, { start: old.start, end: old.end + last }]) {
+    const [front, behind] = [statement.slice(0, start), statement.slice(end)];
+    if (!now.startsWith(front) || !now.endsWith(behind) || now.length <= front.length + behind.length) continue;
+    const day = now.slice(front.length, now.length - behind.length);
+    return withOldDay(statement, parts, { start, end }).map((p) => (p.now === "" && p.text === statement.slice(start, end) ? { ...p, now: day } : p));
+  }
+  return null;
 }
 
 /** As plain text, with what stands now in the place of what is struck. */

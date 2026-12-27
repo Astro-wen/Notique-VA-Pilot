@@ -5461,6 +5461,15 @@ stillDay("re-4: the day of a reason belongs to what the reason speaks of", async
   }
 });
 
+stillDay("ed2-11: a promise moved by hand has one day where the hour stood in front of the older one", async () => {
+  for (const [when, struck] of [["noon on Tuesday, December 29", "noon on Tuesday, December 29"], ["5 PM on Tuesday, December 29", "5 PM on Tuesday, December 29"], ["Tuesday, December 29 at noon", "Tuesday, December 29 at noon"], ["Tuesday, December 29", "Tuesday, December 29"]]) {
+    clean();
+    await submit(await add(user, "Call", "text_upload", [{ ...PLUMBERS, statement: `Diane will send Connie the tax bill by ${when}.`, follow_up_date: "2026-12-29", suggested_task: { title: "Send the tax bill", description: "The tax bill of the house.", category: "Email draft" } }]));
+    await user("updateTask", { task_id: tables.tasks[0].id, needed_by: "2027-01-06" });
+    assert.deepEqual(await struckNotes(), [`Diane will send Connie the tax bill by ~${struck}~Wednesday, January 6.`], when);
+  }
+});
+
 stillDay("ed2-3: one day for one inspection, also where the newer note names the day it moved from", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const be: Row = { section: "next_steps", tag: "User", statement: "Diane will be at 62 Quarry Lane for the home inspection on Tuesday, January 5 at 9 AM." };
