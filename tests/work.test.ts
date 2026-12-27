@@ -153,6 +153,7 @@ test("an open question that a ticket or a promise is about already is not asked 
   assert.ok(!covers("Pull the listing details for the 104th Ave NE rambler. Include the year built and the roof age.", washer));
   assert.ok(!covers("Draft the pre-photo clear-out list for 412 Larch St.", "Does the shed stay with 412 Larch St? Ed wants to take it, and Marian is not sure yet."));
   assert.ok(!covers("Draft the offer summary for 1845 Quitman St. Draft a summary of the offers received so far.", "Should the offer summary due Thursday, December 31 cover offers received before the open house on Saturday, January 9?"));
+  assert.ok(covers("Hi Helen, does Teddy mean next Friday as January 1 or January 8?", '"Next Friday at one": is that Friday, January 1 or Friday, January 8?'));
   assert.ok(!covers("Morgan will book the stager for Friday, January 8 at 10 AM.", "Has Nell chosen a moving company?"));
   const note = (id: string, verdict: string, project_id = "p") => ({ id, project_id, agent_id: "u", verdict, statement: washer, created_at: "2026-12-20T00:00:00Z", verified_at: null });
   const rows: CheckinRows = { tasks: [], projects: [], notes: [note("open", "approved"), note("other client", "approved", "q"), note("hers", "insufficient")], underway: [{ project_id: "p", text: "Ask whether the washer and dryer stay" }] };
