@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
 import { workNames } from "@/lib/server/checkin";
-import { afterSwitch, dayLine, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName, isOneThing, isOrder } from "@/components/va/words";
+import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName, isOneThing, isOrder } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -262,6 +262,36 @@ test("P4: a date worked out from next weekend is not clear", () => {
   assert.equal(clear("No showings while Greta's sister Ida visits."), true);
   assert.equal(clear("The walk through is on Tuesday, December 29.", "Let's do the walk through next Tuesday"), false);
   assert.equal(clear("The walk through is on Tuesday, December 29.", "Let's do the walk through Tuesday next door"), true);
+});
+
+test("va12j-2 (R20): a next Friday with no date beside it is no clear note, and the summary is named before Submit", () => {
+  const quote = "We gave the buyers until next Friday at noon.";
+  const clear = (statement: string) => isCarried({ statement, evidence: [{ speaker: "Paula", quote }] }, { own: ["Paula Reyes", "Phyllis Arden"], lines: [{ speaker: "Paula", text: quote }] });
+  assert.equal(clear("Paula gave the buyers until next Friday at noon to answer."), false);
+  assert.equal(clear("Paula gave the buyers until noon to answer."), true);
+  for (const [statement, words] of [
+    ["Next Friday the photos are taken.", "next Friday"],
+    ["The photos are next Fri.", "next Fri"],
+    ["Ida visits next weekend.", "next weekend"],
+    ["Tomorrow the sign goes up.", "tomorrow"],
+    ["The answer is due next Friday, January 8.", null],
+    ["The answer is due next Friday at noon, January 8.", null],
+    ["The answer is due next Friday at 12 p.m. (Jan 8).", null],
+    ["The answer is due next Friday the 8th.", null],
+    ["The answer is due January 8, next Friday.", null],
+    ["Offers are due January 8. The photos are next Friday.", "next Friday"],
+    ["The photos are next Friday, and offers are due January 20.", "next Friday"],
+    ["The closing is next month.", null],
+    ["The Fridays next door are friendly.", null],
+  ] as const) assert.equal(dayMissing(statement), words, statement);
+
+  const summary = "Paula gave the buyers until next Friday at noon.";
+  const question = { section: "questions", verdict: "approved", resolved_at: null, statement: "Is it Friday, January 1 or Friday, January 8?" } as Fact;
+  assert.equal(passingIn(summary, []), "next Friday");
+  assert.equal(passingIn(summary, [question]), null);
+  for (const over of [{ verdict: "declined" }, { resolved_at: "2026-12-26T00:00:00Z" }, { section: "timeline" }, { statement: "Is it Tuesday, January 5 or Tuesday, January 12?" }]) assert.equal(passingIn(summary, [{ ...question, ...over } as Fact]), "next Friday");
+  assert.equal(passingIn("Today they met.", [question]), "today");
+  assert.equal(passingIn("They met.", []), null);
 });
 
 test("P5: after Submit the line says who really has the notes", () => {

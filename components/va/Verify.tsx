@@ -19,7 +19,7 @@ import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
 import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
 import { conversationHandled } from "./Queue";
-import { daysNamed, isCarried, otherDays, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
+import { dayMissing, daysNamed, isCarried, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, writeTheDay, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -1368,7 +1368,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const stale = staleIn(summary, facts, saidOn).slice(0, 2);
 
   // The User reads the summary on another day, when "tomorrow" is wrong.
-  const passing = relativeDay(summary);
+  const passing = passingIn(summary, facts);
   const guessed = readOnly ? [] : guessedIn(summary, detail.lines);
   const missing = readOnly ? [] : inNoNote(summary, facts, saidOn).slice(0, 2);
   // Before Submit the same lines stand once more, three at most: the figures, and the words that nobody said.
@@ -1831,6 +1831,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         ));
                       const unsure = isUnsure(f) && !isReworded(f) && !done;
                       const guesses = readOnly || f.verdict === "declined" ? { note: [], ticket: [] } : guessedOn(f, context);
+                      // A question may ask which day it is.
+                      const undated = !readOnly && f.verdict === "pending" && f.section !== "questions" ? dayMissing(f.statement) : null;
                       // The bulk button leaves this note out and no line of its own says why, so the eye is sent to it.
                       const closer = !unsure && !done && !readOnly && f.origin === "ai" && f.section !== "questions" && !isReworded(f) && !saidNotTrue(f) && !clear.includes(f.id) && !lacksDay(f) && otherDays(f, saidOn).length === 0 && !guesses.note.length && !guesses.ticket.length;
                       // A source of one line stands beside the notes as it is.
@@ -1993,6 +1995,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 <Marked text={f.statement} words={guesses.note} />
                               </p>
                               {guesses.note.length ? <p className="mt-1 text-[13px] text-warn">{nobodySaid(guesses.note)}</p> : null}
+                              {undated ? <p className="mt-1 text-[13px] text-warn">{writeTheDay(undated)}</p> : null}
                               {f.verdict === "pending" && stillSays(f, facts, saidOn) ? <p className="mt-1 text-[13px] tabular-nums text-warn">Still says {stillSays(f, facts, saidOn)}.</p> : null}
                               {saidNotTrue(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{first} said this is not true.</p> : null}
                               {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}
@@ -2320,7 +2323,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <p key={line} className="text-ink">{line}</p>
             ))}
             {unsaid ? <p className="text-ink">{unsaid}</p> : null}
-            {passing ? <p className="text-ink">{`The summary says "${passing.toLowerCase()}". ${first} may read it on another day.`}</p> : null}
+            {passing ? <p className="text-ink">{`The summary says "${passing}". ${first} may read it on another day.`}</p> : null}
             {summary && (declined || changed || passing || figures.length || guessed.length) ? <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p> : null}
           </div>
         ) : null}

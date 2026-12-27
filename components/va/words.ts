@@ -127,6 +127,9 @@ const RELATIVE = /\b(?:tomorrow|tonight|today|yesterday|this (?:morning|afternoo
 /** The first such word in a text, as it is written there. Null when it has none. */
 export const relativeDay = (text: string): string | null => text.match(RELATIVE)?.[0] ?? null;
 
+/** "Next Friday" as it stands in the middle of a sentence. */
+const inside = (words: string) => words[0].toLowerCase() + words.slice(1);
+
 const bareName = (word: string) => word.replace(/['’]s?$/, "").toLowerCase();
 /** Whether a text has this word, also as "Biscuit's" or "the Novaks". */
 const holdsWord = (text: string, word: string) => (text.match(/[\p{L}][\p{L}'’-]*/gu) ?? []).some((w) => bareName(w) === word || bareName(w) === `${word}s` || `${bareName(w)}s` === word);
@@ -205,13 +208,40 @@ function clockTimes(quote: string): Clock[] {
 /** A day that two people can take for two dates. */
 const WHICH_DAY = /\bnext\s+(?:weekend|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)\b/i;
 const FULL_DATE = new RegExp(`\\b${MONTH}\\s+\\d{1,2}\\b|\\b\\d{1,2}/\\d{1,2}\\b`);
+/** The date of such a day directly behind it, "next Friday at noon, January 8", or in front of it, "January 8 (next Friday)". */
+const A_DATE = `(?:${FULL_DATE.source}|\\bthe\\s+\\d{1,2}(?:st|nd|rd|th)\\b)`;
+const DATED_AFTER = new RegExp(`^(?:,?\\s+(?:at|by|around)\\s+(?:noon|midnight|[\\w:]+(?:\\s?[ap]\\.?m\\b\\.?)?))?[\\s,(]*(?:on\\s+)?${A_DATE}`, "i");
+const DATED_BEFORE = new RegExp(`${A_DATE}(?:,?\\s+20\\d{2})?[\\s,(]*$`, "i");
+
+/** The first "next Friday" of a text that has no date beside it, as it stands inside a sentence. Read a week later it is another day. */
+export function undatedNext(text: string): string | null {
+  const bare = [...text.matchAll(new RegExp(WHICH_DAY.source, "gi"))].find((m) => !DATED_AFTER.test(text.slice(m.index + m[0].length)) && !DATED_BEFORE.test(text.slice(0, m.index)));
+  return bare ? inside(bare[0]) : null;
+}
+
+/** What a note asks to have a day written for: "tomorrow", "next Friday". */
+export const dayMissing = (statement: string): string | null => {
+  const passing = relativeDay(statement);
+  return passing ? inside(passing) : undatedNext(statement);
+};
+export const writeTheDay = (words: string) => `Write the day in place of "${words}".`;
+
+/** The word of the summary that is wrong on another day. "Next Friday" waits while a question about that day is still open among the notes. */
+export function passingIn(summary: string, notes: Pick<Fact, "section" | "verdict" | "resolved_at" | "statement">[]): string | null {
+  const passing = relativeDay(summary);
+  if (passing) return inside(passing);
+  const next = undatedNext(summary);
+  const day = next?.split(/\s+/)[1].slice(0, 3).toLowerCase();
+  const asked = notes.some((f) => f.section === "questions" && f.verdict !== "declined" && !f.resolved_at && new RegExp(`\\b${day}`, "i").test(f.statement));
+  return asked ? null : next;
+}
 
 /**
  * Whether the quotes under a note carry it, as they are shown: every amount of money, every clock time and every person
- * or pet in it is found there, no word in it goes out of date, and no date in it was worked out from "next weekend". The speaker stands beside each quote, so that name is found as well.
+ * or pet in it is found there, no word in it goes out of date ("tomorrow", a "next Friday" with no date), and no date in it was worked out from "next weekend". The speaker stands beside each quote, so that name is found as well.
  */
 export function isCarried(note: Pick<Fact, "statement"> & { evidence: { speaker: string; quote: string }[] }, context: NoteContext): boolean {
-  if (relativeDay(note.statement)) return false;
+  if (dayMissing(note.statement)) return false;
   if (FULL_DATE.test(note.statement) && note.evidence.some((q) => WHICH_DAY.test(q.quote))) return false;
   const quotes = quotesFor(note.evidence, note.statement).map((q) => ({ ...q, quote: shownOf(q.quote, note.statement, context) }));
   const text = quotes.map((q) => q.quote).join("\n");
