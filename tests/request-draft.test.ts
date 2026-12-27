@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { TITLE_MAX, readRequestDraft, splitRequest, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
+import { TITLE_MAX, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { sameTry } from "@/lib/client/tries";
 
 const kept = new Map<string, string>();
@@ -103,4 +103,12 @@ test("ua3j-1: the rest stands above what was typed under Details", () => {
   assert.equal(withRest("and the rest.", " Two of them\n"), "and the rest.\n\nTwo of them");
   assert.equal(withRest("", "Two of them"), "Two of them");
   assert.equal(withRest("and the rest.", "  "), "and the rest.");
+});
+
+test("hu3-06, rb3-1: after a lost answer the same words are the same request, with the photo or without", () => {
+  const tried = sameTry(null, tryOf({ ...typed, files: ["leak.jpg"] } as typeof typed));
+  writeRequestDraft("u1:p1", { ...typed, tried });
+  const back = readRequestDraft("u1:p1")!;
+  assert.equal(sameTry(back.tried, tryOf(back)).id, tried.id);
+  for (const other of [{ title: "Order two signs" }, { pid: "p2" }, { needed: "2026-12-31" }, { hour: "" }, { description: "" }]) assert.notEqual(sameTry(back.tried, tryOf({ ...back, ...other })).id, tried.id);
 });

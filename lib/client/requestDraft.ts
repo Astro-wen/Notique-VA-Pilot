@@ -52,6 +52,9 @@ export function writeRequestDraft(scope: string, draft: Omit<RequestDraft, "at" 
   store(drafts);
 }
 
+/** What tells one request from another: its words, client and day. The files are not part of it, or the same words without the photo that could not be kept would be a second request. */
+export const tryOf = ({ pid, title, description, needed, hour }: Pick<RequestDraft, "pid" | "title" | "description" | "needed" | "hour">) => ({ pid, title, description, needed, hour });
+
 /** The most the name of a request holds, as the server cuts it. */
 export const TITLE_MAX = 140;
 /** The most its details hold. */

@@ -6,7 +6,7 @@ import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, c
 import { backLine, dayGone, notStartedBack, whatComes, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
-import { DETAILS_MAX, readRequestDraft, splitRequest, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
+import { DETAILS_MAX, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { addToRequest, fileMark, filesLeft, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
 import { useKeepOpen } from "@/lib/client/keepOpen";
@@ -39,6 +39,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   const toast = useToast();
   const { me } = useSession();
   const assistant = firstName(me?.assistant);
+  const user = me?.profile.id ?? "";
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   // The day is optional. Its field opens on demand, or when the request has one.
@@ -110,6 +111,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     // The words it opens with anyway are a new request, not one from earlier.
     const draft = found && start && found.title === start && !found.description.trim() && !found.needed ? null : found;
     tried.current = draft?.tried ?? null;
+    // The words came back and the photo that went with them could not.
+    const gone = draft?.tried ? (readFilesLeft(user, draft.tried.id)?.left ?? []) : [];
+    if (gone.length) setFileProblem(gone.length === 1 ? `Choose "${gone[0].name}" again.` : `Choose the ${gone.length} files again.`);
     setRestored(!!draft);
     if (draft) {
       if (projects && (draft.pid === NONE || clients.some((c) => c.id === draft.pid))) setPid(draft.pid);
@@ -157,7 +161,6 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     onSaved(saved);
     onClose();
   }
-  const user = me?.profile.id ?? "";
   /** Closed with the request sent. A file still on its way stops, and the request says that it did not go through. */
   function leave() {
     if (!made) return;
@@ -194,10 +197,15 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     setFailed(notThrough(missing, assistant));
     setRetry(true);
   }
+  /** What is chosen now is what may be missing on the request that the last try may have made. */
+  function choose(chosen: File[]) {
+    setFiles(chosen);
+    if (tried.current && readFilesLeft(user, tried.current.id)) keepFilesLeft(user, tried.current.id, filesLeft(chosen, sent.current));
+  }
   async function save() {
     const marks = files.map(fileMark);
     // The same again after a lost answer may have arrived in time, so its hour is not asked for anew.
-    const next = task ? null : sameTry(tried.current, { pid, title, description, marks, needed, hour });
+    const next = task ? null : sameTry(tried.current, tryOf({ pid, title, description, needed, hour }));
     const again = !!next && next.id === tried.current?.id && needed >= today;
     const typed = task ? details() : description;
     // What is longer than the name of a request goes on in its details, under the line that says what changed.
@@ -224,10 +232,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     try {
       const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title: name, ...(theirs ? {} : { description: text }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { id: tried.current?.id, project_id: pid, title: name, description: text, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) }, { limitMs: SEND_MS });
       dropDraft();
-      if (!task && files.length) {
-        if (tried.current && tried.current.id !== saved.id) keepFilesLeft(user, tried.current.id, null);
-        return await sendFiles(saved);
-      }
+      // Sent again without the photo, nothing of it is missing any more.
+      if (next && (next.id !== saved.id || !files.length)) keepFilesLeft(user, next.id, null);
+      if (!task && files.length) return await sendFiles(saved);
       finish(saved);
     } catch (err) {
       // Someone else moved the request on while this was open. Keep what was typed and offer the next best path.
@@ -400,7 +407,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
               }} placeholder="What it should cover, tone, anything to avoid" />
           </Field>
         )}
-        {task ? null : <RequestFiles files={files} assistant={assistant} busy={busy} problem={fileProblem} onChange={setFiles} onProblem={setFileProblem} />}
+        {task ? null : <RequestFiles files={files} assistant={assistant} busy={busy} problem={fileProblem} onChange={choose} onProblem={setFileProblem} />}
         {dated ? (
           <div>
             <div className="flex flex-wrap items-end gap-3">
