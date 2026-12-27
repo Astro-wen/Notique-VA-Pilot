@@ -53,11 +53,18 @@ export async function comingUp(
   if (rows.length === 0) return [];
   // The day on a suggested request counts before the one of its note, as on the VA's list.
   const idea = (r: Row) => r.tasks?.find((t) => t.status === "suggested")?.id ?? "";
+  // A question nobody has checked may be one that nobody asked. The one it replaces stands until the VA has, as on the client's page.
+  const guessed = (n: Pick<Row, "section" | "verified_by" | "events" | "said_at">) => n.section === "questions" && !n.said_at && n.verified_by !== user.id && (Array.isArray(n.events) ? n.events[0] : n.events)?.status !== "submitted";
+  const asked = rows.filter((r) => r.section === "questions").map((r) => r.id);
+  const later = await everyOf<Pick<Row, "section" | "verified_by" | "events"> & { id: string; supersedes_id: string }>(asked, (part) => db().from("facts").select("id,supersedes_id,section,verified_by,events!inner(status)").in("supersedes_id", part).neq("verdict", "declined").order("id"), fail);
+  // Once that one is answered itself, nothing waits for it any more.
+  const over = await replaced(later.map((n) => n.id));
+  const stands = new Set(asked.filter((id) => later.some((n) => n.supersedes_id === id) && later.every((n) => n.supersedes_id !== id || (guessed(n) && !over.has(n.id) && !settled.has(n.id)))));
   const [old, days, said] = await Promise.all([replaced(rows.map((r) => r.id)), daysOn(rows.map(idea).filter(Boolean)), promisesNow(rows)]);
   return rows
     .flatMap((r) => {
       const heard = Array.isArray(r.events) ? r.events[0] : r.events;
-      if (!heard || old.has(r.id) || settled.has(r.id) || said.get(r.id) === "") return [];
+      if (!heard || guessed(r) || (!stands.has(r.id) && (old.has(r.id) || settled.has(r.id))) || said.get(r.id) === "") return [];
       const typed = !!r.said_at || r.verdict === "edited" || r.verified_by === user.id;
       const day = noteDay({ ...r, said: !!r.said_at, agent_id: user.id, follow_up_date: days.has(idea(r)) ? (days.get(idea(r)) ?? null) : r.follow_up_date, day_off: days.has(idea(r)) && !days.get(idea(r)), day_set: days.has(idea(r)), as_now: said.get(r.id), typed, said_at: r.said_at ?? heard.occurred_at, tickets: (r.tasks ?? []).map((t) => t.status) }, now, user.timezone);
       return day === null ? [] : [{ id: r.id, project_id: r.project_id, day: ymd(day), text: said.get(r.id) ?? r.statement, ...(r.said_at ? { said: true } : {}), unverified: !!r.said_at || (r.verdict === "insufficient" || (heard.status !== "submitted" && r.verified_by !== user.id)) }];

@@ -5705,6 +5705,23 @@ stillDay("rf-1: a checked question stays on the User's page until the VA has che
   await submit(second);
   assert.deepEqual(await read(), [ASKS_AGAIN.statement]);
 });
+stillDay("rf-4: a question nobody has checked is not on home by its day, and the one it replaces stays there", async () => {
+  const coming = async () => (await herCard()).coming.map((c: Row) => [c.day, c.text]);
+  const first = await add(user, "First call", "text_upload", [{ ...ASKS, follow_up_date: "2026-12-30" }]);
+  assert.deepEqual(await coming(), []);
+  await submit(first);
+  assert.deepEqual(await coming(), [["2026-12-30", ASKS.statement]]);
+  const old = factOf(first).id;
+  const second = await add(user, "Second call", "text_upload", [{ ...ASKS_AGAIN, follow_up_date: "2026-12-31", supersedes_id: old }, { section: "timeline", tag: "Other", statement: "The painter comes on Tuesday, December 29.", follow_up_date: "2026-12-29" }], [old]);
+  assert.deepEqual(await coming(), [["2026-12-29", "The painter comes on Tuesday, December 29."], ["2026-12-30", ASKS.statement]]);
+  const answered = await add(user, "Third call", "text_upload", [{ section: "decisions", tag: "Decision", statement: "Connie will show the house in March.", supersedes_id: (tables.facts.find((f) => f.statement === ASKS_AGAIN.statement) as Row).id, change_type: "changed" }]);
+  assert.deepEqual(await coming(), [["2026-12-29", "The painter comes on Tuesday, December 29."]]);
+  tables.events.splice(tables.events.findIndex((e) => e.id === answered), 1);
+  tables.facts.splice(tables.facts.findIndex((f) => f.event_id === answered), 1);
+  await submit(second);
+  assert.deepEqual(await coming(), [["2026-12-29", "The painter comes on Tuesday, December 29."], ["2026-12-31", ASKS_AGAIN.statement]]);
+});
+
 stillDay("R9 also-p6: every note that changed after a draft was written is told once before the work goes out, also a right day with the older hour", async () => {
   const roof: Row = { section: "properties", tag: "Detail", subject: "9 Elm Way", statement: "The furnace is from 2016." };
   const now = "The home inspection is on Tuesday, January 5 at 2 PM.";
