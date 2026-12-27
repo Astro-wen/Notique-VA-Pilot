@@ -37,6 +37,8 @@ export interface Fixes {
   missing: (f: Fact) => string | null;
   /** What to send. */
   result: (f: Fact) => Correction;
+  /** The words that were typed about a note, or null. For one that is not on the page. */
+  words: (id: string) => string | null;
   /** Opens the box of a note with what was typed about it in another list. */
   take: (f: Fact, typed: Fix) => void;
 }
@@ -101,6 +103,7 @@ export function useFixes(list: string, tz?: string | null): Fixes {
       const day = dayToSave(of(f));
       return { statement: of(f).text.trim(), ...(day === undefined ? {} : { follow_up_date: day }) };
     },
+    words: (id) => fixes[id]?.text.trim() || null,
     take: (f, typed) => {
       setFixes((all) => ({ ...all, [f.id]: typed }));
       setOpen(f.id);

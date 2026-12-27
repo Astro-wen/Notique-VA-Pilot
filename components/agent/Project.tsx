@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Pencil, Plus } from "lucide-react";
 import { ApiError, rpc } from "@/lib/client/api";
-import { canSayNotRight, isAnswer } from "@/lib/client/asked";
+import { canSayNotRight, isAnswer, typedWords, wantsWords } from "@/lib/client/asked";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts, toLocalInput } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
 import { namedAs } from "@/lib/client/finished";
@@ -15,7 +15,7 @@ import { ContactsDialog, ContactsLine } from "../ClientContacts";
 import { DealFacts, FactRow, type NotRight } from "../DealFacts";
 import { FindNotes } from "../FindNotes";
 import { DeleteClientDialog, PastButton, PastLine } from "../PastClient";
-import { ConfirmItems } from "./ConfirmItems";
+import { ConfirmItems, keep as keepAnswer } from "./ConfirmItems";
 import { AnswerRow, useAnswered } from "../InPlace";
 import { useFixes, type Correction } from "./FixNote";
 import { Latest, Summary } from "./Latest";
@@ -378,29 +378,52 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const answers = useFixes(`${projectId}.confirm`, data?.agent.timezone);
   const rights = useFixes(`${projectId}.right`, data?.agent.timezone);
 
-  // The assistant checked the conversation while she was fixing a note of it. The box that fixes an unchecked note goes with that,
-  // so her words move into Not right on the same note, and one line says that they are not saved.
+  // The assistant went on with the conversation while she was fixing a note of it. The box that fixes an unchecked note goes with that.
+  // Her words move to where the note is asked about now, or into Not right on it. Of a note that is off the page while somebody
+  // checks its conversation they are kept until it is back. One line says that they are not saved, and where they are.
   const fixing = useRef<Fact | null>(null);
+  const waits = useRef<string | null>(null);
+  const [handed, setHanded] = useState<{ id: string; text: string } | null>(null);
   useEffect(() => {
     const id = fixes.open;
     if (!data || !id) return;
     const note = [...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])].find((f) => f.id === id);
     if (note?.unverified) {
       fixing.current = note;
+      waits.current = null;
       return;
     }
+    const assistant = firstName(data.va?.name);
+    const today = toLocalInput(null, data.agent.timezone).slice(0, 10);
     const before = fixing.current?.id === id ? fixing.current : null;
+    if (!note) {
+      const words = before ? !fixes.same(before) && typedWords(fixes.of(before), before, today) : fixes.words(id);
+      const at = data.events.find((e) => (!before || e.id === before.event_id) && ["ready", "in_review", "escalated"].includes(e.status));
+      if (words && at) {
+        // Said once. After the page was loaded anew it is known already.
+        if (before && waits.current !== id) toast(`Not saved yet. ${(at.status !== "escalated" && assistant) || "Notique"} is checking this conversation. Your words are kept.`, { tone: "error" });
+        waits.current = id;
+        return;
+      }
+      fixing.current = null;
+      fixes.stop(id);
+      if (words) toast(`Not saved: "${words}" This note no longer exists.`, { tone: "error" });
+      return;
+    }
     fixing.current = null;
     fixes.stop(id);
-    if (!note) {
-      if (!before || !fixes.same(before)) toast("Not saved. This note no longer exists.", { tone: "error" });
-      return;
-    }
     if (fixes.same(note)) return;
     const typed = fixes.of(note);
-    if (data.facts.includes(note) && canSayNotRight(note)) rights.take(note, typed);
-    const words = typed.text.trim();
-    toast(`Not saved: "${words.length > 60 ? `${words.slice(0, 60).trimEnd()}...` : words}"`, { tone: "error" });
+    const words = typedWords(typed, note, today);
+    const asks = data.needsInput?.includes(note);
+    if (asks && wantsWords(note, note.question)) {
+      keepAnswer(id, words);
+      setHanded({ id, text: words });
+    } else if (asks) answers.take(note, typed);
+    else if (data.facts.includes(note) && canSayNotRight(note)) rights.take(note, typed);
+    else return toast(`Not saved: "${words}" This note was just checked.${assistant ? ` Ask ${assistant} to change it.` : ""}`, { tone: "error" });
+    const who = firstName(asks ? (note.asker_left ? null : note.asked_by) : note.verified_by_name) ?? assistant ?? "Notique";
+    toast(`Not saved, because ${who} ${asks ? "has a question about" : "just checked"} this note. Your words are still in the box.`, { tone: "error" });
     // Only when the page has something new, or another box opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, fixes.open]);
@@ -707,7 +730,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
 
       {at === "status" ? (
         <div className="mt-4 space-y-4">
-          <ConfirmItems items={toConfirm} vaName={vaName} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} onChanged={() => reload(true)} />
+          <ConfirmItems items={toConfirm} vaName={vaName} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} handed={handed} onHanded={() => setHanded(null)} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && hasNotes ? (
             <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc] pointer-coarse:text-sm">

@@ -1929,7 +1929,7 @@ def one_client(browser, session):
         page.wait_for_timeout(900)
         at = box.bounding_box()
         check(f"hu-10: she {how} while it is submitted, and her words stand in Not right", box.input_value() == hers and 0 < at["y"] < 700, f"{box.input_value()} {at}")
-        check(f"hu-10: she {how}, and one line says they are not saved", page.inner_text("body").count(f'Not saved: "{hers}"') == 1)
+        check(f"hu-10: she {how}, and one line says they are not saved, why, and where they are", page.inner_text("body").count("Not saved, because Aaron just checked this note. Your words are still in the box.") == 1)
         page.locator("[id='note-price'] button:text-is('Save')").click()
         page.wait_for_selector("text=Sent to VA1.")
         check(f"hu-10: she {how}, and Save sends them to the assistant", last_call("answerFact") == {"fact_id": "price", "answer": "not_right", "from_statement": price, "statement": hers}, str(last_call("answerFact")))
@@ -1939,7 +1939,7 @@ def one_client(browser, session):
     fixing(promise, "Jarvis will send it on Friday, December 18.")
     refuse.append("correctFact")
     page.locator("main button:text-is('Save')").click()
-    page.wait_for_selector('text=Not saved: "Jarvis will send it on Friday, December 18."')
+    page.wait_for_selector('text=Not saved: "Jarvis will send it on Friday, December 18." This note was just checked. Ask VA1 to change it.')
     check("hu-10: a promise has no Not right, so the line alone holds her words", page.locator("main textarea").count() == 0)
     refuse.clear()
     fixing(price, None)
@@ -1950,12 +1950,76 @@ def one_client(browser, session):
     page.wait_for_timeout(400)
     check("hu-10: a box with nothing typed closes without a word", "Not saved" not in page.inner_text("body") and page.locator("main textarea").count() == 0)
     page.clock.set_fixed_time(NOW)
+    # The note is off her page while somebody checks the conversation, and comes back
+    again = ["2026-12-14T17:%d:00+00:00" % n for n in range(11, 40)]
+
+    def later():
+        page.clock.set_fixed_time(again.pop(0))
+        refresh()
+
+    box = page.locator("[aria-label='Correct this note']")
+    for status, who in (("in_review", "VA1"), ("escalated", "Notique")):
+        fixing(price, hers)
+        note = S["facts"].pop()
+        page_of["events"] = [event(EV2, "Texts: add Irvine to the list", status), event(EV1, "Office meeting", "submitted")]
+        later()
+        page.wait_for_selector(f"text=Not saved yet. {who} is checking this conversation. Your words are kept.")
+        box.wait_for(state="detached")
+        page.locator("text=Not saved yet.").wait_for(state="detached", timeout=12000)
+        later()
+        page.wait_for_timeout(600)
+        check(f"ra-3: {status}, it is said once and not again at the next look", "Not saved" not in page.inner_text("body"))
+        page.reload()
+        page.wait_for_selector("section h3 button")
+        S["facts"].append(note)
+        page_of.pop("events")
+        later()
+        box.wait_for()
+        check(f"ra-3: {status}, the note comes back with her words in its box, also after the page was loaded anew", box.input_value() == hers, box.input_value())
+        page.click("main button:text-is('Cancel')")
+
+    # The assistant asks about the note she is fixing
+    long = "Dana can go up to $700,000, and only for a house with a second bathroom and a garden that gets the sun in the afternoon."
+    fixing(price, long)
+    note = S["facts"].pop()
+    S["confirm"] = [dict(note, unverified=False, verdict="insufficient", question="Is that with the closing costs?", asked_by="Leo Marsh")]
+    submit()
+    refuse.append("correctFact")
+    page.locator("main button:text-is('Save')").click()
+    page.wait_for_selector("text=Not saved, because Leo has a question about this note. Your words are still in the box.")
+    asked = page.locator("#to-confirm textarea")
+    page.wait_for_timeout(900)
+    check("hu2-09: her words stand whole in the box of the question, in sight", asked.input_value() == long and 0 < asked.bounding_box()["y"] < 700, f"{asked.input_value()} {asked.bounding_box()}")
+    refuse.clear()
+    page.reload()
+    asked.wait_for()
+    check("hu2-09: they are still there after the page is loaded anew", asked.input_value() == long, asked.input_value())
+    asked.fill("")
+    tab("Requests")
+    tab("Deal status")
+    asked.wait_for()
+    check("hu2-09: words she took out do not come back", asked.input_value() == "", asked.input_value())
+    page.clock.set_fixed_time(NOW)
+    S["confirm"] = []
+    fixing(price, long)
+    note = S["facts"].pop()
+    S["confirm"] = [dict(note, unverified=False, verdict="insufficient", question=None, asked_by="Leo Marsh")]
+    submit()
+    later()
+    kept = page.locator("#to-confirm textarea[aria-label='What is true']")
+    kept.wait_for()
+    check("hu2-09: on a note to confirm they stand in the box that corrects it", kept.input_value() == long, kept.input_value())
+    page.click("#to-confirm button:text-is('Cancel')")
+    page.clock.set_fixed_time(NOW)
+    S["confirm"] = []
+
     fixing(price, hers)
-    S["facts"] = [f for f in S["facts"] if f["id"] != "price"]
-    page.clock.set_fixed_time("2026-12-14T17:11:00+00:00")
-    refresh()
-    page.wait_for_selector("text=Not saved. This note no longer exists.")
-    check("hu-10: a note that is gone is said to be gone", True)
+    S["facts"].pop()
+    submit()
+    later()
+    page.wait_for_selector(f'text=Not saved: "{hers}" This note no longer exists.')
+    check("hu-10: a note that is gone is said to be gone, with her words", True)
+    page.clock.set_fixed_time(NOW)
     check("No script errors on the page of one client", not errors, "; ".join(errors)[:300])
     ctx.close()
 

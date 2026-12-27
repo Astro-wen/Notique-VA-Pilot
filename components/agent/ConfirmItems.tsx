@@ -22,7 +22,8 @@ function readKept(): Record<string, string> {
     return {};
   }
 }
-function keep(id: string, text: string) {
+/** Also for words she typed about a note before it became a question. */
+export function keep(id: string, text: string) {
   try {
     const all = readKept();
     if (text) all[id] = text;
@@ -69,12 +70,20 @@ function AnswerBox({ label, value, invalid, onChange, onSend }: { label: string;
  * One that is a question is answered in her own words.
  * With `lead` the first "Send answer" is the one dark button of the page. Without it something above comes first.
  */
-export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, onChanged }: { items: Fact[]; /** Her assistant's first name. */ vaName: string | null; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
+export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, handed, onHanded, onChanged }: { items: Fact[]; /** Words she typed about one of these before it became a question. They go into its box, which then tells that it has them. */ handed?: { id: string; text: string } | null; onHanded?: () => void; /** Her assistant's first name. */ vaName: string | null; tz: string; fixes: Fixes; lead?: boolean; preview?: boolean; onChanged: () => Promise<unknown> | void }) {
   const answered = useAnswered(items);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const waiting = answered.open.length;
   const [words, setWords] = useState(readKept);
+  useEffect(() => {
+    if (!handed) return;
+    setWords((w) => ({ ...w, [handed.id]: handed.text }));
+    onHanded?.();
+    document.getElementById("to-confirm")?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    // Once for each time words are handed over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handed]);
   // While the card folds away its heading keeps the words it had.
   const onlyQuestions = (waiting ? answered.open : answered.list).every(isQuestion);
 

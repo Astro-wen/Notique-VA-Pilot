@@ -1,5 +1,6 @@
 import type { Fact } from "@/lib/types";
-import { oneDay } from "./figures";
+import { namesDay, oneDay, type Fix } from "./figures";
+import { dayName } from "./format";
 
 /** A question gets the User's own words, not a yes: an open question, or a note the VA wrote a question on. The page and the server both ask here. */
 export const wantsWords = (note: { section: string }, question: string | null | undefined) => note.section === "questions" || !!question;
@@ -22,3 +23,10 @@ export const dropsDay = (note: Pick<Fact, "section" | "statement" | "follow_up_d
 
 /** She answered a question, and the VA has not settled the note yet. Then it is her answer that she can put right, not the note. */
 export const isAnswer = (note: Pick<Fact, "verdict" | "answer">) => note.verdict === "insufficient" && !!note.answer && !note.answer.not_right;
+
+/** What she typed about a note as one line, for a place that has no field for the day: her sentence where she changed it, and the day she picked where the sentence does not name it. today: the day she typed it. */
+export function typedWords(typed: Pick<Fix, "text" | "day">, note: Pick<Fact, "statement" | "follow_up_date">, today: string): string {
+  const text = typed.text.trim() === note.statement.trim() ? "" : typed.text.trim();
+  if (typed.day === (note.follow_up_date ?? "") || (text && (!typed.day || namesDay(text, typed.day, today)))) return text;
+  return [text, typed.day ? dayName(typed.day) : "No day"].filter(Boolean).join(" ");
+}
