@@ -759,13 +759,22 @@ export function otherDays(note: Pick<Fact, "section" | "tag" | "verdict" | "stat
 
 /**
  * The day the follow up goes to with an edit: the sentence named the day the note has, and now it names one other in its
- * place. Null when it cannot be told, or the new one is over already.
+ * place, behind the very same words. Null when it cannot be told, or the new one is over already.
  */
 export function movedDay(before: string, after: string, kept: string | null, said: string): string | null {
   if (!kept) return null;
   const [was, now] = [daysNamed(before, said), daysNamed(after, said)];
   const fresh = now.filter((d) => !was.includes(d));
-  return was.includes(kept) && !now.includes(kept) && fresh.length === 1 && fresh[0] >= said ? fresh[0] : null;
+  if (!was.includes(kept) || now.includes(kept) || fresh.length !== 1 || fresh[0] < said) return null;
+  // "By December 31" that became "for the closing on January 20" or "by January 20 closing" has the day of another thing.
+  const around = (text: string, day: string) => {
+    const m = [...text.matchAll(DATES)].find((d) => saidDays(d[0], said)?.some((x) => x.day === day));
+    return m ? [text.slice(0, m.index), text.slice(m.index + m[0].length)].map((t) => t.replace(/\s+/g, " ").trim().toLowerCase()) : null;
+  };
+  const [old, fits] = [around(before, kept), around(after, fresh[0])];
+  if (!old || !fits || old[0] !== fits[0]) return null;
+  const same = fits[0] ? old[1].split(" ")[0] === fits[1].split(" ")[0] : old[1] === fits[1];
+  return same || (!!fits[0] && /^(?:$|[.,;:!?)]|(?:at|by|around|about|before|after|between|from|and|so|if|because|instead)\b)/.test(fits[1])) ? fresh[0] : null;
 }
 
 /** The name of the browser tab, with the messages that wait in front of it. */

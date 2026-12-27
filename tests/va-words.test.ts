@@ -765,3 +765,15 @@ test("va23j-1 (R32), again: we is nobody who only comes along", () => {
   assert.equal(line("Dottie wants to sell.", "Leonard", "We want to sell.", ["Leonard", "My wife Dottie met the inspector."]), null);
   assert.equal(line("Dottie wants to sell.", "Leonard", "We want to sell.", ["Leonard", "Dottie and I bought it in 1993."]), null);
 });
+
+test("eu3-F4, again: the day of another thing does not take the follow up with it", () => {
+  const moved = (before: string, after: string, kept: string) => movedDay(before, after, kept, "2026-12-26");
+  const sheet = "Harriet will send Marian a net sheet by Thursday, December 31.";
+  assert.equal(moved(sheet, "Harriet will send Marian a net sheet for the closing on January 20.", "2026-12-31"), null);
+  assert.equal(moved(sheet, "Harriet will send Marian a net sheet for the January 20 closing.", "2026-12-31"), null);
+  assert.equal(moved(sheet, "Harriet will send Marian a net sheet by January 20 closing.", "2026-12-31"), null);
+  assert.equal(moved("Harriet will call Leonard on December 28.", "Harriet will call Leonard about the lease that ends March 31.", "2026-12-28"), null);
+  assert.equal(moved("January 6 is the tour.", "January 20 is the closing.", "2027-01-06"), null);
+  assert.equal(moved(sheet, "Harriet will send Marian a net sheet by Monday, January 4 at noon.", "2026-12-31"), "2027-01-04");
+  assert.equal(moved("On January 6 Tom calls.", "On January 8 Tom calls.", "2027-01-06"), "2027-01-08");
+});
