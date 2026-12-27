@@ -192,6 +192,13 @@ export function Checkin({ nav }: { nav: VaNav }) {
     else hold(way);
   }
 
+  /** The address opened a mail with the words in it, so that is how they go. */
+  function mailed() {
+    if (!message.trim()) return;
+    went("email");
+    setSent(null);
+  }
+
   /** Puts this item in the message as well, or takes it out. Words the VA wrote stay. */
   function choose(item: CheckinItem, into: boolean) {
     heard.current = null;
@@ -540,7 +547,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   }}
                 />
                 {/* What the send buttons above already name is not repeated. */}
-                {contact(data.reach.sms ? null : data.reach.smsTo, data.reach.email ? null : data.reach.emailTo, message, () => message.trim() && edit(message))}
+                {contact(data.reach.sms ? null : data.reach.smsTo, data.reach.email ? null : data.reach.emailTo, message, mailed)}
               </div>
               {copyFailed ? (
                 <p role="alert" className="mt-1.5 text-xs text-bad">
