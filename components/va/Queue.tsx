@@ -11,6 +11,7 @@ import { WrongClientDialog } from "../WrongClient";
 import type { VaNav } from "./Console";
 import { HeldRow } from "./HeldRow";
 import { useHeld, useLiveRows } from "./live";
+import { FROM_VAS } from "./words";
 
 function DueCell({ iso, tz, by }: { iso: string | null; tz: string; by?: VerifyBy | null }) {
   const left = remaining(iso, tz);
@@ -157,7 +158,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
 
   return (
     <section className={className}>
-      <SectionTitle count={mine.filter((e) => !deletes.held(e)).length}>{GROUP_TITLE[group]}</SectionTitle>
+      <SectionTitle count={mine.filter((e) => !deletes.held(e)).length}>{group === "escalated" && admin ? FROM_VAS : GROUP_TITLE[group]}</SectionTitle>
       <Card className="mt-2">
         <ul className="divide-y divide-line">
           {list.map(({ row: e, leaving, entering }) => (

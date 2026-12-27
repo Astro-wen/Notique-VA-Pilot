@@ -442,3 +442,6 @@ const PLACE = { tasks: "tickets", queue: "conversations", sources: "email" };
 
 /** The link at the end of a long group on Today. It leaves the page, so it says where it goes. */
 export const openListLabel = (view: keyof typeof PLACE, name: string): string => `Open ${name}'s ${PLACE[view]}`;
+
+/** What an admin reads over the conversations a VA escalated. The VA reads "Escalated". */
+export const FROM_VAS = "Questions from VAs";

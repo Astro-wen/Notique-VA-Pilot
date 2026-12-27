@@ -3,12 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Check } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, dateOnly, inSentence } from "@/lib/client/format";
+import { NO_CLIENT } from "@/lib/ownCard";
 import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
 import { DoneToday, FoldedLine } from "./Done";
 import { NewMark } from "./ticketBits";
-import { openListLabel } from "./words";
+import { FROM_VAS, openListLabel } from "./words";
 
 const HEADING: Record<WorkGroupKey, string> = {
   messages: "New messages",
@@ -74,15 +75,18 @@ function merge(before: Shown | null, list: Worklist, limit: (key: WorkGroupKey) 
   });
 }
 
-function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; onOpen: (item: WorkItem) => void }) {
+/** Whose work it is. For an admin that is the first thing to read, as it was typed. For a VA it helps to find the row. */
+const Whose = ({ who, admin }: { who: string; admin: boolean }) => <span className={admin ? "block w-40 shrink-0 text-sm font-semibold text-ink [overflow-wrap:anywhere]" : "hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block"}>{who}</span>;
+
+function WorkRow({ item, who, admin, onOpen }: { item: WorkItem; who: string | null; admin: boolean; onOpen: (item: WorkItem) => void }) {
   const card = item.client && item.client !== item.title ? item.client : null;
-  const va = item.va ? `${item.key.startsWith("finished:") ? "by" : "with"} ${item.va}` : null;
-  const client = card && va ? `${card}, ${va}` : (card ?? (va && va[0].toUpperCase() + va.slice(1)));
+  // An admin reads three names in a row, so each says who it is.
+  const client = admin ? [card && (card === NO_CLIENT ? card : `Client ${card}`), item.va && `VA ${item.va}`].filter(Boolean).join(", ") : card;
   // A ticket whose ETA comes after the day the User gave. The ETA is not late yet, so that day carries the colour, as in Tickets.
   const missed = item.kind === "ticket" && item.tone === "late" && !/^(Overdue|Waiting since)/.test(item.reason);
   return (
     <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
-      {who ? <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span> : null}
+      {who ? <Whose who={who} admin={admin} /> : null}
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink">
           {/* The gap belongs to the title, so a mark on a line of its own starts where the title starts. */}
@@ -90,10 +94,10 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
         </span>
         {/* Of an answer: what was asked. */}
         {item.about ? <span className="block text-[13px] text-ink-3 [overflow-wrap:anywhere]">{item.about}</span> : null}
-        {client || who ? (
+        {client || (who && !admin) ? (
           <span className={cx("block text-[13px] text-ink-3", !client && "sm:hidden")}>
             {client}
-            {who ? <span className="sm:hidden">{client ? `, for ${who}` : `For ${who}`}</span> : null}
+            {who && !admin ? <span className="sm:hidden">{client ? `, for ${who}` : `For ${who}`}</span> : null}
           </span>
         ) : null}
       </span>
@@ -112,16 +116,16 @@ function WorkRow({ item, who, onOpen }: { item: WorkItem; who: string | null; on
  * What a User wrote on a ticket or answered on a note: her words are the row, and what they are about stands under them.
  * A request she cancelled and a file she added are rows here too, with the client under them.
  */
-function MessageRow({ item, who, onOpen }: { item: WorkItem; who: string; onOpen: (item: WorkItem) => void }) {
+function MessageRow({ item, who, admin, onOpen }: { item: WorkItem; who: string; admin: boolean; onOpen: (item: WorkItem) => void }) {
   const several = (item.new_message?.count ?? 1) > 1;
   return (
     <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
-      <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span>
+      <Whose who={who} admin={admin} />
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text ?? item.title}</span>
         {item.said ? <span className="block text-[13px] text-ink-2 [overflow-wrap:anywhere]">{item.said}</span> : null}
         <span className="block text-[13px] text-ink-3">
-          <span className="sm:hidden">{who}, </span>
+          {admin ? null : <span className="sm:hidden">{who}, </span>}
           {item.new_message ? <RowTitle title={item.title} parts={item.title_parts} /> : [item.client, item.about].filter(Boolean).join(": ")}
         </span>
       </span>
@@ -211,7 +215,8 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
   // A first name is enough to tell the users apart, unless two of them share it.
   const first = (name: string) => name.split(" ")[0];
   const short = (name: string) => (users.filter((u) => first(u.name) === first(name)).length > 1 ? name : first(name));
-  const label = (item: WorkItem) => (item.kind === "checkin" || item.kind === "user" || users.length < 2 ? null : short(item.user_name));
+  const label = (item: WorkItem) => (item.kind === "checkin" || item.kind === "user" ? null : admin ? item.user_name : users.length < 2 ? null : short(item.user_name));
+  const heading = (key: WorkGroupKey) => (admin && key === "escalated" ? FROM_VAS : HEADING[key]);
 
   const left = (g: Shown[number]) => g.rows.filter((r) => !r.gone).length;
   const leaving = (shown ?? []).some((g) => g.rows.some((r) => r.gone));
@@ -228,12 +233,12 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
     const held = left(g) - rows.filter((r) => !r.gone).length;
     return (
       <Fold key={g.key} open={left(g) > 0} enter={g.fresh || entering}>
-        <section aria-label={HEADING[g.key]} className="pt-5">
-          <SectionTitle count={g.total}>{HEADING[g.key]}</SectionTitle>
+        <section aria-label={heading(g.key)} className="pt-5">
+          <SectionTitle count={g.total}>{heading(g.key)}</SectionTitle>
           <Card data-tour={g === work.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
             {rows.map((r) => (
               <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
-                {g.key === "messages" ? <MessageRow item={r.item} who={short(r.item.user_name)} onOpen={openRow} /> : <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} onOpen={openRow} />}
+                {g.key === "messages" ? <MessageRow item={r.item} who={admin ? r.item.user_name : short(r.item.user_name)} admin={admin} onOpen={openRow} /> : <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} admin={admin} onOpen={openRow} />}
               </Fold>
             ))}
             {held > 0 ? (
@@ -293,7 +298,7 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
         {finished && left(finished) > 0 ? (
           <FoldedLine title={HEADING.finished} count={finished.total} open={open.includes("finished")} onToggle={toggleFinished}>
             <Card className="divide-y divide-line overflow-hidden">
-              {finished.rows.map((r) => (r.gone ? null : <WorkRow key={r.item.key} item={r.item} who={label(r.item)} onOpen={openRow} />))}
+              {finished.rows.map((r) => (r.gone ? null : <WorkRow key={r.item.key} item={r.item} who={label(r.item)} admin={admin} onOpen={openRow} />))}
             </Card>
           </FoldedLine>
         ) : null}
