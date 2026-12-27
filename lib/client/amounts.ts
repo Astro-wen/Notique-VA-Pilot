@@ -58,7 +58,7 @@ function replaced(changes: ChangedSince[]): Map<number, { now: string; said: str
     const gone = [...before.keys()].filter((a) => !now.has(a));
     const come = [...now].filter(([a]) => !before.has(a));
     if (gone.length !== 1 || come.length !== 1) continue;
-    if (changes.some((c) => c !== change && !repeatsOlder(c, change) && amounts(`${c.before ?? ""} ${c.statement}`).has(gone[0]))) continue;
+    if (changes.some((c) => c.statement !== change.statement && !repeatsOlder(c, change) && amounts(`${c.before ?? ""} ${c.statement}`).has(gone[0]))) continue;
     found.set(gone[0], { now: come[0][1], said: `${change.before} ${change.statement}` });
   }
   return found;
@@ -586,7 +586,9 @@ export interface AmountPart {
 export function amountParts(text: string, changes: ChangedSince[] | null | undefined, corrected: Correction[] = [], today = new Date().toLocaleDateString("en-CA"), /** The day of the request, when the text is its instruction: a day moved by hand is struck by this. */ hand: Hand | null = null): AmountPart[] {
   // A note that is no longer true says nothing of what stands. It strikes once the VA has removed it.
   const news = (changes ?? []).filter((c) => !c.away || c.before);
-  const newer = [...amountMarks(text, news, corrected), ...dayMarks(text, [...news.map((c) => inItsSentence(c, today)).filter((c) => c.by_user || (c.checked && sameCarrier(c, today))), ...corrected.flatMap((c) => c.others ?? [])], corrected, today, hand)];
+  // A price that the User corrected again: the one in between is over as well.
+  const between = news.flatMap((c) => (c.by_user && c.earlier ? c.earlier.filter((x) => x !== c.before).map((x) => ({ ...c, before: x })) : []));
+  const newer = [...amountMarks(text, [...news, ...between], corrected), ...dayMarks(text, [...news.map((c) => inItsSentence(c, today)).filter((c) => c.by_user || (c.checked && sameCarrier(c, today))), ...corrected.flatMap((c) => c.others ?? [])], corrected, today, hand)];
   // A note of a later conversation that gives the thing another day, and replaces none.
   for (const c of news) if (c.older_day) newer.push(...olderDayMarks(text, c.statement, c.older_day, c.at.slice(0, 10)).filter((d) => !newer.some((m) => m.start < d.end && d.start < m.end)));
   const gone = goneMarks(text, (changes ?? []).flatMap((c) => (c.checked && c.away) || []), today, hand).filter((g) => !newer.some((m) => m.start < g.end && g.start < m.end));

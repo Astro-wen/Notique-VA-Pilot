@@ -24,6 +24,19 @@ test("a short older value, and the same amount in another form", () => {
   assert.equal(read("Homes near $1,200,000", change("$1.2 million", "Up to $1.3 million.")), "Homes near ~$1,200,000~$1.3 million");
 });
 
+test("es-es-3: a price that the User corrected twice strikes the one in between as well", () => {
+  const twice = (before: string, between: string, statement: string): ChangedSince => ({ ...change(before, statement), by_user: true, earlier: [before, between] });
+  const doris = twice("Doris wants to list 41 Alder Street at $640,000.", "Doris wants to list 41 Alder Street at $629,000.", "Doris wants to list 41 Alder Street at $625,000.");
+  assert.equal(read('After "Note": Marjorie will email Doris the $629,000 list price and the 5 percent commission.', doris), 'After "Note": Marjorie will email Doris the ~$629,000~$625,000 list price and the 5 percent commission.');
+  assert.equal(read("Confirm the list price of $640,000 for 41 Alder Street", doris), "Confirm the list price of ~$640,000~$625,000 for 41 Alder Street");
+  // The promise that says it again is a change of its own.
+  const promise = { ...change("Marjorie will email Doris the $640,000 list price.", "Marjorie will email Doris the $629,000 list price."), promised_at: "2026-12-24T17:00:00Z" };
+  assert.equal(read("Marjorie will email Doris the $629,000 list price.", doris, promise), "Marjorie will email Doris the ~$629,000~$625,000 list price.");
+  // Another home, and a figure that stands for something else.
+  assert.equal(read("9 Oak Street is listed at $629,000.", doris), "9 Oak Street is listed at $629,000.");
+  assert.equal(read("Send the $629,000 figure", doris, change("Lou lists 22 Garnet Lane at $650,000.", "Lou lists 22 Garnet Lane at $629,000.")), "Send the $629,000 figure");
+});
+
 test("a match that is not certain marks nothing", () => {
   const same = (text: string, ...changes: ChangedSince[]) => assert.equal(read(text, ...changes), text);
   // Two amounts differ, or none.
