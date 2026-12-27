@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, STOPPED, UNREADABLE, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, laterDays, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, onlyThey, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutClause, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
+import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herContact, herName, herPurpose, laterDays, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, onlyThey, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutClause, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -1064,7 +1064,7 @@ export async function draftDeliverable(input: { title: string; description: stri
   const people = [input.clientName, ...input.facts.filter((f) => f.startsWith("people:"))].join("\n");
   const missing = Array.isArray(raw?.gaps) ? raw.gaps.filter((g): g is string => typeof g === "string" && !!g.trim()) : [];
   // What code knows to be in doubt comes first, so it is never cut off.
-  const open = toCheck(missing, body, input.agentName).map((g) => plainly(g, input.agentName));
+  const open = toCheck(missing, body, input.agentName).map((g) => plainly(herContact(g, input.agentName?.trim().split(/\s+/)[0], body), input.agentName));
   const doubts = [...[...new Set([whole, ...open].flatMap((x) => takenOut(x, given)).concat(stillUnsaid(body, given)))].map((x) => `No note says “${x}”. Check it.`), ...onlyPromised(body, [...input.facts, ...input.thread, input.instructions ?? ""], input.agentName)];
   const gaps = [...doubts, ...open.map((g) => cutItems(onlyMissing(onlySaid(g, given), input.agentName, people), 400))].slice(0, 10);
   return { body, gaps, sources: [], model: lastModelUsed };

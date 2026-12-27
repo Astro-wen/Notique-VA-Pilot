@@ -13,6 +13,12 @@ const NOTES = "(?:unverified|unchecked)\\s+(?:AI\\s+)?notes?";
 const WHY = new RegExp(`,?\\s+(?:since|because|as(?=\\s+(?:it|this|that|they|these|the|both)\\b))\\s+[^.;,\\d]{0,80}?(?:\\bunverified|\\b(?:not|none)\\b[^.;,\\d]{0,40}\\bverified(?:\\s+yet)?|\\b${NOTES})(?=[.;,]|$)`, "gi");
 const ASIDE = new RegExp(`\\s*\\((?:${UNSURE}(?:\\s+(?:question|notes?))?|unverified,\\s+from\\s+[^()]*)\\)`, "gi");
 const ASIDE_END = new RegExp(`[;,]\\s+${UNSURE}(?=\\))`, "gi");
+/** Where a line came from, the VA's own message among it: "; this came from an unverified assistant message", "(the ticket note 'The seller.' is unverified)". */
+const A_SOURCE = "(?:(?:AI|assistant|ticket|client)\\s+)?(?:notes?|messages?)";
+const CAME_FROM = new RegExp(`(?:[.;]\\s+(?:this|it|that|these|they)|,\\s+which)\\s+(?:comes?|came|is|are)\\s+(?:only\\s+)?from\\s+(?:an?\\s+|the\\s+)?(?:unverified|unchecked)\\s+${A_SOURCE}(?=[.]|$)`, "gi");
+const SOURCE_ASIDE = new RegExp(`\\s*\\((?:the|an?)\\s+${A_SOURCE}\\b[^()\\d]*\\s(?:is|are)\\s+${UNSURE}\\)`, "gi");
+const SOURCE_AFTER = new RegExp(`[.;]\\s+(?:The\\s+${A_SOURCE}\\s+that\\s+(?:mentions?|says?|names?|states?)\\s+(?:it|this|that|them|these)|The\\s+source\\s+of\\s+this(?:\\s+\\p{Ll}+)?)\\s+(?:is|are)\\s+(?:${UNSURE}|not\\s+(?:yet\\s+)?checked(?:\\s+yet)?)(?=[.]|$)`, "giu");
+const SOURCE_AND = new RegExp(`\\s+(?:comes?|came|is|are)\\s+from\\s+(?:an?\\s+)?(?:unverified|unchecked)\\s+${A_SOURCE}\\s+and(?=\\s+(?:must|needs?|should|has\\s+to|have\\s+to)\\s)`, "gi");
 const WHICH = new RegExp(`,\\s+which\\s+(?:(?:is|are)\\s+${UNSURE}|(?:has|have)\\s+not\\s+(?:yet\\s+)?been\\s+verified(?:\\s+yet)?)(?:\\s+and\\s+came\\s+from\\s+${NOTES})?(?:,(?=\\s)|(?=[.;]|$))`, "gi");
 const ONLY_THAT = new RegExp(`[.;]\\s+(?:(?:This|It|They|Both|These|All)(?:\\s+(?:fact|plan|detail|date))?\\s+(?:(?:is|are)\\s+(?:${UNSURE}|an\\s+unverified\\s+next\\s+step)|(?:comes?|came)\\s+from\\s+(?:an\\s+)?${NOTES})|The\\s+(?:facts|notes|profile)\\s+(?:lists?|marks?)\\s+(?:it|them|this(?:\\s+\\p{Ll}+)?)\\s+(?:as\\s+)?unverified)(?=[.]|$)`, "giu");
 /** "The profile marks it unverified, though Tom reportedly confirmed it." */
@@ -35,6 +41,11 @@ export function toConfirm(line: string): string {
     .replace(ONLY_THAT, "")
     .replace(MARKED, "")
     .replace(NEEDS, "")
+    .replace(CAME_FROM, "")
+    .replace(SOURCE_ASIDE, "")
+    .replace(SOURCE_AFTER, "")
+    .replace(SOURCE_AND, "")
+    .replace(/\b(an?)\s+(?:unverified|unchecked)\s+(?=(?:assistant|ticket)\s+(?:notes?|messages?)\b)(\p{L})/giu, (_, the: string, next: string) => `${the[0]}${/a/i.test(next) ? "n" : ""} ${next}`)
     // "The verified note says", "An unverified note says". "A verified source" and "verified features" are the VA's own work.
     .replace(/\b(the)\s+(?:un)?verified\s+facts\b/gi, "$1 notes")
     .replace(/\b(the|an?)\s+(?:un)?verified\s+(?=(?:AI\s+)?(?:notes?|records?|entry)\b)(\p{L})/giu, (_, the: string, next: string) => `${/^the$/i.test(the) ? the : `${the[0]}${/[aeiou]/i.test(next) ? "n" : ""}`} ${next}`)

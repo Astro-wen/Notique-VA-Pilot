@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, laterDays, numbersLeftOut, phonesIn, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, onlyThey, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutClause, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herContact, herName, herPurpose, laterDays, numbersLeftOut, phonesIn, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, onlyThey, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutClause, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -199,6 +199,24 @@ test("rd3-5: a number somebody gave the User is not the User's own", () => {
   const left = (text: string) => numbersLeftOut([{ subject: "Paul Reyes", statement: "Paul Reyes is the inspector.", lineIdx: [0] }], [{ speaker: "Harold Quist", text }], ["Paul Reyes is the inspector."], "Harold Quist").get(0);
   for (const text of ["Paul Reyes does my inspections, 206-555-0190.", "Paul Reyes gave me this number, 206-555-0190.", "Paul Reyes called me from a new cell, 206-555-0190.", "Paul sent me the new number, it is 206-555-0190."]) assert.equal(left(text), null, text);
   for (const text of ["My number is 206-555-0190, Paul Reyes has it too.", "Paul Reyes can call me any time at 206-555-0190.", "I gave Paul Reyes my new cell, 206-555-0190.", "Paul Reyes called my cell, 206-555-0190.", "Paul told me you lost my number, it is 206-555-0190."]) assert.equal(left(text), undefined, text);
+});
+
+test("ec3-3: the check list calls the User by name, and another agent stays", () => {
+  const says = (gap: string, want: string, draft = "Welcome to Maple Street!") => assert.equal(herContact(gap, "Helen", draft), want);
+  says("Agent phone number and email address to include for questions.", "Helen's phone number and email address to include for questions.");
+  says("Fill it with figures from a lender's estimate or the agent's standard cost schedule.", "Fill it with figures from a lender's estimate or Helen's standard cost schedule.");
+  for (const same of ["Agent name for the greeting.", "Listing agent's phone number.", "Seller's mailing address or the agent contact the offer should be sent to.", "Agent phone number, or the buyer's agent."]) says(same, same);
+  says("Agent phone number.", "Agent phone number.", "Hello,\n\nCould the listing agent send the disclosures?");
+  assert.equal(herContact("Agent phone number.", null, ""), "Agent phone number.");
+});
+
+test("va13j-10: words behind what is not known yet go with it", () => {
+  for (const [text, want] of [
+    ["The mason's full name, which Adele fills in (not in the facts known so far).", "The mason's full name, which Adele fills in (not known yet)."],
+    ["The rooms are not in the notes yet; placeholders are in the draft.", "The rooms are not known yet; placeholders are in the draft."],
+    ["The roof year is not in the facts given, so ask.", "The roof year is not known yet, so ask."],
+    ["The fee is not in the notes and must be read.", "The fee is not known yet and must be read."],
+  ]) assert.equal(plainly(text, "Adele"), want);
 });
 
 test("ec2-2: the later day stands in the sentence as a person writes it", () => {

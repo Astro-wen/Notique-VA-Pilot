@@ -178,6 +178,20 @@ test("ec-1 ec-3: a line says what to check, and not that its notes were unverifi
   assert.deepEqual(at([toConfirm("Look up the monthly HOA dues, since they are unverified.")], draft, "Dues: $310"), []);
 });
 
+test("ec3-3: a line does not say where it came from", () => {
+  for (const [line, want] of [
+    ["Confirm that six months is the listing term used by Helen; this came from an unverified assistant message.", "Confirm that six months is the listing term used by Helen."],
+    ["Confirm Otto's closing date of January 29. This came from unchecked AI notes.", "Confirm Otto's closing date of January 29."],
+    ["Look up the law and confirm who pays (the ticket note 'The seller.' is unverified).", "Look up the law and confirm who pays."],
+    ["Check the 30% down payment. The notes that mention it are unverified.", "Check the 30% down payment."],
+    ["Confirm District 12 on the map. The source of this answer is not yet checked.", "Confirm District 12 on the map."],
+    ["The $500 figure comes from an unchecked ticket message and must be confirmed with a quote.", "The $500 figure must be confirmed with a quote."],
+    ["An unverified assistant message says six months. Check it.", "An assistant message says six months. Check it."],
+  ]) assert.equal(toConfirm(line), want);
+  // What it tells is more than that, or it is somebody else's word.
+  for (const line of ["Look up the fence rule (the note of June 2019 is from the seller).", "Confirm the roof year; this came from the county.", "Confirm the price (the seller's letter names $500)."]) assert.equal(toConfirm(line), line);
+});
+
 test("also-p3a: a line begins with a capital and names the notes once", () => {
   assert.equal(toConfirm("unverified notes used in the notes: the $518,000 offer and the $4,000 request. Check each against the listing."), "Notes used: the $518,000 offer and the $4,000 request. Check each against the listing.");
   assert.equal(toConfirm("confirm the roof year"), "Confirm the roof year");

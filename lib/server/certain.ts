@@ -839,6 +839,19 @@ export function herName(text: string, first: string | null | undefined, around =
 /** The line of a draft that says what it is for names her. Every other line of a draft can be a letter to somebody else. */
 export const herPurpose = (body: string, first: string | null | undefined) => body.replace(/^[ \t]*Purpose:.*$/gm, (line) => herName(line, first, body));
 
+/** Another agent than the User, in a line of the check list or in the draft it is about. */
+const OTHER_AGENT = /\b(?:(?:list|sell|leas|rent|escrow|insuranc|other|their|co-?op|travel)\p{Ll}*|(?:buyer|seller|tenant|landlord|side)s?['’]?s?|\p{Lu}[\p{L}-]+['’]s)\s+agents?\b|\bagents\b|\bbroker\s+for\b/iu;
+/**
+ * "Agent phone number and email address to include" is the User's, and so is "the agent's standard cost schedule": by name.
+ * Not where the line or the draft it is about knows another agent, and never for a name, because the User's is known.
+ */
+export function herContact(gap: string, first: string | null | undefined, draft: string): string {
+  if (!first || OTHER_AGENT.test(`${draft}\n${gap}`)) return gap;
+  return gap
+    .replace(/(?:^|(?<=[.;]\s+))(?:The\s+)?Agent(?:['’]s)?\s+(?=(?:contact\s+details|(?:tele)?phone(?:\s+number)?|cell|email(?:\s+address)?)\b)/g, `${first}'s `)
+    .replace(/\bthe\s+agent['’]s\s+(?=(?:own|standard|usual|typical|normal)\s)/g, `${first}'s `);
+}
+
 const NOTES = "(?:(?:verified|given|known|client|deal)\\s+)*(?:facts?|notes?|(?:deal|client)\\s+profile|profile)(?:\\s+(?:provided|given)\\b)?";
 /** "In the notes from the survey" are somebody's own notes. */
 const NOT_HERS = "(?!\\s+(?:from|about|of|on|you|she|he|we|I)\\b)";
@@ -854,7 +867,7 @@ export function plainly(text: string, first: string | null | undefined): string 
     .replace(/\brequest\s+and\s+facts\b/g, "request and the notes")
     .replace(/\b(un)?verified[\s_]+facts\b/gi, (_, un?: string) => (un ? "unverified notes" : "notes"))
     .replace(new RegExp(`,?\\s+(?:since|as|because)\\s+(?:the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)|[^.;,\\d]{0,60}\\bin\\s+the\\s+${NOTES}\\b${NOT_HERS})\\b[^.;,]*`, "gi"), "")
-    .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b${NOT_HERS}(?:\\s+yet\\b)?`, "gi"), "not known yet")
+    .replace(new RegExp(`\\bnot\\s+(?:(?:given|stated|listed|named|mentioned|shown|included|provided)\\s+)?in\\s+(?:the|her|his)\\s+${NOTES}\\b${NOT_HERS}(?:\\s+(?:known|given|provided|available|yet|so\\s+far)(?=\\s+(?:yet|so\\s+far)\\b|\\s*(?:[.;,)]|$)))*`, "gi"), "not known yet")
     .replace(/\bbut\s+not\s+known\s+yet\b/gi, "but not in the notes")
     // "Confirm which home it is for; the notes do not state it": the half in front says it all.
     .replace(new RegExp(`(^|[.;]\\s+|\\(|:\\s+)the\\s+${NOTES}\\s+(?:do|does)\\s*(?:not|n['’]t)\\s+(?:say|give|state|name|include|mention|show|list|tell)\\s+(?:it|one|them)(?:\\s+yet)?(?=\\s*(?:([.;,)])|$))([.;](?=\\s|$))?`, "gi"), (_, lead: string, end = "", stop = "") => (/^[.;]/.test(lead) && end !== "," ? (lead[0] === "." || !end ? "." : end) : `${lead}${/[(:;]/.test(lead) ? "not" : "Not"} known yet${stop}`))
