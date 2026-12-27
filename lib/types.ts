@@ -908,7 +908,7 @@ export interface QcResult {
   verdicts: Record<Verdict, number>;
   tasksDelivered: number;
   avgTaskMinutes: number | null;
-  /** Of the tickets with a day they were needed or promised by, the share whose first delivery met it, in percent. */
+  /** Of the tickets with a day they were needed or promised by, the share whose first delivery met it, in percent. One that is open and past its day did not. */
   byDayRate: number | null;
   feedback: Record<AgentFeedback | "none", number>;
   /** All the time logged, also on work that is not finished. Null when none was. */

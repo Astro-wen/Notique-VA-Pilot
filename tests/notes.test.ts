@@ -623,6 +623,38 @@ test("delivered by the day needed counts only tickets with such a day, and their
   assert.equal(await rate(), 100);
 });
 
+test("ev2-4: an open ticket whose day has passed counts as missed, and one that has time does not", async () => {
+  const now = new Date().toISOString();
+  const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  tables.facts = [];
+  tables.tasks = [];
+  const rate = async (range = "all") => (await va("vaQc", { agent_id: USER.id, range })).byDayRate;
+  let n = 0;
+  const needed = (task: Row, by: string) => tables.audit_log.push({ action: "task.needed_by", object_type: "task", object_id: task.id, detail: { needed_by: by }, at: new Date(Date.parse("2026-01-01T10:00:00Z") + (n += 1000)).toISOString() });
+  const add = (status: string, by: string, more: Row = {}) => {
+    const task = Object.assign(ticket(status), { origin_fact_id: null, delivered_at: null, ...more });
+    tables.tasks.push(task);
+    needed(task, by);
+    return task;
+  };
+  add("delivered", day(3), { delivered_at: now });
+  assert.equal(await rate(), 100);
+  const late = add("in_progress", day(-30));
+  assert.equal(await rate(), 50);
+  // This week it missed nothing: its day was a month ago.
+  assert.equal(await rate("week"), 100);
+  add("received", day(5));
+  add("cancelled", day(-30));
+  assert.equal(await rate(), 50);
+  // The day was moved, so it has time again.
+  needed(late, day(4));
+  assert.equal(await rate(), 100);
+  needed(late, day(-30));
+  // Delivered in time and sent back: its first delivery counts, not that it is open again.
+  tables.audit_log.push({ action: "task.deliver", object_type: "task", object_id: late.id, detail: {}, at: "2026-01-02T18:00:00Z" });
+  assert.equal(await rate(), 100);
+});
+
 const checks = { pii: true, fair_housing: true, type_match: true };
 const DAY_ONLY = { fact_id: NOTE, day_only: true };
 

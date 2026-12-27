@@ -6276,6 +6276,12 @@ export const handlers: Record<string, Handler> = {
     // Only a day the work was needed or promised by counts. The day of a showing is none. The first delivery is the one that met it or not.
     const days = await ticketDays(tasks);
     const [kinds, deliveries] = await Promise.all([dayKinds(tasks, days, unread), logOf(["task.deliver"], tasks.filter((t) => days.get(t.id)?.day).map((t) => t.id))]);
+    // Work that is open and was never delivered has missed its day once the day has passed. It counts in the week in which it did.
+    const open = await everyRow((from, to) => db().from("tasks").select("id,origin_fact_id").eq("agent_id", agentId).in("status", OPEN_WORK).order("id").range(from, to));
+    const openDays = await ticketDays(open);
+    const [openKinds, sent] = await Promise.all([dayKinds(open, openDays, unread), logOf(["task.deliver"], open.filter((t) => openDays.get(t.id)?.day).map((t) => t.id))]);
+    const now = new Date().toISOString();
+    const missed = open.map((t) => ({ id: t.id, promised: openDays.get(t.id)?.day, ...openKinds.get(t.id) })).filter((t) => t.promised && t.day_kind !== "for" && !sent.some((r) => r.object_id === t.id) && missesDay(t, now, timezone) && !missesDay(t, since, timezone)).length;
     const wanted = tasks.map((t) => ({ promised: days.get(t.id)?.day, ...kinds.get(t.id), at: deliveries.find((r) => r.object_id === t.id)?.at ?? t.delivered_at })).filter((t) => t.promised && t.day_kind !== "for");
     return {
       eventsVerified: events.length,
@@ -6283,7 +6289,7 @@ export const handlers: Record<string, Handler> = {
       verdicts,
       tasksDelivered: tasks.length,
       avgTaskMinutes: average(taskMs, tasks.map((t) => Number(t.logged_ms))),
-      byDayRate: wanted.length ? Math.round((wanted.filter((t) => !missesDay(t, t.at, timezone)).length / wanted.length) * 100) : null,
+      byDayRate: wanted.length + missed ? Math.round((wanted.filter((t) => !missesDay(t, t.at, timezone)).length / (wanted.length + missed)) * 100) : null,
       feedback,
       totalMinutes: workedMs ? Math.round(workedMs / 60000) : null,
     };
