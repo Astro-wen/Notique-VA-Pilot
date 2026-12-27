@@ -9,7 +9,7 @@ let jobs: { name: string; ran_at: string; failed: string[] }[] | null = [];
 let failedNotices: { id: string; error?: string }[] | null = [];
 /** When a conversation was read last, and what failed, the newest first. */
 let lastRead: string | null = null;
-let failures: { id?: string; error: string; status_changed_at: string; /** The place of the recording. */ audio_path?: string }[] | null = [];
+let failures: { id?: string; error: string; status_changed_at: string; created_at?: string; /** The place of the recording. */ audio_path?: string }[] | null = [];
 /** Recordings that have their lines, and when a recording was read last. */
 let written: string[] = [];
 let heard: string | null = null;
@@ -172,6 +172,29 @@ test("hm2-4: recordings are judged by themselves, and a text that was read does 
   assert.deepEqual(await rows(), []);
   failures.push(recording(SLIP, 3));
   assert.deepEqual(await rows(), ["! Recordings: The last 3 recordings could not be read."]);
+});
+
+test("hm2-4: a later recording that was written out, or that had no speech, takes the sign of recordings away", async () => {
+  jobs = null;
+  const [STOPPED, SILENT] = ["This is not working right now. Tell your admin.", "There is no speech in this recording. Ask for another copy."];
+  const recording = (id: string, error: string, failed: number, added = failed) => ({ id, error, status_changed_at: hoursAgo(failed), created_at: hoursAgo(added), audio_path: "a/call.m4a" });
+  const stopped = "! Recordings: Stopped. Check the account at AssemblyAI.";
+  const reading = "! Reading: Stopped. Check the account at OpenRouter.";
+  // Written out after the refusal, and only its reading was turned down: one account to check, not two.
+  failures = [recording("later", STOPPED, 1, 2), recording("refused", STOPPED, 3)];
+  written = ["later"];
+  assert.deepEqual(await rows(), [reading]);
+  // Added before the refusal: its lines can be older than that, and Try again does not write it out anew.
+  failures = [recording("later", STOPPED, 1, 4), recording("refused", STOPPED, 3)];
+  assert.deepEqual(await rows(), [reading, stopped]);
+  written = [];
+  failures = [recording("silent", SILENT, 1), recording("refused", STOPPED, 3)];
+  assert.deepEqual(await rows(), []);
+  failures = [recording("refused", STOPPED, 1), recording("silent", SILENT, 3)];
+  assert.deepEqual(await rows(), [stopped]);
+  // By itself it is no trouble of the service.
+  failures = [recording("a", SILENT, 1), recording("b", SILENT, 2), recording("c", SILENT, 3)];
+  assert.deepEqual(await rows(), []);
 });
 
 test("ep2-2: Today says in one sentence each what does not work, and nothing of what does", () => {

@@ -1,5 +1,5 @@
 import type { ServiceState } from "@/lib/types";
-import { NOT_FINISHED, NOT_SET_UP, STOPPED, logDetail } from "./log";
+import { NOT_FINISHED, NOT_SET_UP, NO_SPEECH, STOPPED, logDetail } from "./log";
 import { NO_WAY } from "./notices";
 import { OPENROUTER } from "./pipeline";
 import { db } from "./supabase";
@@ -37,6 +37,7 @@ interface Failed {
   id: string;
   error: string;
   status_changed_at: string;
+  created_at: string;
 }
 
 /** What the newest failures say: every request is turned down, or three in a row went wrong. */
@@ -45,15 +46,15 @@ const said = (failed: Failed[]) => (failed.slice(0, 3).some((f) => f.error !== N
 /**
  * Whether reading fails for everybody. Only what failed since the last conversation that was read counts, so the sign
  * goes by itself. A file that is broken in itself says nothing about the service. A recording is written out by another
- * service first, and a text that was read says nothing about that one: its sign goes with the next recording that is read.
+ * service first, and a text that was read says nothing about that one: its sign goes with the next recording that service answered for.
  */
 async function readingState(): Promise<Pick<ServiceState, "reading" | "recordings">> {
   const none = (where: string, error: unknown) => (logDetail(where, error), {});
   const read = await db().from("audit_log").select("at").eq("action", "event.extract").order("at", { ascending: false }).limit(1);
   if (read.error) return none("the last conversation read", read.error);
   const since = (read.data as { at: string }[])[0]?.at ?? new Date(0).toISOString();
-  const failures = () => db().from("events").select("id,error,status_changed_at").eq("status", "failed").in("error", [STOPPED, NOT_SET_UP, NOT_FINISHED]).order("status_changed_at", { ascending: false });
-  const [typed, spoken] = await Promise.all([failures().is("audio_path", null).gt("status_changed_at", since).limit(3), failures().not("audio_path", "is", null).limit(20)]);
+  const failures = (...also: string[]) => db().from("events").select("id,error,status_changed_at,created_at").eq("status", "failed").in("error", [STOPPED, NOT_SET_UP, NOT_FINISHED, ...also]).order("status_changed_at", { ascending: false });
+  const [typed, spoken] = await Promise.all([failures().is("audio_path", null).gt("status_changed_at", since).limit(3), failures(NO_SPEECH).not("audio_path", "is", null).limit(20)]);
   if (typed.error || spoken.error) return none("conversations that failed", typed.error ?? spoken.error);
   const texts = typed.data as Failed[];
   const recordings = spoken.data as Failed[];
@@ -62,7 +63,7 @@ async function readingState(): Promise<Pick<ServiceState, "reading" | "recording
   const lines = await db().from("transcript_lines").select("event_id").eq("idx", 0).in("event_id", recordings.map((f) => f.id));
   if (lines.error) return none("the lines of recordings", lines.error);
   const written = new Set((lines.data as { event_id: string }[]).map((l) => l.event_id));
-  const refused = recordings.filter((f) => !written.has(f.id));
+  const refused = recordings.filter((f) => !written.has(f.id) && f.error !== NO_SPEECH);
   const at = (f: Failed) => Date.parse(f.status_changed_at);
   const reading = said([...texts, ...recordings.filter((f) => written.has(f.id) && at(f) > Date.parse(since))].sort((a, b) => at(b) - at(a)));
   if (!refused.length) return { reading };
@@ -71,7 +72,9 @@ async function readingState(): Promise<Pick<ServiceState, "reading" | "recording
   const ids = (later.data as { id: string }[]).map((e) => e.id);
   const heard = ids.length ? await db().from("audit_log").select("at").eq("action", "event.extract").in("object_id", ids).order("at", { ascending: false }).limit(1) : null;
   if (heard?.error) return none("the last recording read", heard.error);
-  const last = Date.parse((heard?.data as { at: string }[] | undefined)?.[0]?.at ?? "") || 0;
+  // That service also answered for one without speech, and for one that has its lines. When those were written is not kept, but it was not before the recording was there.
+  const answered = recordings.map((f) => (f.error === NO_SPEECH ? at(f) : written.has(f.id) ? Date.parse(f.created_at) || 0 : 0));
+  const last = Math.max(Date.parse((heard?.data as { at: string }[] | undefined)?.[0]?.at ?? "") || 0, ...answered);
   return { reading, recordings: said(refused.filter((f) => at(f) > last)) };
 }
 
