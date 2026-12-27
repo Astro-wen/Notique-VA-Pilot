@@ -449,7 +449,7 @@ async function main() {
       // The draft is written once the ticket is open. When it is not, the VA asks for it.
       await until("the first draft is written", MODEL, async () => {
         if (await ask.isVisible()) await press(desk, ask);
-        if (await desk.getByText("The draft could not be written.").isVisible()) throw new Error("The ticket says the draft could not be written.");
+        if (await desk.getByText("The draft could not be written. Try again, or write it yourself.").isVisible()) throw new Error("The ticket says the draft could not be written.");
         return (await box.isVisible()) && (await box.isEditable()) && (await box.inputValue()).trim().length > 0;
       });
       const draft = await box.inputValue();

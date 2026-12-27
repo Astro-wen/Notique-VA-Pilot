@@ -3581,7 +3581,11 @@ test("d63: staff read why a file could not be prepared, and are not offered a se
   assert.deepEqual(await read({ error: NONE, source_path: "a/Blank.txt" }), [NONE, true]);
   assert.deepEqual(await read({ error: NONE, source_path: "a/shot.png" }), [NONE, false]);
   assert.deepEqual(await read({ error: NONE, audio_path: "a/call.m4a" }), [NONE, false]);
-  assert.deepEqual(await read({ error: "socket hang up", source_path: "a/Blank.txt" }), ["This did not finish.", false]);
+  assert.deepEqual(await read({ error: "socket hang up", source_path: "a/Blank.txt" }), ["We could not read this conversation.", false]);
+  // ec-ec-10: rows from before the sentences said what to do.
+  assert.deepEqual(await read({ error: "This did not finish.", source_path: "a/Blank.txt" }), ["We could not read this conversation.", false]);
+  const BROKEN = "This file could not be read. Ask for another copy.";
+  for (const error of [BROKEN, "This file could not be read."]) assert.deepEqual(await read({ error, source_path: "a/Blank.docx" }), [BROKEN, true]);
 });
 
 test("c8: the ticket says who sent it or wrote it down, and when, for each way a request can come", async () => {

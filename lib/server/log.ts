@@ -13,17 +13,17 @@ export function logDetail(where: string, detail: unknown): void {
 export const NO_TEXT = "There is no text in this file. Ask for another copy.";
 export const NO_SPEECH = "There is no speech in this recording. Ask for another copy.";
 /** Only where the file itself is broken for certain: trying again cannot help, so no screen offers it. */
-export const UNREADABLE = "This file could not be read.";
-export const NOT_FINISHED = "This did not finish.";
+export const UNREADABLE = "This file could not be read. Ask for another copy.";
+export const NOT_FINISHED = "We could not read this conversation.";
 export const FILE_MISSING = "The file is missing. Delete this and add it again.";
 export const NOT_SET_UP = "This is not set up yet. Tell your admin.";
 export const CHECK_FAILED = "The check did not work. Try again.";
-export const DRAFT_FAILED = "The draft could not be written.";
+export const DRAFT_FAILED = "The draft could not be written. Try again, or write it yourself.";
 export const UNAVAILABLE = "Notique is not available right now. Try again in a few minutes.";
 
 function oneOf(known: string[], otherwise: string) {
-  // Rows written before these sentences existed still hold the text of a service. It is never shown.
-  return (stored: string | null | undefined): string | null => (stored ? (known.includes(stored) ? stored : otherwise) : null);
+  // Rows written before these sentences existed still hold the text of a service. It is never shown. An older row may hold only the beginning of a sentence.
+  return (stored: string | null | undefined): string | null => (stored ? known.find((k) => k.startsWith(stored)) ?? otherwise : null);
 }
 
 /** Why a conversation could not be prepared, safe to show. */

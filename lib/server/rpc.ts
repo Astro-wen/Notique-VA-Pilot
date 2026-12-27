@@ -910,7 +910,7 @@ async function systemMessage(taskId: string, body: string) {
 const IMAGE = /\.(png|jpe?g|webp|gif|heic)$/i;
 
 /** A second try can never help. A screenshot or a recording is read by a model, which may find words the next time. */
-const triedInVain = (e: any): boolean => e.error === UNREADABLE || (e.error === NO_TEXT && !e.audio_path && !IMAGE.test(e.source_path ?? ""));
+const triedInVain = (e: any): boolean => conversationProblem(e.error) === UNREADABLE || (e.error === NO_TEXT && !e.audio_path && !IMAGE.test(e.source_path ?? ""));
 
 function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow {
   const { raw_text: _r, stt_id: _s, source_path: _p, submitted_by: _b, created_by: _c, ...rest } = e;
@@ -3949,7 +3949,7 @@ export const handlers: Record<string, Handler> = {
           return { model, ms: Date.now() - started, summary: out.summary, speakers: out.speakers, facts: out.facts.map((f) => ({ section: f.section, statement: f.statement, confidence: f.confidence, lines: f.lineIdx.map((i) => i + 1), task: f.suggested_task?.title ?? null })) };
         } catch (err) {
           logDetail(`compare ${model}`, err);
-          return { model, ms: Date.now() - started, error: NOT_FINISHED };
+          return { model, ms: Date.now() - started, error: "This did not finish." };
         }
       }),
     );

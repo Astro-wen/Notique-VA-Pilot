@@ -115,9 +115,9 @@ test("a task loses the sentence that says where it came from, and only that", ()
 
 test("a stored reason is only ever one of the plain sentences", () => {
   const vendor = "AI extraction is not configured. Add OPENROUTER_API_KEY in Vercel and redeploy.";
-  assert.equal(conversationProblem(vendor), "This did not finish.");
+  assert.equal(conversationProblem(vendor), "We could not read this conversation.");
   assert.equal(watchProblem(vendor), "The check did not work. Try again.");
-  assert.equal(draftProblem(vendor), "The draft could not be written.");
+  assert.equal(draftProblem(vendor), "The draft could not be written. Try again, or write it yourself.");
   assert.equal(conversationProblem("There is no text in this file. Ask for another copy."), "There is no text in this file. Ask for another copy.");
   assert.equal(conversationProblem(null), null);
 });
@@ -266,8 +266,8 @@ test("a question on a request names the request, and the client only where the t
 });
 
 test("a document that cannot be opened says so, and nothing about trying again", async () => {
-  for (const broken of ["this is no document", ""]) await assert.rejects(docxToText(Buffer.from(broken)), { message: "This file could not be read." });
-  assert.equal(conversationProblem("This file could not be read."), "This file could not be read.");
+  for (const broken of ["this is no document", ""]) await assert.rejects(docxToText(Buffer.from(broken)), { message: "This file could not be read. Ask for another copy." });
+  assert.equal(conversationProblem("This file could not be read. Ask for another copy."), "This file could not be read. Ask for another copy.");
 });
 
 test("hd-5: a file that is no text says so, and a text saved as Unicode is read", () => {

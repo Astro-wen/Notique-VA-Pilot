@@ -7,6 +7,7 @@ import { markedIn, quoted } from "@/lib/client/guessed";
 import { wrongWeekdays } from "@/lib/client/weekdays";
 import { rpc } from "@/lib/client/api";
 import { dateTime, inSentence } from "@/lib/client/format";
+import { DRAFT_FAILED } from "@/lib/server/log";
 import { userGone } from "@/lib/words";
 import type { ChangedSince, DraftSaved, FileRow, TaskDraft } from "@/lib/types";
 import { RowTitle } from "../Amounts";
@@ -515,7 +516,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
       {!writing && byHand && !rewriteFailed ? (
         // Grey once the VA writes it by hand: it keeps its line, so the box does not move under the typing.
         <p role="alert" className={cx("mt-2 text-[13px]", text.trim() ? "text-ink-3" : "text-bad")}>
-          The draft could not be written.
+          {DRAFT_FAILED}
         </p>
       ) : null}
 
@@ -661,7 +662,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
       {/* Under the button that was pressed: writing again did not work, and nothing was replaced. */}
       {!writing && !problem && rewriteFailed && draft?.status === "failed" ? (
         <p role="alert" className="mt-2 text-[13px] text-bad">
-          The draft could not be written.
+          The draft could not be written. Try again.
         </p>
       ) : null}
       {problem ? (
