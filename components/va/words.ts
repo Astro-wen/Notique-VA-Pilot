@@ -298,6 +298,13 @@ function saysAmount(whole: string, amount: number, talk: string[]): boolean {
     return n >= 100 || Number.isInteger(n) || !A_RATE.test(`${before.split(/[.!?]\s/).at(-1)} ${after.split(/[.!?](?:\s|$)/)[0]}`);
   });
 }
+/** The amounts of a text written with "grand", and the first one of a range that has its thousand or million only at the end: "5 grand", "$600-650k". */
+function inGrand(whole: string): number[] {
+  const text = whole.replace(new RegExp(`\\b\\d+(?=${STREET_NEXT})`, "g"), (m) => "_".repeat(m.length));
+  const grand = [...text.matchAll(/(?<![\d.,])(\d+(?:\.\d+)?)[\s-]*[Gg]rand\b(?!\s+(?:\p{Lu}|piano|child|kid|son|daughter|opening|total))/gu)].map((m) => Number(m[1]) * 1000);
+  const ranges = [...text.matchAll(/(?<![\d.,])(\d+(?:\.\d+)?)\s*(?:to|[-–—]|(?<=\bbetween\s+\$?[\d.]+\s+)and)\s*\$?(\d+(?:\.\d+)?)\s?(k|m|thousand|grand|million)\b/gi)];
+  return [...grand, ...ranges.filter((m) => Number(m[1]) < Number(m[2])).map((m) => Number(m[1]) * (/^m/i.test(m[3]) ? 1000000 : 1000))].map(Math.round);
+}
 /** A number said in a way that is not read here: "六十一万", and "seiscientos mil". */
 const NOT_READ = /\b(?:(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|veinte|(?:tre|cuare|cincue|sese|sete|oche|nove)nta)\s+mil|millones|cien|\p{L}*cient[oa]s?|quinient[oa]s)\b|millón|[〇零一二两三四五六七八九十百]\s?[万千百]/iu;
 /** A talk in another language of our alphabet. */
@@ -440,7 +447,10 @@ function notCarried(note: Quoted, context: NoteContext): string | null {
   const unread = NOT_READ.test(text) || (foreign && !/\p{Script=Han}/u.test(text)) || (OTHER_LETTERS.test(text) && !/\p{Script=Han}/u.test(text));
   // One source of one line stands beside the notes, with no quote under them.
   const [does, name] = quotes.length > 1 ? ["The quotes do not say", "The quotes do not name"] : context.lines.length === 1 ? ["The text does not say", "The text does not name"] : ["The quote does not say", "The quote does not name"];
-  const amount = Array.from(note.statement.matchAll(MONEY)).find((m) => !unread && !saysAmount(text, worth(m), talk));
+  const missing = Array.from(note.statement.matchAll(MONEY)).filter((m) => !unread && !saysAmount(text, worth(m), talk));
+  // "5 grand" and "$600-650k" are not read for certain: the note is still looked at by hand, and no line says that the amount is not there.
+  const short = note.evidence.flatMap((q) => inGrand(q.quote));
+  const amount = missing.find((m) => !short.includes(worth(m)));
   if (amount) return `${does} ${amount[0].trim()}.`;
   const times = quotes.flatMap((q) => clockTimes(q.quote));
   // "A las diez" and "下午三点" are not read here.
@@ -450,7 +460,7 @@ function notCarried(note: Quoted, context: NoteContext): string | null {
   const found = `${text}\n${quotes.map((q) => `${q.speaker} ${context.names?.[q.speaker] ?? ""}`).join("\n")}\n${context.own.join("\n")}`;
   const we = quotes.filter((q) => /\b(?:[Ww]e|[Oo]urs?|[Uu]s)\b/.test(q.quote)).map((q) => speakerOf(q.speaker, context));
   const person = foreign || OTHER_LETTERS.test(text) ? undefined : peopleIn(note.statement, namesOf(context)).find((p) => !p.words.some((w) => holdsWord(found, w)) && !(we.length && isWith(p.words, note.statement, we, context)));
-  return person ? `${name} ${person.name}.` : null;
+  return person ? `${name} ${person.name}.` : missing.length ? "" : null;
 }
 
 /** Whether a text says a day of the note without "next": its weekday, its date, or a word such as tomorrow. */

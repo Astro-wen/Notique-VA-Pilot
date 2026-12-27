@@ -740,6 +740,44 @@ test("va13j-1 (R32), again: a number that counts something else is no price, and
   assert.equal(hour("The tour is at 10:30 AM.", "Ten thirty works."), null);
 });
 
+test("rc4-1 (R65): no line says an amount is missing where the quote writes it with grand or as a range", () => {
+  const amount = (statement: string, ...quotes: string[]) => {
+    const context = talk(["Dana Whitlow", "Ruth Arden"], ...quotes.map((q): [string, string] => ["Ruth", q]), ["Dana", "Thanks, that helps."]);
+    const evidence = quotes.map((quote) => ({ speaker: "Ruth", quote }));
+    return [isCarried({ statement, evidence }, context), reasonOf(statement, evidence, context)];
+  };
+  // Silence only: the note is still decided by hand.
+  for (const [statement, quote] of [
+    ["The credit can be $5,000.", "The credit can be 5 grand, no more."],
+    ["The credit can be $5,000.", "A 5-grand credit is fine."],
+    ["Repairs cost $7,500.", "It was 7.5 grand."],
+    ["Ruth has $40,000 to put down.", "I have 40 grand to put down."],
+    ["The range is $600,000 to $650,000.", "The range is $600-650k for the next one."],
+    ["The range is $600,000 to $650,000.", "$600 to $650k"],
+    ["The range is $1,000,000 to $2,000,000.", "1 to 2 million"],
+    ["Ruth has $10,000 to $15,000 for it.", "10 to 15 grand"],
+    ["Ruth has $10,000 to $15,000 for it.", "10-15k"],
+    ["Ruth has $10,000 to $15,000 for it.", "Between 10 and 15 grand."],
+  ]) assert.deepEqual(amount(statement, quote), [false, null], quote);
+  // An amount that is truly not there keeps its line, also beside one that is.
+  for (const [statement, quote, missing] of [
+    ["The credit can be $6,000.", "The credit can be 5 grand, no more.", "$6,000"],
+    ["The credit can be $50,000.", "5 grand, tops.", "$50,000"],
+    ["The range is $600,000 to $660,000.", "The range is $600-650k.", "$660,000"],
+    ["The range is $500,000 to $650,000.", "The range is $600-650k.", "$500,000"],
+    ["The credit is $5,000 and the price $700,000.", "5 grand, and we ask 690,000.", "$700,000"],
+    ["The credit can be $5,000.", "I live at 5 Grand Avenue.", "$5,000"],
+    ["The credit can be $5,000.", "We have 5 grand pianos.", "$5,000"],
+    ["The credit can be $5,000.", "Nobody spoke of a credit.", "$5,000"],
+    ["The price is $10,000.", "Come on the 10 and bring 15 grand.", "$10,000"],
+  ]) assert.deepEqual(amount(statement, quote), [false, `The quote does not say ${missing}.`], quote);
+  // Another true reason is still told.
+  assert.deepEqual(amount("Ruth pays $5,000 at 3 PM.", "5 grand, and I come at 2 PM."), [false, "The quote does not say 3 PM."]);
+  // What was read before is read as before.
+  for (const quote of ["Five grand, tops.", "5K, tops.", "$5k is fine."]) assert.deepEqual(amount("The credit can be $5,000.", quote), [true, null], quote);
+  assert.deepEqual(amount("The range is $600,000 to $650,000.", "600-650k"), [true, null]);
+});
+
 test("va13j-6 (R32), again: a next Friday written as another weekday keeps its line", () => {
   const F = "The buyers get until next Friday at five to answer.";
   const line = (statement: string, quote: string, more = "Thanks.") => reasonOf(statement, [{ speaker: "Harriet", quote }], talk(["Harriet Sloane", "Leonard Buckley"], ["Harriet", quote], ["Leonard", more]));
