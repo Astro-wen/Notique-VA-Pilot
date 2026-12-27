@@ -360,6 +360,22 @@ const ANOTHER = /\b(?:from|replac\w+|(?:took|takes?|taking|taken)\s+over|(?:fill
 const NOT_THEIRS = /^\)?\s+(?:is|was)\b|^.*?(?:(?<!\p{L})(?!(?:That|It|She|He|Here|There)['’])\p{Lu}[\p{L}-]*['’]s?(?!\p{L})(?=\s*(?:[).,;!?]|$)|(?:\s+\p{Ll}+)?\s+(?:cell|number|phone|mobile|line|office|desk)\b)|\bask\s+for\b)/u;
 /** Words behind a number that take it back: "the old number", "no longer works", "Wrong number, sorry", "Sorry, that is Ken's number". */
 const NOT_ANY_MORE = /\b(?:old|wrong|former|previous|no\s+longer|any\s?more|used\s+to|disconnected|dead|out\s+of\s+service|sorry|mistake|typo|mixed\s+up|scratch\s+that|never\s?mind|instead|actually|ends?\s+in|ending\s+in|belongs?\s+to|(?:new|other|different|right|correct)\s+(?:cell|number|phone|one)|changed|(?:not|\p{L}+n['’]t)\s+(?:his|her|their|the\s+right|use|call|text|work|working|good|valid|in\s+use|right))\b/iu;
+/** The same, said of the number itself: "that's not it", "ignore that number", "It is out of date", "I mean 0191", "That is his wife's", "(office)". */
+const TAKEN_BACK = new RegExp(
+  `(?<!\\p{L})(?:not|(?:isn|wasn)['’]?t)\\s+(?:it|the\\s+(?:one|number)|that\\s+(?:one|number))(?=\\s*(?:[.,;!]|$))|(?<!\\p{L})(?:ignore|delete|strike|forget|disregard|scrap|remove|cross\\s+out|skip|erase)\\s+(?:that|it|this|the\\s+number)(?!\\p{L})` +
+    `|(?<!\\p{L})(?:out\\s*(?:dated|[\\s-]of[\\s-]date)|not\\s+in\\s+service|(?:number|line|phone|cell|one)\\s+is\\s+(?:down|off|gone)|(?:switched|swapped|lost)\\s+(?:his|her|their|the)?\\s*(?:numbers?|phones?|cells?|lines?)|got\\s+(?:himself\\s+|herself\\s+)?a\\s+new\\s+one|has\\s+a\\s+new\\s+one|correction|double[\\s-]?check\\s+(?:that|it|this|the\\s+number)|(?:verify|confirm)\\s+(?:it|that)|not\\s+sure\\s+(?:that|it|if)|(?:not|\\p{L}+n['’]?t)\\s+(?:write|save|share|give|dial|try)|(?:has|have)\\s+(?:that|the)\\s+one|the\\s+one\\s+(?:for|of)|gave\\s+it\\s+up|it\\s+(?:goes|rings)|that\\s+was\\s+before|ask\\s+(?:for|his|her)|let\\s+me\\s+(?:look|check)\\s+(?:again|that|it)|(?:oops|whoops)|left\\s+(?:that|his|her)\\s+(?:company|firm|job|office))(?!\\p{L})` +
+    // The number spoken of once more: "Check that number", "The last four are 0191". Not "his cell", "call his direct line".
+    `|(?<!\\p{L})(?<!(?:his|her|their)\\s+(?:(?:direct|own|work|personal|mobile|cell|best|main)\\s+)*)(?:numbers?|cell|phone(?!\\s+(?:him|her|them|me|you)(?!\\p{L}))|digits?|last\\s+(?:two|three|four)|landline|fax)(?!\\p{L})|(?<![\\d,.$/-])0\\d{3}(?![\\d-])` +
+    // Other last digits: "I mean 0191", "It should be 0191", "Make that 0191", "0191, I mean".
+    `|(?<!\\p{L})(?:I\\s+mean(?:t)?|make\\s+(?:that|it)|should\\s+(?:be|read|say)|(?:it['’]?s|it\\s+is|rather|no,?)(?=\\s+\\d+\\s*(?:[.,;!)]|$))|ends?\\s+with)\\s+\\d{2,4}(?![\\d,.:]*\\d|\\s*(?:[ap]\\.?m|k|percent|%|days?|years?|minutes?|miles?|feet|thousand)(?!\\p{L}))|\\d{2,4},?\\s+I\\s+mean` +
+    // Whose it is instead, without a name: "That is his wife's", "It's my number", "That's the front desk", ", his wife's cell".
+    `|(?:his|her|their|my|our|the)\\s+\\p{Ll}+['’]s\\s+(?:\\p{Ll}+\\s+)?(?:cell|number|phone|mobile|line)(?!\\p{L})|(?<!\\p{L})(?:that|this|it)(?:['’]s|\\s+is|\\s+was)\\s+(?:(?:actually|just|only|really)\\s+)?(?:(?:(?:his|her|their|my|our|the)\\s+)?\\p{L}+['’]s?(?=\\s*(?:[.,;!)]|$))|my\\s+(?:own\\s+)?(?:cell|number|phone|line)|mine(?!\\p{L})|(?:his|her|their|my|our|the|an?)\\s+(?:\\p{L}+\\s+)?(?:wife|husband|partner|brother|sister|son|daughter|assistant|secretary|boss|friend|office|desk|company|shop|front\\s+desk|fax|home)(?=\\s*(?:[.,;!)]|$)))`, "iu");
+/** "It's Ken", "That is Ken", "(Ken)": a name with a capital, that is no day and no month. */
+const IT_IS_ONE = new RegExp(`(?<!\\p{L})(?:[Tt]hat|[Tt]his|[Ii]t)(?:['’]s|\\s+is|\\s+was)\\s+(?!(?:${DAY}|${MONTH}|I)(?!\\p{L}))\\p{Lu}\\p{Ll}+|^\\s*\\(\\s*\\p{Lu}\\p{Ll}+\\s*\\)`, "u");
+/** "My cell is 206-555-0111", "Phone: 206-555-0111". */
+const ANOTHER_WHOLE = new RegExp(`(?<!\\p{L})(?:(?:my|me|our)(?!\\p{L})[^.!?\\n]*?|(?:cell|phone|mobile|office|direct|tel|fax)[:.]?\\s*)(?:${PHONE.source})`, "giu");
+/** Right behind the number: "(his wife)", "(office)", ", I think", "or something like that". */
+const UNSURE = /^[\s,.;)-]*(?:\(\s*(?:(?:his|her|their|the|my|our)\s+)?(?:\p{L}+\s+)?(?:wife|husband|partner|brother|sister|son|daughter|assistant|secretary|boss|friend|office|desk|company|shop|fax|home|I\s+think|maybe|not\s+sure)(?!\p{L})|(?:I\s+(?:think|guess|believe)|not\s+sure|maybe|probably|if\s+I\s+remember|or(?=\s+(?:something|so|\d))|his\s+(?:wife|office)|her\s+(?:husband|office))(?!\p{L}))/iu;
 const SOMEBODYS = /(?<!\p{L})(\p{Lu}[\p{L}-]*)['’]s\s+(?:\p{Ll}+\s+)?(?:cell|number|phone|mobile|line)\b/gu;
 
 /** Whether the words in front of a name hold somebody else who could own the number behind it. user is the first name of the User, who may be spoken to: "Hi Joan, call Teri Vance". */
@@ -390,7 +406,9 @@ export function numbersLeftOut(people: { subject: string | null; statement: stri
       for (const { number, at } of found) {
         // The rest of that line and the two behind it.
         const behind = [line.text.slice(line.text.indexOf(number) + number.length), ...lines.slice(n + 1, n + 3).map((l) => l.text)].join("\n");
-        const taken = NOT_ANY_MORE.test(behind) || [...behind.matchAll(SOMEBODYS)].some((m) => !/^(?:That|It|He|She|Here|There|What|Who)$/.test(m[1]) && !cites.some((i) => nameOf(i) === m[1]));
+        // "That's Paul's cell" is his own, "(cell)" says what it is, and "my cell is 206-555-0111" tells another number.
+        const his = cites.reduce((text, i) => (nameOf(i) ? text.replace(new RegExp(`(?<!\\p{L})${esc(nameOf(i)!)}['’]s(?!\\p{L})`, "gu"), "his") : text), behind.replace(/^\s*\(?(?:cell|mobile|phone|direct)(?!\p{L})\)?/iu, "").replace(ANOTHER_WHOLE, " "));
+        const taken = NOT_ANY_MORE.test(behind) || TAKEN_BACK.test(his) || IT_IS_ONE.test(his) || UNSURE.test(behind) || [...behind.matchAll(SOMEBODYS)].some((m) => !/^(?:That|It|He|She|Here|There|What|Who)$/.test(m[1]) && !cites.some((i) => nameOf(i) === m[1]));
         const before = sentence.slice(0, at);
         if (known.has(digits(number)) || ([first, "Me"].includes(line.speaker.trim().split(/\s+/)[0]) && (ownNumber(before, sentence.slice(at + number.length)) || new RegExp(`(?<!\\p{L})${esc(first ?? "")}(?:\\s+\\p{Lu}[\\p{L}'’-]+)?[,:]?\\s*\\(?$`, "u").test(before)))) continue;
         const name = about.length === 1 ? nameOf(about[0]) : null;

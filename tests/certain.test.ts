@@ -224,6 +224,18 @@ test("rd3-3: a number the talk takes back is not written into the note, the VA l
   for (const lines of [["The inspector is Paul Reyes, 206-555-0190."], [N], [`${N}.`, "Thanks, I will call him on Monday."], [`${N}. He is very good.`, "Great.", "The house needs a new roof."], [`${N}, call him after five.`], ["Is that Ken's number?", "a"].reverse().map((l) => (l === "a" ? `${N}.` : "When can he come?"))]) assert.equal(left(...lines), "Phone 206-555-0190.", lines.join(" / "));
 });
 
+test("rd3-3: a number that is somebody else's, or taken back in plain words, is not written either", () => {
+  const left = (...lines: string[]) => numbersLeftOut([{ subject: "Paul Reyes", statement: "Paul Reyes is the inspector.", lineIdx: [0] }], lines.map((text) => ({ speaker: "Nadia", text })), ["Paul Reyes is the inspector."], "Harold Quist").get(0);
+  const N = "The inspector is Paul Reyes, 206-555-0190";
+  for (const back of ["That's his wife's number.", "That is his assistant's cell.", "That's his wife's.", "That's Ken's.", "It's Ken.", "That's not it.", "No, that's not it.", "Hold on, that's not the one.", "Ignore that number.", "Strike that.", "Delete that.", "That one is outdated.", "It's out of date.", "It is not in service.", "I mean 0191.", "It should be 0191.", "The last four are 0191.", "That is my number.", "That's the front desk.", "Check that number."]) {
+    assert.equal(left(`${N}. ${back}`), null, back);
+    assert.equal(left(`${N}.`, back), null, back);
+  }
+  for (const tail of [", his wife's cell.", " (his wife).", " (office).", " (Ken).", ", outdated.", ", I think."]) assert.equal(left(N + tail), null, tail);
+  for (const more of ["That's his cell.", "That is Paul's cell.", "Call his cell after five.", "It's 20 miles away.", "It's 400 for the visit.", "We're at my sister's.", "That's great.", "It's Monday today.", "I'll phone him tomorrow.", "My cell is 425-555-0111."]) assert.equal(left(`${N}.`, more), "Phone 206-555-0190.", more);
+  for (const tail of [" (cell).", " (his cell).", ", he is great.", ", call him after five."]) assert.equal(left(N + tail), "Phone 206-555-0190.", tail);
+});
+
 test("rd3-5: a number somebody gave the User is not the User's own", () => {
   const left = (text: string) => numbersLeftOut([{ subject: "Paul Reyes", statement: "Paul Reyes is the inspector.", lineIdx: [0] }], [{ speaker: "Harold Quist", text }], ["Paul Reyes is the inspector."], "Harold Quist").get(0);
   for (const text of ["Paul Reyes does my inspections, 206-555-0190.", "Paul Reyes gave me this number, 206-555-0190.", "Paul Reyes called me from a new cell, 206-555-0190.", "Paul sent me the new number, it is 206-555-0190."]) assert.equal(left(text), null, text);
