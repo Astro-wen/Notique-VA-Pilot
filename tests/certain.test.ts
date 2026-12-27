@@ -292,6 +292,12 @@ test("rd-2: words around the name or behind the number that give it to somebody 
   for (const text of ["Gail Moreno, 206-555-0133, is our lender.", "Gail Moreno, 206-555-0133, is Nadia's lender.", "Gail Moreno, 206-555-0133, That's her cell.", "Ask for Gail Moreno, 206-555-0133.", "The number for Gail Moreno, 206-555-0133.", "Call Gail Moreno (206-555-0133)."]) assert.equal(left(text), "Phone 206-555-0133.", text);
 });
 
+test("rd-1: the User's own number marks no note about somebody else, however it is given", () => {
+  const marked = (text: string) => numbersLeftOut([{ subject: "Mark", statement: "Mark is Nadia's husband.", lineIdx: [0] }], [{ speaker: "Harold Quist", text }], [], "Harold Quist").size;
+  for (const text of ["Tell Mark my number is now 206-555-0100.", "Tell Mark my number is still 206-555-0100.", "Give Mark my contact number, 206-555-0100.", "Mark has my old number, the new one is 206-555-0100.", "Mark, my cell changed, it is 206-555-0100.", "Have Mark send it to me at 206-555-0100.", "Mark can call me any time, day or night, at 206-555-0100.", "Mark, this is my WhatsApp number 206-555-0100.", "My cell, for Mark, is 206-555-0100.", "Mark saw listing 2212345678, escrow number 2212345679, Parcel No. 2212345670, https://www.zillow.com/homedetails/14-Maple/2212345678_zpid/"]) assert.equal(marked(text), 0, text);
+  for (const text of ["My lender is Mark, 206-555-0133.", "Mark is my lender, 206-555-0133.", "Mark is my favorite, 206-555-0133.", "Text me when you reach Mark at 206-555-0133.", "Reach me through my office at 206-555-0133, ask for Mark.", "Call me or his sister at 206-555-0133.", "My lender's number is 206-555-0133, Mark.", "Mark is at 2065550133."]) assert.equal(marked(text), 1, text);
+});
+
 test("rd-1: only the User's own number is passed over, and one without separators is one", async () => {
   const left = (text: string, speaker: string) => [...numbersLeftOut([{ subject: "Paul Reyes", statement: "Paul Reyes is the inspector.", lineIdx: [0] }], [{ speaker, text }], ["Paul Reyes is the inspector."], "Joan Hart")].map((x) => x[1]);
   for (const text of ["My inspector is Paul Reyes, 206-555-0190.", "Paul Reyes is my inspector, 206-555-0190.", "My inspector's number is 206-555-0190.", "Text me when you reach Paul Reyes at 206-555-0190.", "Call me after you talk to Paul Reyes, 206-555-0190"]) for (const speaker of ["Joan Hart", "Me", "Dana"]) assert.deepEqual(left(text, speaker), [null], `${speaker}: ${text}`);
