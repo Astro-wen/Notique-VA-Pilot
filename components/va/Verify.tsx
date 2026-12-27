@@ -2384,9 +2384,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           {[
             ["J", "Next note"],
             ["K", "Previous note"],
-            ["A", "Approve"],
+            ["A", "Approve, or still open"],
             ["E", "Edit"],
-            ["D", "Decline"],
+            ["D", "Decline, or already answered"],
             ["I", `Ask ${first}`],
             ["U", "Undo"],
             ["Enter", "Show the quote in the transcript"],
