@@ -157,7 +157,8 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
   const [phone, setPhone] = useState("");
   const [company, setCompany] = useState("");
   const [timezone, setTimezone] = useState("America/Los_Angeles");
-  const [password, setPassword] = useState(newPassword);
+  const [made] = useState(newPassword);
+  const [password, setPassword] = useState(made);
   // The only VA is the likely one. With several, the choice is made on purpose.
   const [assistant, setAssistant] = useState(vas.length === 1 ? vas[0].id : "");
   const [serves, setServes] = useState<string[]>([]);
@@ -264,7 +265,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
           ) : role === "va" ? (
             <PhoneField va value={phone} onChange={setPhone} error={phoneRefused} />
           ) : null}
-          <Field label="Password" hint={missing.password ?? undefined} error={tried ? missing.password : null}>
+          <Field label="Password" hint={missing.password ?? (password === made ? "Made for you. You can change it." : undefined)} error={tried ? missing.password : null}>
             <Input className="font-mono" value={password} onFocus={(e) => e.target.select()} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
           </Field>
           {role === "agent" && vas.length > 0 ? (
