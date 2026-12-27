@@ -1,0 +1,134 @@
+/*
+ * Files that left the phone in Add conversation, kept on the device until the server has them. The page can go away while
+ * one is on its way, and then nobody else knows that it was there.
+ */
+import type { AddKind } from "./addDraft";
+import { SEND_MS, rpc } from "./api";
+import { stillLeft } from "./filesLeft";
+
+const KEY = "notique.add.files";
+const KEEP_MS = 14 * 24 * 3600 * 1000;
+const CHANGED = "notique:not-sent";
+const LOCK = "notique.add.";
+
+export interface NotSent {
+  /** One for each sitting in the form and kind of thing sent. */
+  id: string;
+  user: string;
+  kind: AddKind;
+  /** The client it is for: "" for one that was not made yet, "none" for notes about several clients. */
+  pid: string;
+  client: string;
+  /** path: it is uploaded, and only the answer that it stands somewhere is missing. No name: one of several, nobody can say which. */
+  left: { name: string; size?: number; path?: string }[];
+  /** When the server was last told of an upload. From then on only the server knows whether it has it. */
+  asked?: number;
+  /** The request that notes about several clients become. Once it is made, it says itself what is missing on it. */
+  task?: string;
+  at: number;
+}
+
+function all(): NotSent[] {
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(KEY) ?? "[]") as NotSent[];
+    return kept.filter((x) => typeof x?.id === "string" && Array.isArray(x.left) && Date.now() - x.at < KEEP_MS);
+  } catch {
+    return [];
+  }
+}
+function store(marks: NotSent[]) {
+  try {
+    if (marks.length) window.localStorage.setItem(KEY, JSON.stringify(marks));
+    else window.localStorage.removeItem(KEY);
+  } catch {
+    /* Storage can be full or switched off. Then only the form itself says it. */
+  }
+  window.dispatchEvent(new Event(CHANGED));
+}
+
+export const marksOf = (user: string): NotSent[] => all().filter((x) => x.user === user);
+export const keepNotSent = (mark: Omit<NotSent, "at">) => store([...all().filter((x) => x.id !== mark.id), { ...mark, at: Date.now() }]);
+export const dropNotSent = (id: string) => store(all().filter((x) => x.id !== id));
+
+/** One that was not made yet when the page went away is known by its name only. */
+const sameClient = (a: Pick<NotSent, "pid" | "client">, b: Pick<NotSent, "pid" | "client">) => (a.pid && b.pid ? a.pid === b.pid : a.client.trim().toLowerCase() === b.client.trim().toLowerCase());
+
+/**
+ * The files of an earlier try that go again now are told under the new one. `again` is the line whose "Add again" was pressed:
+ * whatever goes now takes the place of one there. Elsewhere it has to be the same file for the same client.
+ * Answers the marks as they stood, for when the new try is stopped by hand.
+ */
+export function takeOver(now: Omit<NotSent, "at">, again?: string): NotSent[] {
+  const changed: NotSent[] = [];
+  for (const mark of marksOf(now.user)) {
+    if (mark.id === now.id || mark.kind !== now.kind) continue;
+    let left = mark.left;
+    if (mark.id === again) {
+      const names = stillLeft({ left: left.map(({ name }) => ({ name })), here: [] }, now.left.map((l, i) => ({ name: l.name, path: `${i}`, uploaded_role: "agent" })));
+      left = names.map((name) => ({ name, size: left.find((l) => name && l.name === name)?.size }));
+    } else if (sameClient(mark, now)) left = left.filter((l) => !l.name || !now.left.some((x) => x.name === l.name && x.size === l.size));
+    if (left.length === mark.left.length) continue;
+    changed.push(mark);
+    if (left.length) keepNotSent({ ...mark, left });
+    else dropNotSent(mark.id);
+  }
+  return changed;
+}
+
+/** On their way from this page at this moment. */
+const going = new Set<string>();
+/** Nothing is missing while it is on its way, also not on a second page of the same phone. Call the answer when it ended. */
+export function onItsWay(id: string): () => void {
+  going.add(id);
+  let end = () => {};
+  const ended = new Promise<void>((resolve) => (end = resolve));
+  // The browser lets go of it when the page goes away.
+  void navigator.locks?.request(LOCK + id, () => ended).catch(() => {});
+  return () => {
+    going.delete(id);
+    end();
+    window.dispatchEvent(new Event(CHANGED));
+  };
+}
+
+const LIVE = {
+  rpc: (args: { paths: string[]; task?: string }) => rpc<{ paths: string[]; task: boolean }>("uploadsHere", args, { limitMs: SEND_MS }),
+  elsewhere: async () => ((await navigator.locks?.query().catch(() => null))?.held ?? []).flatMap((l) => (l.name?.startsWith(LOCK) ? [l.name.slice(LOCK.length)] : [])),
+};
+
+/** What did not arrive for certain. Where the server has it, the mark goes. Where nobody can say, nothing is told. */
+export async function notArrived(user: string, use = LIVE): Promise<NotSent[]> {
+  const marks = marksOf(user);
+  if (!marks.length) return [];
+  const others = await use.elsewhere();
+  const told: NotSent[] = [];
+  for (const mark of marks) {
+    if (going.has(mark.id) || others.includes(mark.id)) continue;
+    let left = mark.left;
+    if (mark.asked) {
+      const paths = left.flatMap((l) => (l.path ? [l.path] : []));
+      const here = await use.rpc({ paths, task: mark.task }).catch(() => null);
+      if (!here) continue;
+      // One conversation holds all of its files. Files of a client arrive one by one.
+      left = here.task || (mark.kind !== "files" && here.paths.length) ? [] : left.filter((l) => !l.path || !here.paths.includes(l.path));
+    }
+    // It was sent again or removed while the server was asked.
+    const now = marksOf(user).find((x) => x.id === mark.id);
+    if (now?.at !== mark.at || going.has(mark.id)) continue;
+    if (!left.length) dropNotSent(mark.id);
+    else if (left.length < mark.left.length) keepNotSent({ ...mark, left });
+    // The last call may still be at work on the server.
+    if (left.length && (!mark.asked || Date.now() - mark.asked > SEND_MS)) told.push({ ...mark, left });
+  }
+  return told;
+}
+
+/** Calls `look` whenever a mark changed, on this page or another one. */
+export function onNotSent(look: () => void): () => void {
+  window.addEventListener(CHANGED, look);
+  window.addEventListener("storage", look);
+  return () => {
+    window.removeEventListener(CHANGED, look);
+    window.removeEventListener("storage", look);
+  };
+}

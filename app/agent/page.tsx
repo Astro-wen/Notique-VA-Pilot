@@ -6,6 +6,7 @@ import { rpc } from "@/lib/client/api";
 import { firstName, sentTo } from "@/lib/client/who";
 import { clientsOnly, currentClients } from "@/lib/ownCard";
 import { withMoves, type Move } from "@/lib/client/movedClients";
+import type { NotSent } from "@/lib/client/notSent";
 import type { Project, ProjectListItem } from "@/lib/types";
 import { AddEventDialog } from "@/components/AddEventDialog";
 import { Authed, useSession } from "@/components/Session";
@@ -140,6 +141,8 @@ function AgentApp() {
   }, [projectId]);
   const [create, setCreate] = useState(false);
   const [add, setAdd] = useState(false);
+  // What did not arrive, while it is added again.
+  const [again, setAgain] = useState<NotSent | null>(null);
   const [task, setTask] = useState(false);
 
   const tz = me?.profile.timezone;
@@ -181,7 +184,14 @@ function AgentApp() {
                 va={va}
                 tz={tz}
                 sent={sent}
-                acts={{ addConversation: () => setAdd(true), newRequest: () => setTask(true), newClient: () => setCreate(true) }}
+                acts={{
+                  addConversation: (lost) => {
+                    setAgain(lost ?? null);
+                    setAdd(true);
+                  },
+                  newRequest: () => setTask(true),
+                  newClient: () => setCreate(true),
+                }}
                 onOpen={(id, at) => router.push(`/agent?${new URLSearchParams({ project: id, ...at })}`)}
                 onChanged={() => reload(true)}
               />
@@ -214,7 +224,11 @@ function AgentApp() {
         heading="Add conversation"
         onSeveral={() => reload(true)}
         open={add}
-        onClose={() => setAdd(false)}
+        onClose={() => {
+          setAdd(false);
+          setAgain(null);
+        }}
+        again={again}
         projects={currentClients(clients)}
         onProjectCreated={() => reload(true)}
         onFilesAdded={(pid) => {

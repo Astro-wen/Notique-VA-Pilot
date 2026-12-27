@@ -139,5 +139,5 @@ export function stillLeft({ left, here }: FilesLeft, files: Pick<FileRow, "name"
   return missing.map((l) => (sure ? l.name : ""));
 }
 
-/** What stands on the request, and on its row. */
-export const didNotGo = (names: string[]): string => `${names.length === 1 ? (names[0] ? `"${names[0]}"` : "1 file") : `${names.length} files`} did not go through.`;
+/** What stands on the request, and on its row. client: said where nothing else names the client. */
+export const didNotGo = (names: string[], client?: string): string => `${names.length === 1 ? (names[0] ? `"${names[0]}"` : "1 file") : `${names.length} files`}${client ? ` for ${client}` : ""} did not go through.`;

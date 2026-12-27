@@ -4,6 +4,7 @@ import { ChevronRight, Plus } from "lucide-react";
 import { notStarted, withBack } from "@/lib/client/back";
 import { untold } from "@/lib/client/filesLeft";
 import { dueOrder, expected } from "@/lib/client/format";
+import type { NotSent as Lost } from "@/lib/client/notSent";
 import { OWN_CARD, clientsOnly } from "@/lib/ownCard";
 import type { ProjectListItem, Task } from "@/lib/types";
 import { RowTitle } from "../Amounts";
@@ -14,6 +15,7 @@ import { Clients, Offers, offering } from "./Clients";
 import { ComingUp } from "./ComingUp";
 import { Finished } from "./Finished";
 import { NewAssistantCard } from "./NewAssistant";
+import { NotSent } from "./NotSent";
 import { NoticesCard } from "./Notices";
 import { FilesNotThrough } from "./RequestFiles";
 import { StillNeeded, type Doubt } from "./StillNeeded";
@@ -63,7 +65,7 @@ export function Home({
   sent?: string[];
   /** For staff: the assistant who is news to her. She reads it from her own session. */
   newAssistant?: string;
-  acts?: { addConversation: () => void; newRequest: () => void; newClient: () => void };
+  acts?: { addConversation: (again?: Lost) => void; newRequest: () => void; newClient: () => void };
   /** Opens a client, at a request or at a note. */
   onOpen: (projectId: string, at?: { request: string } | { show: string }) => void;
   onChanged: () => Promise<unknown>;
@@ -90,7 +92,7 @@ export function Home({
       {projects.length === 0 ? <h1 className="mb-3 text-balance text-xl font-semibold">{va ? `Tell your assistant ${va} about a client` : "Start with your first client"}</h1> : null}
       {acts ? (
         <div className="flex flex-wrap gap-2">
-          <Button data-tour="add-conversation" variant="primary" size="lg" className="grow sm:grow-0" icon={<Plus className="h-4 w-4" />} onClick={acts.addConversation}>
+          <Button data-tour="add-conversation" variant="primary" size="lg" className="grow sm:grow-0" icon={<Plus className="h-4 w-4" />} onClick={() => acts.addConversation()}>
             Add conversation
           </Button>
           {projects.length === 0 ? (
@@ -100,6 +102,7 @@ export function Home({
           ) : null}
         </div>
       ) : null}
+      {acts ? <NotSent className="mt-4" nameOf={(id) => projects.find((p) => p.id === id)?.client_name} onAgain={acts.addConversation} /> : null}
       {projects.length ? <h1 className={cx("text-xl font-semibold", acts && "mt-5")}>{calm ? "Nothing is waiting on you" : "Waiting on you"}</h1> : null}
       {projects.length ? (
         <>

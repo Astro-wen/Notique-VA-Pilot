@@ -131,6 +131,18 @@ test("a file whose first answer was lost is the file that is there", async () =>
   await assert.rejects(as(ruth, "addFile", { ...file, path: `${ruth.id}/${client}/talk.m4a` }), { message: "That file is already here." });
 });
 
+test("hu3-02: the phone can ask which of its uploads arrived, and hears nothing of anybody else's", async () => {
+  const [photo, talk, shot, lost, theirs] = [`${ruth.id}/${client}/a-photo.jpg`, `${ruth.id}/${client}/talk.m4a`, `${ruth.id}/${client}/shot.png`, `${ruth.id}/${client}/lost.m4a`, `${carol.id}/${client}/talk.m4a`];
+  await as(ruth, "addFile", { project_id: client, kind: "project", name: "photo.jpg", path: photo, size: 9, mime: "image/jpeg" });
+  // Under another client by now, it arrived all the same.
+  rows("events").push({ id: randomUUID(), project_id: second, audio_path: talk, source_path: null }, { id: randomUUID(), project_id: client, audio_path: null, source_path: shot }, { id: randomUUID(), audio_path: theirs, source_path: null });
+  const ask = async (who: Profile, args: Row) => (await as(who, "uploadsHere", args)) as { paths: string[]; task: boolean };
+  assert.deepEqual(await ask(ruth, { paths: [lost, talk, photo, shot, theirs, "../x", 7] }), { paths: [talk, photo, shot], task: false });
+  assert.deepEqual(await ask(carol, { paths: [talk, photo, shot], task: request }), { paths: [], task: false });
+  assert.deepEqual(await ask(ruth, { paths: [], task: request }), { paths: [], task: true });
+  assert.deepEqual(await ask(ruth, { task: randomUUID() }), { paths: [], task: false });
+});
+
 test("a file chosen again after a lost answer stays one file, and what was uploaded the second time is cleared away", async () => {
   const id = randomUUID();
   const file = (path: string, over: Row = {}): Row => ({ id, project_id: client, task_id: request, kind: "attachment", name: "plan.pdf", path: `${ruth.id}/${client}/${path}`, size: 9, mime: "application/pdf", ...over });

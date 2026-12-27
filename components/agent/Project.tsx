@@ -5,6 +5,7 @@ import { ApiError, rpc } from "@/lib/client/api";
 import { canSayNotRight, isAnswer, typedWords, wantsWords } from "@/lib/client/asked";
 import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen, inSentence, projectLine, requestParts, toLocalInput } from "@/lib/client/format";
 import { notStarted, withBack } from "@/lib/client/back";
+import type { NotSent as Lost } from "@/lib/client/notSent";
 import { namedAs, usedByOpening } from "@/lib/client/finished";
 import { firstName, offers, sendTo, sentTo, whoActed } from "@/lib/client/who";
 import { OPEN_WORK } from "@/lib/tickets";
@@ -23,6 +24,7 @@ import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, SectionTitle, Spinner, Tabs, cx, onOwnEntry, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import { Unsaved, askFor, useUnsaved, type UnsavedWords } from "./Unsaved";
+import { NotSent } from "./NotSent";
 import { StillNeeded, type Doubt } from "./StillNeeded";
 import { FilesNotThrough } from "./RequestFiles";
 import { TaskCard, TaskFormDialog, openedFromFiles } from "./TaskCard";
@@ -365,6 +367,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   // It asks with words about a note that could not be saved. Once it is sent, those are done.
   const [asking, setAsking] = useState<UnsavedWords | null>(null);
   const [add, setAdd] = useState(false);
+  const [addAgain, setAddAgain] = useState<Lost | null>(null);
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -750,6 +753,17 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
         ]}
       />
 
+      {own || preview ? null : (
+        <NotSent
+          className="mt-4"
+          pid={projectId}
+          onAgain={(lost) => {
+            setAddAgain(lost);
+            setAdd(true);
+          }}
+        />
+      )}
+
       {at === "status" ? (
         <Fold open={attention.length > 0 || doubts.live} onGone={doubts.sweep}>
         <Card data-tour="waiting" className="mt-4 px-4 pb-1 pt-3">
@@ -1043,7 +1057,11 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
       <AddEventDialog
         heading="Add conversation"
         open={add}
-        onClose={() => setAdd(false)}
+        onClose={() => {
+          setAdd(false);
+          setAddAgain(null);
+        }}
+        again={addAgain}
         projects={[data.project]}
         defaultProjectId={projectId}
         onFilesAdded={() => {

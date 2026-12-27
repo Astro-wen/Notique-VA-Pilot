@@ -4453,6 +4453,21 @@ export const handlers: Record<string, Handler> = {
     return { path, token: res.data.token };
   },
 
+  /** What became of uploads whose page went away on the phone: the paths that a file or a conversation of this User holds, and whether the request they were for was made. */
+  async uploadsHere(ctx, args): Promise<{ paths: string[]; task: boolean }> {
+    const p = me(ctx);
+    const paths: string[] = (Array.isArray(args.paths) ? args.paths : []).filter((x: unknown): x is string => typeof x === "string" && x.length <= 400 && ownKey(x, `${p.id}/${x.split("/")[1]}/`)).slice(0, 10);
+    const id = args.task ? triedId(args.task) : null;
+    const [files, audio, sources, task] = await Promise.all([
+      paths.length ? db().from("files").select("path").in("path", paths) : null,
+      paths.length ? db().from("events").select("audio_path").in("audio_path", paths) : null,
+      paths.length ? db().from("events").select("source_path").in("source_path", paths) : null,
+      id ? sentBefore("tasks", id, { created_by: p.id }) : null,
+    ]);
+    const found = [...(files ? q(files) : []), ...(audio ? q(audio) : []), ...(sources ? q(sources) : [])].flatMap((r) => Object.values(r));
+    return { paths: paths.filter((x) => found.includes(x)), task: !!task };
+  },
+
   async addFile(ctx, args): Promise<FileRow> {
     const p = me(ctx);
     const project = await loadProject(p, args.project_id);
