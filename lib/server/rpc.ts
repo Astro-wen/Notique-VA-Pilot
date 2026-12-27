@@ -4894,12 +4894,22 @@ export const handlers: Record<string, Handler> = {
     if (byHand === held && !dayOnly) delete patch.follow_up_date;
     // The screen says which decision it saw. If another window changed it since, refuse instead of overwriting.
     const expected = typeof args.from === "string" ? args.from : null;
-    if (expected && fact.verdict !== expected) throw new RpcError(NOTE_CHANGED, 409);
+    const otherVerdict = !!expected && fact.verdict !== expected;
     // The same for the wording and the day: the User can correct a note twice, and the decision reads the same after both.
     const sawWords = typeof args.from_statement === "string";
     const sawDay = "from_follow_up_date" in args;
-    if (sawWords && fact.statement !== args.from_statement) throw new RpcError(NOTE_CHANGED, 409);
-    if (sawDay && held !== (args.from_follow_up_date ?? null)) throw new RpcError(NOTE_CHANGED, 409);
+    const otherWords = sawWords && fact.statement !== args.from_statement;
+    const otherDay = sawDay && held !== (args.from_follow_up_date ?? null);
+    if (otherVerdict || otherWords || otherDay) {
+      // The same press once more, because the answer to the first was lost: the note holds all of it already.
+      const taskOf = (t: unknown) => JSON.stringify(t ? [...TASK_WORDS, "est_minutes" as const].map((k) => (t as SuggestedTask)[k] ?? null) : null);
+      const stands = Object.entries(patch).every(([k, v]) => k === "verified_at" || (k === "suggested_task" ? taskOf(v) === taskOf(fact[k]) : (v ?? null) === (fact[k] ?? null)));
+      const wordsStand = !otherWords || (!dayOnly && (verdict === "pending" || args.statement === fact.statement));
+      const dayStands = !otherDay || (byHand === undefined ? !dayOnly && verdict === "pending" : byHand === held);
+      if (!stands || !wordsStand || !dayStands) throw new RpcError(NOTE_CHANGED, 409);
+      const [shown] = await withDayWas([{ ...fact, ...(await dayShown(fact)) }]);
+      return { ...withDecider(shown, await nameMap([fact.verified_by]), event.agent_id), settles: await ticksOf(event) };
+    }
     let write = db().from("facts").update(patch).eq("id", fact.id);
     if (expected) write = write.eq("verdict", expected);
     if (sawWords) write = write.eq("statement", fact.statement);

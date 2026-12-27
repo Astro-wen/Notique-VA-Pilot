@@ -6532,6 +6532,41 @@ test("hv2-3: two VAs who tick earlier notes on one conversation keep each other'
   assert.deepEqual([roof, hoa, well].map((id) => !!tables.facts.find((f) => f.id === id)?.resolved_at), [false, false, true]);
 });
 
+test("hv2-5: the same press once more after a lost answer is saved, and a press on what somebody else decided is refused", async () => {
+  const PROMISE = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send the comps.", follow_up_date: "2027-01-05", suggested_task: { title: "Send the comps", description: "Three.", category: "Research" } };
+  const event = await add(user, "Call", "text_upload", [PROMISE, { section: "budget", statement: "List at $500,000." }]);
+  const [promise, budget] = ["next_steps", "budget"].map((k) => tables.facts.find((f) => f.section === k) as Row);
+  const twice = async (args: Row) => {
+    const first = await va("setVerdict", args);
+    const log = tables.audit_log.length;
+    const again = await va("setVerdict", args);
+    assert.deepEqual([again, tables.audit_log.length], [{ day_was: null, ...first }, log], String(args.verdict));
+  };
+  const seen = (f: Row, from: string) => ({ fact_id: f.id, from, from_statement: f.statement, from_follow_up_date: f.follow_up_date ?? null });
+  await twice({ ...seen(budget, "pending"), verdict: "approved" });
+  await twice({ ...seen(budget, "approved"), verdict: "pending" });
+  await twice({ ...seen(budget, "pending"), verdict: "declined" });
+  await twice({ ...seen(budget, "declined"), verdict: "pending" });
+  const wording = { ...seen(promise, "pending"), verdict: "edited", statement: "Diane will email the comps.", section: "next_steps", tag: "User", subject: "Diane", follow_up_date: "2027-01-08", suggested_task: { category: "Research", description: "Five.", title: "Email the comps" } };
+  await twice(wording);
+  await twice({ ...seen(promise, "edited"), verdict: "edited", day_only: true, follow_up_date: "2027-01-11" });
+  // The older press comes again after the day was changed: it would bring the old day back.
+  await assert.rejects(va("setVerdict", wording), { status: 409 });
+  assert.equal(promise.follow_up_date, "2027-01-11");
+  await twice({ ...seen(promise, "edited"), verdict: "pending" });
+  assert.equal(promise.statement, PROMISE.statement);
+
+  // Another VA has approved the same words, or this VA approved other ones.
+  const other = person("va", "Lorna Reyes");
+  tables.profiles.push(other as unknown as Row);
+  tables.assignments.push({ agent_id: USER.id, va_id: other.id });
+  await as(other)("setVerdict", { ...seen(budget, "pending"), verdict: "approved" });
+  await assert.rejects(va("setVerdict", { ...seen(budget, "pending"), verdict: "approved" }), { status: 409 });
+  await assert.rejects(as(other)("setVerdict", { ...seen(budget, "pending"), verdict: "declined" }), { status: 409 });
+  await assert.rejects(as(other)("setVerdict", { ...seen(budget, "pending"), verdict: "edited", statement: "List at $510,000." }), { status: 409 });
+  assert.deepEqual([budget.verdict, budget.statement, budget.verified_by], ["approved", "List at $500,000.", other.id]);
+});
+
 test("g1: Submit does not cancel a request the User said is still needed, unless the VA ticks it by hand after that", async () => {
   for (const replaces of [true, false]) {
     const { ticket, old, second, shown, tick, title, send } = await stagers(replaces);
