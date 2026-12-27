@@ -5564,6 +5564,24 @@ stillDay("re3-2: the client or the User who moves a visit is not somebody else w
   }
 });
 
+stillDay("re3-2: nobody is given the new day of a visit once the change speaks of another one who comes, without a name", async () => {
+  const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
+  const dale = visitor("Dale Voss will do the home inspection on Tuesday, January 5 at 9 AM.");
+  const to = "Friday, January 8 at 2 PM";
+  for (const now of [`Connie moved the home inspection to ${to}, because she found a new inspector.`, `The home inspection is on ${to} with a new inspector.`, `Connie moved the home inspection to ${to} and wants somebody else than Dale.`, `Connie booked a second home inspection for ${to}.`, `The home inspection moved to ${to} with a cheaper inspector.`, `Connie moved the home inspection to ${to} and switched inspectors.`, `The home inspection is on ${to}, without Dale.`]) {
+    await movedIn([check, dale], [[check, now]]);
+    assert.deepEqual(await struckNotes(), [], now);
+    const { token } = await va("createShareLink", { project_id: PROJECT });
+    assert.ok(!((await va("shareView", { token })) as Row).facts.some((f: Row) => /Dale.*January 8/.test(f.statement)), now);
+  }
+  // The same one comes on the new day, and who only opens the door does it for anybody.
+  const door: Row = { section: "next_steps", tag: "User", statement: "Diane will be at the home inspection on Tuesday, January 5." };
+  await movedIn([check, dale], [[check, `The home inspection moved to ${to}, because the inspector is busy.`]]);
+  assert.equal((await struckNotes()).length, 1);
+  await movedIn([check, door], [[check, `Connie moved the home inspection to ${to}, because she found a new inspector.`]]);
+  assert.deepEqual(await struckNotes(), [`Diane will be at the home inspection on ~Tuesday, January 5~${to}.`]);
+});
+
 stillDay("ed3-4: the shared page and the copy give one moved appointment one day, and keep the day of a promise that did not move", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
   const promise = (statement: string): Row => ({ section: "next_steps", tag: "User", statement, follow_up_date: "2027-01-05" });

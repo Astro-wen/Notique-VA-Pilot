@@ -134,11 +134,15 @@ const samePerson = (a: string[], b: string[]) => a.every((w) => b.includes(w)) |
 const COMPANY = /(?:\b(?:from|of|with(?=\s+\p{Lu}\S*\s+(?:&\s+)?\p{Lu}))\s+|[,(:]\s*)(?:the\s+)?(\p{Lu}[\p{L}&'\u2019-]*(?:\s+(?:&\s+|and\s+)?\p{Lu}[\p{L}&'\u2019-]*)*)/gu;
 /** A company that says by its name that it does this very work. */
 const OF_THIS_WORK = /\b(?:(?:home|house|property)\s+)?(?:inspect|apprais|photo)/i;
+/** The words of a change that speak of one who comes and is not named: "she found a new inspector", "a second home inspection", "somebody else". */
+const UNNAMED = /\b(?:an?|new|another|different|other|second)\s+(?:\p{L}+\s+){0,2}?(?:inspectors?|appraisers?|photographers?|company|firm|vendor)\b|\b(?:another|different|other|second|extra|additional)\s+(?:\p{L}+\s+)?(?:inspection|appraisal|photo|shoot|session|one|person|guy)\b|\b(?:some(?:body|one)|anyone|anybody)\s+else\b|\b(?:replac|switch|swap|chang)(?:e|es|ed|ing)\s+(?:\p{L}+\s+){0,2}?(?:inspectors?|appraisers?|photographers?|company)\b/iu;
 /** Whether a sentence names somebody else than the change does, or a company the change knows nothing of. Without a name in the change nobody is somebody else. hosts: the names of the client and of the User, who move a visit or attend it and never are the one who comes. */
 function anotherPerson(sentence: string, words: string, hosts: string[]): boolean {
   const [mine, theirs] = [whoIn(sentence), whoIn(words)];
   const home = new Set(hosts.flatMap((n) => n.split(/[^\p{L}-]+/u)));
   const come = theirs.filter((run) => !run.every((w) => home.has(w)));
+  // Whether the one named here still comes nobody can tell.
+  if (mine.length > 0 && (UNNAMED.test(words) || mine.some((run) => new RegExp(`\\b(?:instead of|rather than|without|replac(?:e|es|ed|ing)|not|cancel(?:s|ed|led)?|fired|dropped)\\s+(?:${run.join("|")})(?!\\p{L})`, "iu").test(words)))) return true;
   if (mine.length > 0 && come.length > 0 && !mine.some((a) => theirs.some((b) => samePerson(a, b)))) return true;
   return [...withoutPlaces(sentence).matchAll(COMPANY)].some(([, name]) => !OF_THIS_WORK.test(name) && whoIn(name).some((a) => !theirs.some((b) => samePerson(a, b))));
 }
