@@ -217,7 +217,8 @@ async function main() {
     page.problems = [];
     page.on("pageerror", (err) => page.problems.push(scrub(err)));
     // The first days' tips stand beside a control. A person reads one and closes it, and some close by themselves.
-    await page.addLocatorHandler(page.locator("[data-coach]").getByRole("button", { name: "Got it" }), (button) => button.click({ timeout: 2000 }).catch(() => {}), { noWaitAfter: true });
+    // One that is closing already is left alone: it takes no click, and the browser tool then waits on it without end.
+    await page.addLocatorHandler(page.locator("[data-coach] [role=status]:not([data-closing])").getByRole("button", { name: "Got it" }), (button) => button.click({ timeout: 2000 }).catch(() => {}), { noWaitAfter: true });
     open.push([who, page]);
     await page.goto(`${base}/login`);
     await page.getByLabel("Email").fill(person.email);
@@ -323,6 +324,8 @@ async function main() {
       await until("the clear notes are approved", SOON, async () => (await pending.count()) < before);
     }
     for (let rest = await pending.count(); rest > 0; rest = await pending.count()) {
+      // Verify takes no click for a moment after a decision, so that a double click cannot decide the next note. A person reads that one first.
+      await sleep(500);
       const card = pending.first();
       const id = await card.getAttribute("id");
       const approve = card.getByRole("button", { name: /^(Approve|Still open)\b/ });
