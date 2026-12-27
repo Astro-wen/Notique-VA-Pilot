@@ -136,8 +136,8 @@ test("I7: the line that says Tom needs it in writing stands under the note about
   assert.deepEqual(quotesFor([PRICE, WRITING], statement), [PRICE, WRITING]);
   assert.equal(isCarried({ statement, evidence: [PRICE, WRITING] }, ROWE), true);
   assert.equal(isCarried({ statement, evidence: [KIDS] }, ROWE), false);
-  // "five sixty" is not $560,000 on the page, so the VA decides.
-  assert.equal(isCarried({ statement: "Tom says the list price should be $560,000.", evidence: [PRICE] }, ROWE), false);
+  // "five sixty" is $560,000 said short (R32 of round thirty).
+  assert.equal(isCarried({ statement: "Tom says the list price should be $560,000.", evidence: [PRICE] }, ROWE), true);
 });
 
 test("I7: a tour at 10 AM is clear only with the lines that say 10", () => {
@@ -337,7 +337,7 @@ test("R20 and R28 together: a next Friday that the talk settles needs no look, a
   // Who sets the condition was never said.
   const they = talk("They said they will pay the closing fees if the inspection is done this week.");
   const lender = { ...note({ section: "decisions", statement: "Puget Credit Union will pay the fees if the inspection is done this week." }), evidence: [{ speaker: "Nora", quote: "Puget Credit Union. " + they.lines[0].text }] };
-  assert.equal(whyClosely(lender, they, they.said, []), 'The conversation says "they" and no name.');
+  assert.equal(whyClosely(lender, they, they.said, []), 'The conversation says "they". Check who is meant.');
   assert.equal(whyClosely({ ...lender, statement: "The fees are paid if the inspection is done this week." }, they, they.said, []), null);
 });
 
@@ -347,7 +347,7 @@ test("va12j-6 and rd-5 (R28): a note to look at closely says why wherever it can
   const why = (statement: string, quotes: string[], over: Partial<Fact> = {}, notes = [statement]) =>
     whyClosely({ section: "people", subject: "Dana", statement, follow_up_date: null, suggested_task: null, ...over, evidence: quotes.map((quote) => ({ speaker: "Dana", quote })) }, context, said, notes);
   const MOVING = "I am moving from Tucson, my number is 206-555-0142.";
-  assert.equal(why("Dana is moving from Tucson.", [MOVING]), "The phone number 206-555-0142 is in no note.");
+  assert.equal(why("Dana is moving from Tucson.", [MOVING]), "The phone number 206-555-0142 is not in these notes.");
   // It stands in this note or in another one, however it is written.
   assert.equal(why("Dana is moving from Tucson.", [MOVING], {}, ["Reach Dana at (206) 555-0142."]), null);
   assert.equal(why("Dana is moving from Tucson.", ["I am moving from Tucson."]), null);
@@ -553,4 +553,104 @@ test("g29: a second order behind the thing, and a person who is to be told somet
   // The file of an email and a text is still named after them.
   assert.equal(workName("Draft an email and text to the sellers"), "Email and text to the sellers");
   assert.deepEqual(names("List of three photographers", "Find photographers"), ["List of three photographers"]);
+});
+
+/* The third repair round of round thirty. The words are of the conversations its walks and reviews were made with. */
+const talk = (own: [string, string], ...lines: [string, string][]) => ({ own, lines: lines.map(([speaker, text]) => ({ speaker, text })), said: "2026-12-26" });
+type Said = { speaker: string; quote: string };
+const reasonOf = (statement: string, evidence: Said[], context: Parameters<typeof whyClosely>[1], over: Partial<Fact> = {}) =>
+  whyClosely({ section: "timeline", subject: null, statement, follow_up_date: null, suggested_task: null, ...over, evidence }, context, "2026-12-26", [statement]);
+
+test("va13j-1 and hd3-7 (R32): an amount said short is said", () => {
+  const amount = (statement: string, quote: string, more = "The list price was $575,000.") => reasonOf(statement, [{ speaker: "Leonard", quote }], talk(["Harriet Sloane", "Leonard Buckley"], ["Leonard", quote], ["Harriet", more]));
+  for (const [statement, quote] of [
+    ["The price is $562,000.", "562. Well, Dottie will ask why."],
+    ["The price is $562,000.", "Make it 562k then"],
+    ["The top is $1,200,000.", "Up to 1.2 million, no more"],
+    ["The top is $1.2 million.", "Up to 1.2 million, no more"],
+    ["The list price is $560,000.", "Tom says five sixty for the house"],
+    ["The asking price is $615,000, and the shed stays.", "We ask 615,000 for it"],
+  ]) assert.equal(amount(statement, quote), null, statement);
+  // One that the quote does not say still gets its line, with no comma behind the amount.
+  assert.equal(amount("The asking price is $615,000, and the shed stays.", "The shed stays, whatever we ask"), "The quote does not say $615,000.");
+  assert.equal(amount("The price is $489,000.", "The price is 498"), "The quote does not say $489,000.");
+  assert.equal(amount("The price is $562,000.", "I live at 562 Juniper Court"), "The quote does not say $562,000.");
+  assert.equal(amount("The price is $562,000.", "It was 5.62 percent"), "The quote does not say $562,000.");
+});
+
+test("va13j-6 (R32): a next Friday about something else is no reason, and what is not on the screen is not spoken of", () => {
+  const mason: Said = { speaker: "Adele", quote: "I know a mason. He fixed mine two winters ago. I'll email you his name and phone number, and you can call him yourself." };
+  const before: Said = { speaker: "Adele", quote: "You'll have it before that. The buyers get until next Friday at five to answer about the furnace." };
+  const context = talk(["Adele Marsh", "Marian Foss"], ["Adele", mason.quote], ["Marian", "Can I have it before Monday?"], ["Adele", before.quote]);
+  const statement = "Adele will email Marian the name and phone number of the mason before Monday, December 28.";
+  assert.equal(reasonOf(statement, [mason, before], context), null);
+  // About that Friday the line stays.
+  assert.equal(reasonOf("The buyers answer about the furnace by Friday, January 8 at 5 PM.", [before], context), 'The quote says "next Friday" and no date.');
+});
+
+test("hd3-1, rc3-2 and va23j-6 (R32): a name is read and written whole", () => {
+  const context = talk(["Peggy Lane", "Marian Foss"], ["Peggy", "I will call them on Monday."], ["Marian", "Thanks."]);
+  const line = (name: string, quote = "I will call them on Monday.", rest = "will call back.") => reasonOf(`The User heard that ${name} ${rest}`, [{ speaker: "Peggy", quote }], context);
+  for (const name of ["Siobhan O'Brien", "Siobhan O’Brien", "Rosa D'Amico", "Pat O'Donnell", "Kim O'Dell", "Marc L'Heureux", "Kimo Ka'auwai", "Íñigo Muñoz", "José Núñez-O'Brien", "Valley Crest Credit Union"]) {
+    assert.equal(line(name), `The quote does not name ${name}.`);
+    assert.equal(line(name, `I will call ${name} on Monday.`), null, name);
+  }
+  // Typed with the other apostrophe or without accents it is the same name.
+  assert.equal(line("Siobhan O'Brien", "Siobhan O’Brien calls"), null);
+  assert.equal(line("José Núñez", "Jose Nunez calls"), null);
+  // Whose it is belongs to no name, and neither does the next sentence.
+  assert.equal(line("Karen's", undefined, "sister calls."), "The quote does not name Karen.");
+  assert.equal(line("Karen’s", "Karen's sister calls", "sister calls."), null);
+  assert.equal(reasonOf("They like Victor. She calls back.", [{ speaker: "Peggy", quote: "They like him." }], context), "The quote does not name Victor.");
+  // The client is known whatever the name is made of.
+  const obrien = talk(["Peggy Lane", "Siobhan O'Brien"], ["Siobhan", "I want a garage."]);
+  assert.equal(reasonOf("What Siobhan O'Brien wants is a garage.", [{ speaker: "Peggy", quote: "a garage" }], obrien), null);
+  assert.equal(reasonOf("What O’Brien wants is a garage.", [{ speaker: "Peggy", quote: "a garage" }], obrien), null);
+});
+
+test("va23j-1 (R32): who speaks is named, and we is both of them", () => {
+  const WE: Said = { speaker: "Tom", quote: "No. $600,000 is our limit on that one. We're approved for more." };
+  const MINE: Said = { speaker: "Tom", quote: "No. $600,000 is my limit on that one." };
+  const context = talk(["Diane Marsh", "Tom Hadley"], ["Tom", "Karen and I liked it."], ["Tom", WE.quote], ["Karen", "I liked the yard."]);
+  const statement = "Tom and Karen's limit is $600,000.";
+  assert.equal(reasonOf(statement, [WE], context), null);
+  assert.equal(reasonOf("Karen liked the yard.", [{ speaker: "Karen", quote: "I liked the yard." }], context), null);
+  // A speaker the VA gave the name to.
+  assert.equal(reasonOf("What Karen liked is the yard.", [{ speaker: "Speaker C", quote: "I liked the yard." }], { ...context, names: { "Speaker C": "Karen Hadley" } }), null);
+  // Without a we, or about somebody who does not decide with the client, it is still said.
+  assert.equal(reasonOf(statement, [MINE], context), "The quote does not name Karen.");
+  assert.equal(reasonOf("The limit that Anita knows is $600,000.", [WE], context), "The quote does not name Anita.");
+  // The wrong note about the lender keeps its mark, for the "they" it was made from.
+  const THEY: Said = { speaker: "Diane", quote: "Then we stay at $600,000. They said they'll take it if we get the inspection done this week." };
+  const lender = talk(["Diane Marsh", "Tom Hadley"], ["Tom", "Valley Crest Credit Union, up to $640,000."], ["Diane", "The sellers called me back."], ["Tom", "And?"], ["Diane", THEY.quote]);
+  const wrong = "Valley Crest Credit Union will take $600,000 if the inspection is done this week.";
+  assert.equal(reasonOf(wrong, [THEY], lender), 'The conversation says "they". Check who is meant.');
+  assert.equal(isCarried({ statement: wrong, evidence: [{ speaker: "Tom", quote: lender.lines[0].text }, THEY] }, lender), false);
+});
+
+test("rc3-3 (R32): a day with its date beside it is not asked for", () => {
+  for (const [text, words] of [
+    ["The call is tonight, Thursday, December 24.", null],
+    ["The papers go out tomorrow, Friday, December 25.", null],
+    ["The papers go out tomorrow (Friday, December 25) at noon.", null],
+    ["The open house is this weekend, January 2 and 3.", null],
+    ["The papers go out on December 25, tomorrow.", null],
+    ["The papers go out tomorrow.", "tomorrow"],
+    // The date is of another thing.
+    ["The papers go out tomorrow and they close on January 20.", "tomorrow"],
+    ["Tonight, Thursday, December 24 is the call, and the papers go out tomorrow.", "tomorrow"],
+    ["They meet on December 20, tomorrow they decide.", "tomorrow"],
+  ] as const) {
+    assert.equal(dayMissing(text), words, text);
+    assert.equal(passingIn(text, []), words, text);
+  }
+  const context = talk(["Diane Marsh", "Tom Hadley"], ["Diane", "I will call you tonight."]);
+  const quote = { speaker: "Diane", quote: "I will call you tonight." };
+  assert.equal(reasonOf("Diane will call Tom tonight, Thursday, Dec 24.", [quote], context), null);
+  assert.equal(reasonOf("Diane will call Tom tonight.", [quote], context), 'Write the day in place of "tonight".');
+});
+
+test("rd3-6: several phone numbers are not in these notes", () => {
+  const quote = "Call me at 206-555-0142 or 206-555-0190.";
+  assert.equal(reasonOf("Dana can be called.", [{ speaker: "Dana", quote }], talk(["Nora Vance", "Dana Whitfield"], ["Dana", quote]), { section: "people", subject: "Dana" }), "The phone numbers 206-555-0142 and 206-555-0190 are not in these notes.");
 });

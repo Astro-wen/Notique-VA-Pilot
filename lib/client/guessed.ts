@@ -3,7 +3,7 @@
 const HE = { says: ["he", "him", "his", "himself"], names: "mr sir man men gentleman gentlemen guy boy husband brother father dad daddy son uncle nephew grandfather grandpa grandson boyfriend stepfather stepdad stepson stepbrother" };
 const SHE = { says: ["she", "her", "hers", "herself"], names: "mrs ms ma'am woman women lady ladies girl wife sister mother mom mommy mum daughter aunt niece grandmother grandma granddaughter girlfriend stepmother stepmom stepdaughter stepsister" };
 /** A recording can be in another language, which has its own words for he and she. */
-const ENGLISH = /\b(?:the|and|is|are|to|you|of|for|my|we|it|in|on|by|want|will|have|with|at)\b/i;
+export const ENGLISH = /\b(?:the|and|is|are|to|you|of|for|my|we|it|in|on|by|want|will|have|with|at)\b/i;
 const wordsOf = (text: string) => new Set(text.toLowerCase().replace(/’/g, "'").match(/\p{L}+(?:'am\b)?/gu) ?? []);
 
 /** Where the thing that is whose ends: "her sister's home in Tulsa". */

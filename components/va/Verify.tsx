@@ -599,7 +599,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const pending = facts.filter((f) => f.verdict === "pending").length;
   // Undecided notes that are clear. They can be approved together.
   const saidOn = event ? toLocalInput(event.occurred_at, tz).slice(0, 10) : "";
-  const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [], said: saidOn }), [nav.agent.name, detail?.project.client_name, detail?.lines, saidOn]);
+  const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [], said: saidOn, names: event?.speaker_map ?? {} }), [nav.agent.name, detail?.project.client_name, detail?.lines, saidOn, event?.speaker_map]);
   const clear = useMemo(() => facts.filter((f) => !saidNotTrue(f) && isConfident(f, context, saidOn)).map((f) => f.id), [facts, context, saidOn]);
   // One with words that wait to be saved is not approved in its old ones. The words are not in the state, so this is read each time.
   const unsaved = (f: Fact) => {

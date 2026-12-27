@@ -4,6 +4,7 @@ export { titleFrom } from "@/lib/server/work";
 export { wantedText } from "@/lib/client/format";
 import { daysInDoubt, laterDays, numbersLeftOut, onlyThey, phonesIn } from "@/lib/server/certain";
 import { saidDays, STREET_NEXT } from "@/lib/client/figures";
+import { ENGLISH } from "@/lib/client/guessed";
 import { NAME_MAX, namedAs } from "@/lib/client/finished";
 import { dayText, missesDay } from "@/lib/client/format";
 import { OPEN_WORK } from "@/lib/tickets";
@@ -111,10 +112,11 @@ export function shownOf(quote: string, note: string, context: NoteContext = NOBO
 export function quotesFor<T extends { quote: string }>(evidence: T[], note: string): T[] {
   const said = points(note);
   const names = capitals(note);
+  const amounts = Array.from(note.matchAll(MONEY)).map(worth);
   const shown: T[] = [];
   for (const ev of evidence) {
     const before = shown.map((s) => s.quote).join("\n");
-    const adds = held(said, ev.quote, before) > 0 || names.some((n) => holdsWord(ev.quote, n) && !holdsWord(before, n)) || noteTimes(note).some((t) => clockTimes(ev.quote).some((q) => sameTime(t, q)));
+    const adds = held(said, ev.quote, before) > 0 || names.some((n) => holdsWord(ev.quote, n) && !holdsWord(before, n)) || amounts.some((a) => saysAmount(ev.quote, a, []) && !saysAmount(before, a, [])) || noteTimes(note).some((t) => clockTimes(ev.quote).some((q) => sameTime(t, q)));
     if (!shown.length || adds || sentences(ev.quote).some((s) => held(said, s) >= ENOUGH)) shown.push(ev);
   }
   return shown;
@@ -131,29 +133,44 @@ export const relativeDay = (text: string): string | null => text.match(RELATIVE)
 /** "Next Friday" as it stands in the middle of a sentence. */
 const inside = (words: string) => words[0].toLowerCase() + words.slice(1);
 
-const bareName = (word: string) => word.replace(/['’]s?$/, "").toLowerCase();
+/** Without accents, and with one kind of apostrophe: "José" is typed "Jose", and "O’Brien" is O'Brien. */
+const bareLetters = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").replace(/’/g, "'");
+const bareName = (word: string) => bareLetters(word).replace(/'s?$/i, "").toLowerCase();
 /** Whether a text has this word, also as "Biscuit's" or "the Novaks". */
-const holdsWord = (text: string, word: string) => (text.match(/[\p{L}][\p{L}'’-]*/gu) ?? []).some((w) => bareName(w) === word || bareName(w) === `${word}s` || `${bareName(w)}s` === word);
+const holdsWord = (text: string, word: string) => (bareLetters(text).match(/\p{L}[\p{L}'-]*/gu) ?? []).map(bareName).some((w) => w === word || w === `${word}s` || `${w}s` === word || `${w}es` === word);
 
 /** The words of a text that start with a capital inside a sentence, where only a name does. */
 function capitals(text: string): string[] {
-  return Array.from(text.matchAll(/(?<=[\p{L}\d,'’)]\s+)\p{Lu}\p{Ll}[\p{L}'’-]*/gu)).map((m) => bareName(m[0]));
+  return Array.from(text.normalize("NFC").matchAll(/(?<=[\p{L}\d,'’)]\s+)\p{Lu}(?:\p{Ll}|['’]\p{Lu})[\p{L}'’-]*/gu)).map((m) => bareName(m[0]));
 }
 
-const NO_PERSON = new RegExp(`^(?:${MONTH}|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?|Mrs?\\.?|Ms\\.?|Dr\\.?|I)$`);
+const NO_PERSON = new RegExp(`^(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?|Mrs?\\.?|Ms\\.?|Dr\\.?|Unit|I)$`);
 const STREET = /^(?:St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Ct|Court|Ln|Lane|Dr|Drive|Pl|Place|Way|Ter|Terrace|Cir|Circle|Pkwy|Hwy)$/;
 
-/** The people and pets a note names, each with all the words of the name. `known` has the words that are names: the first word of a sentence is one only when it is there. */
-function peopleIn(note: string, known: Set<string>): string[][] {
-  const found: string[][] = [];
-  for (const m of note.matchAll(/\p{Lu}[\p{L}-]*(?:\.(?=\s+\p{Lu}))?(?:\s+\p{Lu}[\p{L}-]*)*/gu)) {
+/** A word that begins a sentence and is no part of the name behind it: "Both Tom and Karen", "Buyer Tom". */
+const OPENS = /^(?:an?|as|at|by|he|i|if|in|is|it|its|my|no|of|on|or|so|to|we|both|since|until|because|should|earlier|later|today|yesterday|tomorrow|confirmed|buyers?|sellers?|clients?|agents?|owners?|lenders?|inspectors?|co|please|send|call|ask|tell|email|text|wants?|likes?|listed|unit|homes?|houses?)$/i;
+const isOpening = (word: string) => OPENS.test(word) || COMMON.has(word.toLowerCase());
+/** One word of a name: O'Brien, D'Amico, Ka'auwai, Núñez, but Karen of "Karen's" and He of "He'll". */
+const NAME_WORD = "\\p{Lu}(?:[\\p{L}-]|['’](?!(?:s|ll|d|re|ve|t|m)(?!\\p{L}))(?=\\p{L}))*";
+const NAME = new RegExp(`${NAME_WORD}(?:(?:(?<=(?<!\\p{L})(?:Mr|Mrs|Ms|Dr|\\p{Lu}))\\.)?\\s+(?:(?:de|del|la|las|los|van|der|den|von|di|da|dos|(?<=\\bBank\\s+)of)\\s+)*${NAME_WORD})*`, "gu");
+
+/** The people and pets a note names: the words of each name, and the whole name as it stands there. `known` has the words that are names: the first word of a sentence stands alone as one only when it is there. */
+function peopleIn(text: string, known: Set<string>): { words: string[]; name: string }[] {
+  const found: { words: string[]; name: string }[] = [];
+  const note = text.normalize("NFC");
+  for (const m of note.matchAll(NAME)) {
     const before = note.slice(0, m.index);
-    const run = m[0].split(/\s+/);
+    const all = m[0].split(/\s+/);
+    const the = /\bthe\s+$/i.test(before) || (all.length > 1 && all[0] === "The");
+    const run = the && all[0] === "The" ? all.slice(1) : all;
     // A street, a house with its number, a town and "the Zuni house" are places. "The Webbs" are people.
-    if (run.some((w) => STREET.test(w)) || /\d\s+$/.test(before) || /\b(?:in|near)\s+$/i.test(before) || (/\bthe\s+$/i.test(before) && !/s$/.test(m[0]))) continue;
+    if (run.some((w) => STREET.test(w)) || /\d\s+$/.test(before) || /\b(?:in|near)\s+$/i.test(before) || (the && !/s$/.test(m[0]))) continue;
     const starts = /(?:^|[.!?:;]\s+|["“(])$/.test(before);
-    const words = run.filter((w, i) => !NO_PERSON.test(w) && !/^\p{Lu}+$/u.test(w) && (i > 0 || !starts || known.has(bareName(w)))).map(bareName);
-    if (words.length) found.push(words);
+    // "June Pike", but "in June Walt moves".
+    const June = run.length > 1 && /^(?:April|May|June|August|Jan)$/.test(run[0]) && !/\b(?:in|by|of|since|until|before|after|early|late|mid|this|next|last)[\s-]+$/i.test(before);
+    const of = run.filter((w, i) => (!NO_PERSON.test(w) || (June && i === 0)) && !(starts && i === 0 && !known.has(bareName(w)) && (run.length === 1 || isOpening(w))));
+    const words = of.filter((w) => !/^\p{Lu}+\.?$/u.test(w) && /^\p{Lu}/u.test(w) && !(starts && w === run[0] && isOpening(w))).map(bareName);
+    if (words.length) found.push({ words, name: of.join(" ") });
   }
   return found;
 }
@@ -166,25 +183,82 @@ export interface NoteContext {
   lines: { speaker: string; text: string }[];
   /** The day of the conversation, where it is known. */
   said?: string;
+  /** Who a speaker is, where the VA gave the name: "Speaker A" is Tom. */
+  names?: Record<string, string>;
 }
 
 const NOBODY: NoteContext = { own: [], lines: [] };
 
 /** The words that are names in this conversation. */
-const namesOf = (context: NoteContext) => new Set([...context.lines.flatMap((l) => capitals(l.text)), ...context.lines.flatMap((l) => l.speaker.split(/\s+/).map(bareName))]);
+const namesOf = (context: NoteContext) => new Set([...context.lines.flatMap((l) => capitals(l.text)), ...context.lines.flatMap((l) => `${l.speaker} ${context.names?.[l.speaker] ?? ""}`.trim().split(/\s+/).map(bareName))]);
 
 /** Tells of a sentence whether it has a name, an amount or a time of the note. */
 function carrying(note: string, context: NoteContext): (sentence: string) => boolean {
   const own = new Set(context.own.flatMap((name) => name.split(/\s+/).map(bareName)));
-  const names = peopleIn(note, namesOf(context)).flat().filter((w) => !own.has(w));
+  const names = peopleIn(note, namesOf(context)).flatMap((p) => p.words).filter((w) => !own.has(w));
   const amounts = Array.from(note.matchAll(MONEY)).map(worth);
   const times = noteTimes(note);
-  return (s) => names.some((n) => holdsWord(s, n)) || Array.from(s.matchAll(NUMBER)).some((m) => amounts.includes(worth(m))) || clockTimes(s).some((q) => times.some((t) => sameTime(t, q)));
+  const talk = context.lines.map((l) => l.text);
+  return (s) => names.some((n) => holdsWord(s, n)) || amounts.some((a) => saysAmount(s, a, talk)) || clockTimes(s).some((q) => times.some((t) => sameTime(t, q)));
 }
 
-const MONEY = /\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|m|thousand|million)?\b/gi;
-const NUMBER = /(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?(k|m|thousand|million)?\b/gi;
+/** A comma behind an amount is no part of it: "$615,000, not a penny less". */
+const MONEY = /\$\s?(\d+(?:,\d{3})*(?:\.\d+)?)\s?(k|m|thousand|million)?\b(?!,?\d)/gi;
+const NUMBER = /(?<![\d.,])(\d+(?:,\d{3})*(?:\.\d+)?)\s?(k|m|thousand|million)?\b(?!,?\d|\s?(?:%|percent\b))/gi;
 const worth = (m: RegExpMatchArray) => Math.round(Number(m[1].replace(/,/g, "")) * (/^k|^t/i.test(m[2] ?? "") ? 1000 : /^m/i.test(m[2] ?? "") ? 1000000 : 1));
+
+const SMALL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+/** The numbers a text says in words: "five sixty", "three hundred eighty", "one point two million", "a million two". */
+function spoken(text: string): number[] {
+  const found: number[] = [];
+  const run = new RegExp(`\\b(?:a[\\s-]+(?=hundred|thousand|million)|${SMALL.join("\\b|")}\\b|${TENS.join("\\b|")}\\b)(?:[\\s-]*\\b(?:and\\s+(?=${[...SMALL, ...TENS].join("|")})|oh|point|hundred|thousand|grand|million|${[...SMALL, ...TENS].join("|")})\\b)*`, "gi");
+  for (const m of text.matchAll(run)) {
+    let [total, now, last] = [0, "", ""];
+    for (const word of m[0].toLowerCase().split(/[\s-]+/)) {
+      const [small, ten] = [SMALL.indexOf(word), TENS.indexOf(word)];
+      if (word === "hundred") now = String(Number(now || 1) * 100);
+      else if (/^(?:thousand|grand|million)$/.test(word)) [total, now] = [total + Number(now || 1) * (word === "million" ? 1000000 : 1000), ""];
+      else if (word === "point") now += ".";
+      else if (word === "oh") now += "0";
+      else if (small < 0 && ten < 0) continue;
+      else {
+        const n = small < 0 ? (ten + 2) * 10 : small;
+        // "Sixty two" and "five hundred sixty" go together, "five sixty" stands side by side.
+        if (now && !now.includes(".") && (last === "hundred" || (TENS.includes(last) && n < 10))) now = String(Number(now) + n);
+        else now += `${/^\d{3}$/.test(now) ? "." : ""}${n}`;
+      }
+      last = word;
+    }
+    found.push(total + Number(now || 0));
+    if (total >= 1000000 && now) found.push(total + Number(now) * 1000, total + Number(now) * 100000);
+  }
+  return found.filter(Number.isFinite);
+}
+/** "61万5" is 615,000. */
+const inWan = (text: string) => [...text.matchAll(/(\d+(?:\.\d+)?)\s?万\s?(\d(?!\d))?/g)].map((m) => Math.round(Number(m[1]) * 10000 + Number(m[2] ?? 0) * 1000));
+
+/**
+ * Whether a text says an amount, also as people say it: "562", "562k" and "five sixty two" are $562,000, "1.2" is $1,200,000. A number
+ * below a hundred, "twenty", is $20,000 only where the talk says that amount in full.
+ */
+function saysAmount(text: string, amount: number, talk: string[]): boolean {
+  if ([...Array.from(text.matchAll(NUMBER)).map(worth), ...inWan(text)].includes(amount)) return true;
+  // "562 Juniper Court" is a house.
+  const bare = [...Array.from(text.replace(new RegExp(`\\b\\d+(?=${STREET_NEXT})`, "g"), " ").matchAll(NUMBER)).flatMap((m) => (m[2] ? [] : [Number(m[1].replace(/,/g, ""))])), ...spoken(text)];
+  const full = () => talk.some((line) => Array.from(line.matchAll(NUMBER)).some((m) => worth(m) === amount));
+  return bare.some((n) => {
+    if (n === amount) return true;
+    const [thousands, millions] = [Math.round(n * 1000) === amount, Math.round(n * 1000000) === amount];
+    return (thousands && n >= 100) || (millions && n < 100 && !Number.isInteger(n)) || ((thousands || millions) && full());
+  });
+}
+/** A number said in a way that is not read here: "nine and a quarter", "half a million", "六十一万", and "seiscientos mil". */
+const NOT_READ = /\band\s+a\s+(?:half|quarter)\b|\bhalf\s+a\s+million\b|\bquarter\s+(?:of\s+a\s+)?million\b|\b(?:mil|millones|cien|\p{L}*cient[oa]s?|quinient[oa]s)\b|millón|[〇零一二两三四五六七八九十百]\s?[万千百]/iu;
+/** A talk in another language of our alphabet. */
+const OTHER_WORDS = /\b(?:el|la|los|las|es|una?|que|con|por|para|le|les|est|et|und|der|ist|n[aã]o|uma?)\b/i;
+/** Letters of another alphabet, in which names and hours are written another way. */
+const OTHER_LETTERS = /(?![\p{Script=Latin}ªº])\p{L}/u;
 
 type Clock = { hour: number; minute: number; half: string | null };
 const HOURS = "one two three four five six seven eight nine ten eleven twelve".split(" ");
@@ -194,16 +268,28 @@ const NOON = (text: string): Clock[] => [...(/\bnoon\b/i.test(text) ? [{ hour: 1
 function noteTimes(note: string): Clock[] {
   return [...NOON(note), ...Array.from(note.matchAll(/(?<![\d$.,/:])(\d{1,2})(?::(\d{2})(?:\s?([ap])\.?m\b)?|\s?([ap])\.?m\b)/gi)).map((m) => ({ hour: Number(m[1]), minute: Number(m[2] ?? 0), half: (m[3] ?? m[4])?.toLowerCase() ?? null }))];
 }
+/** "Ten thirty", "half past ten", "a quarter to ten". */
+function inWords(quote: string): Clock[] {
+  const hour = `(${HOURS.join("|")}|\\d{1,2})\\b`;
+  const at = (h: string, minute: number, less = 0): Clock => ({ hour: ((HOURS.indexOf(h.toLowerCase()) + 1 || Number(h)) + 11 - less) % 12 + 1, minute, half: null });
+  const MINUTES: Record<string, number> = { fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50 };
+  return [
+    ...Array.from(quote.matchAll(new RegExp(`\\b${hour}[\\s-]+(fifteen|twenty|thirty|forty|fifty)(?:[\\s-]+(five))?\\b`, "gi"))).map((m) => at(m[1], MINUTES[m[2].toLowerCase()] + (m[3] ? 5 : 0))),
+    ...Array.from(quote.matchAll(new RegExp(`\\b(half|quarter)\\s+(past|after|to|till|before|of)\\s+${hour}`, "gi"))).map((m) => (m[1].toLowerCase() === "half" ? at(m[3], 30) : /past|after/i.test(m[2]) ? at(m[3], 15) : at(m[3], 45, 1))),
+  ];
+}
 /** The times people say: "10 AM", "10ish?", "10 it is", "after four". A number of anything else is no time. */
 function clockTimes(quote: string): Clock[] {
   const text = quote.replace(new RegExp(`\\b(?:${HOURS.join("|")})\\b`, "gi"), (w) => String(HOURS.indexOf(w.toLowerCase()) + 1));
-  const said = NOON(text);
+  const said = [...NOON(text), ...inWords(quote)];
   for (const m of text.matchAll(/(?<![\d$.,/:])(\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?\s?m\b\.?|\s?(ish\b|o['’]?clock\b))?(?![\d/%:]|[.,]\d)/gi)) {
     const [before, after] = [text.slice(0, m.index), text.slice(m.index + m[0].length)];
     const plainly = m[2] || m[3] || m[4];
     const meant = /\b(?:at|by|around|after|before|until|till|from|between)\s+$/i.test(before) && !/^\s*(?:k\b|percent|minutes?|min\b|hours?|days?|weeks?|months?|years?|homes?|houses?|people)/i.test(after);
     const agreed = /^\s*(?:it is\b|works\b|is (?:fine|good|perfect)\b|[?!.]|$)/i.test(after) && !new RegExp(`${MONTH}\\s+$`).test(before);
-    if (plainly || meant || agreed) said.push({ hour: Number(m[1]), minute: Number(m[2] ?? 0), half: m[3]?.toLowerCase() ?? null });
+    // "Five on Tuesday it is", "from 1 to 3 in the afternoon".
+    const beside = /^\s+(?:on\s|in\s+the\s+(?:morning|afternoon|evening)|tomorrow\b|today\b|tonight\b|sharp\b|to\s+\d)/i.test(after) || (/\d\s*(?:to|[-–])\s*$/i.test(before) && /^\s*(?:[,.]|$|in\s+the\s|on\s)/.test(after));
+    if (plainly || meant || agreed || beside) said.push({ hour: Number(m[1]), minute: Number(m[2] ?? 0), half: m[3]?.toLowerCase() ?? null });
   }
   return said;
 }
@@ -240,10 +326,15 @@ const undatedAll = (text: string): string[] =>
     .map((m) => inside(m[0]));
 export const undatedNext = (text: string): string | null => undatedAll(text)[0] ?? null;
 
+/** "Tonight, Thursday, December 24": the date stands beside the word. */
+const PASSING_DATED = new RegExp(`^${SAME_DAY}(?:(?:which|that)\\s+is\\s+)?(?:on\\s+)?(?:${WEEKDAY_WORD}[\\s,]*)?${A_DATE}`, "i");
 /** "Tomorrow" and its like. "Next weekend" can have its date beside it, so it is looked at with "next Friday". */
 const passingWord = (text: string): string | null => {
-  const word = relativeDay(text.replace(/\bnext\s+weekend\b/gi, ""));
-  return word && inside(word);
+  const word = [...text.matchAll(new RegExp(RELATIVE.source, "gi"))].find((m) => {
+    const [before, after] = [text.slice(0, m.index), text.slice(m.index + m[0].length)];
+    return !/^next\s+weekend$/i.test(m[0]) && !PASSING_DATED.test(after) && !(DATED_BEFORE.test(before) && /^\s*(?:[),.;]|$)/.test(after));
+  });
+  return word ? inside(word[0]) : null;
 };
 
 /** What a note asks to have a day written for: "tomorrow", "next Friday". */
@@ -264,32 +355,67 @@ export function passingIn(summary: string, notes: Pick<Fact, "section" | "verdic
  * Whether the quotes under a note carry it, as they are shown: every amount of money, every clock time and every person
  * or pet in it is found there, no word in it goes out of date ("tomorrow", a "next Friday" with no date), and no date in it was worked out from "next weekend". The speaker stands beside each quote, so that name is found as well.
  */
-export const isCarried = (note: Quoted, context: NoteContext): boolean => !dayMissing(note.statement) && notCarried(note, context) === null;
+export const isCarried = (note: Quoted, context: NoteContext): boolean => !dayMissing(note.statement) && !onlyTheySaid(note, context) && notCarried(note, context) === null;
+
+/** Who sets a condition was not said: "They'll take it if". */
+const onlyTheySaid = (note: Quoted, context: NoteContext): boolean => onlyThey(context.lines.map((l) => l.text), context.own.join(" "))(note.statement);
 
 type Quoted = Pick<Fact, "statement"> & { evidence: { speaker: string; quote: string }[] };
 
-/** The first thing of a note that its quotes do not carry, as Verify says it. */
+/** The quotes under a note as they are on the screen. */
+const shownUnder = (note: Quoted, context: NoteContext) => quotesFor(note.evidence, note.statement).map((q) => ({ ...q, quote: shownOf(q.quote, note.statement, context) }));
+
+/** The first thing of a note that its quotes do not carry, as Verify says it. Empty when it is nothing the quotes on the screen show. */
 function notCarried(note: Quoted, context: NoteContext): string | null {
   // "Not this Friday. Next Friday at one?" is one day, and the note holds it as it was worked out.
   const settled = (words: string) => {
     const day = context.said && laterDays(context.lines.map((l) => l.text), context.said, context.lines.map((l) => l.speaker)).write(words).match(FULL_DATE)?.[0];
     return !!day && new RegExp(`\\b${day}\\b`).test(note.statement);
   };
-  const which = FULL_DATE.test(note.statement) ? note.evidence.flatMap((q) => undatedAll(q.quote)).find((words) => !settled(words)) : null;
-  if (which) return `The quote says "${which}" and no date.`;
-  const quotes = quotesFor(note.evidence, note.statement).map((q) => ({ ...q, quote: shownOf(q.quote, note.statement, context) }));
+  // "Next Friday" is no matter of a note about a Monday.
+  const isItsDay = (words: string) => {
+    const day = words.split(/\s+/)[1].slice(0, 3).toLowerCase();
+    const named = context.said ? daysNamed(note.statement, context.said).map((d) => new Date(`${d}T00:00:00Z`).getUTCDay()) : [];
+    const on = named.length ? named.map((d) => WEEKDAYS[d].slice(0, 3)) : WEEKDAYS.map((d) => d.slice(0, 3)).filter((d) => new RegExp(`\\b${d}`, "i").test(note.statement));
+    return !on.length || on.some((d) => (day === "wee" ? /sat|sun|fri/.test(d) : d === day));
+  };
+  const which = FULL_DATE.test(note.statement) ? note.evidence.flatMap((q) => undatedAll(q.quote)).filter((words) => isItsDay(words) && !settled(words)) : [];
+  const quotes = shownUnder(note, context);
+  // A quote that is not on the screen is not spoken of.
+  if (which.length) {
+    const read = quotes.flatMap((q) => undatedAll(q.quote)).find((words) => which.includes(words));
+    return read ? `The quote says "${read}" and no date.` : "";
+  }
   const text = quotes.map((q) => q.quote).join("\n");
-  const numbers = Array.from(text.matchAll(NUMBER)).map(worth);
+  const talk = context.lines.map((l) => l.text);
+  // What is said in another language is not compared where it cannot be read.
+  const foreign = talk.length > 0 && !ENGLISH.test(talk.join("\n")) && OTHER_WORDS.test(talk.join("\n"));
+  const unread = NOT_READ.test(text) || (foreign && !/\p{Script=Han}/u.test(text)) || (OTHER_LETTERS.test(text) && !/\p{Script=Han}/u.test(text));
   // One source of one line stands beside the notes, with no quote under them.
   const [does, name] = quotes.length > 1 ? ["The quotes do not say", "The quotes do not name"] : context.lines.length === 1 ? ["The text does not say", "The text does not name"] : ["The quote does not say", "The quote does not name"];
-  const amount = Array.from(note.statement.matchAll(MONEY)).find((m) => !numbers.includes(worth(m)));
+  const amount = Array.from(note.statement.matchAll(MONEY)).find((m) => !unread && !saysAmount(text, worth(m), talk));
   if (amount) return `${does} ${amount[0].trim()}.`;
   const times = quotes.flatMap((q) => clockTimes(q.quote));
-  const time = noteTimes(note.statement).find((t) => !times.some((q) => sameTime(t, q)));
+  // "A las diez" and "下午三点" are not read here.
+  const elsewhere = foreign || OTHER_LETTERS.test(text) || /\ba las? (?:\p{L}+|\d)/iu.test(text);
+  const time = noteTimes(note.statement).find((t) => !elsewhere && !times.some((q) => sameTime(t, q)));
   if (time) return `${does} ${time.hour}${time.minute || !time.half ? `:${String(time.minute).padStart(2, "0")}` : ""}${time.half ? ` ${time.half.toUpperCase()}M` : ""}.`;
-  const found = `${text}\n${quotes.map((q) => q.speaker).join("\n")}\n${context.own.join("\n")}`;
-  const person = peopleIn(note.statement, namesOf(context)).find((words) => !words.some((w) => holdsWord(found, w)));
-  return person ? `${name} ${person.map((w) => note.statement.match(new RegExp(`(?<!\\p{L})${w}`, "iu"))?.[0] ?? w).join(" ")}.` : null;
+  const found = `${text}\n${quotes.map((q) => `${q.speaker} ${context.names?.[q.speaker] ?? ""}`).join("\n")}\n${context.own.join("\n")}`;
+  const we = /\b(?:[Ww]e|[Oo]urs?|[Uu]s)\b/.test(text);
+  const person = foreign || OTHER_LETTERS.test(text) ? undefined : peopleIn(note.statement, namesOf(context)).find((p) => !p.words.some((w) => holdsWord(found, w)) && !(we && isWith(p.words, note.statement, context)));
+  return person ? `${name} ${person.name}.` : null;
+}
+
+/** Whether a person decides with the client: "Tom and Karen", "my wife Karen". Then "we" is Karen as well. */
+function isWith(words: string[], statement: string, context: NoteContext): boolean {
+  const client = (context.own[1] ?? "").split(/[^\p{L}'’-]+/u).filter((w) => /^\p{Lu}/u.test(w)).map(bareName);
+  const [who, theirs] = [words, client].map((of) => `(?:${of.map((w) => w.replace(/[^\p{L}'-]/gu, "").replace(/'/g, "['’]")).join("|")})`);
+  if (!client.length || words.some((w) => client.some((c) => w === `${c}s` || w === `${c}es`))) return !!client.length;
+  const last = "(?:\\s+[\\p{L}'’-]+)?";
+  const pair = new RegExp(`(?<!\\p{L})(?:${theirs}${last}\\s+(?:and|&)\\s+${who}|${who}${last}\\s+(?:and|&)\\s+${theirs})(?!\\p{L})`, "iu");
+  const mine = new RegExp(`(?<!\\p{L})(?:my\\s+(?:wife|husband|partner|spouse|fianc[eé]e?),?\\s+${who}|${who}\\s+and\\s+I|(?:me|I)\\s+and\\s+${who})(?!\\p{L})`, "iu");
+  const same = (text: string) => bareLetters(text);
+  return pair.test(same(statement)) || context.lines.some((l) => pair.test(same(l.text)) || (l.speaker.split(/\s+/).some((w) => client.includes(bareName(w))) && mine.test(same(l.text))));
 }
 
 const WEEKDAY = /(?<!\b(?:next|every|each|any|most|an?)\s)(?<!\b(?:every|each|any|most)\s(?:\w+day(?:,|\sand|\sor)*\s)+)\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/;
@@ -302,15 +428,18 @@ export function whyClosely(note: Quoted & Pick<Fact, "section" | "subject" | "fo
   const day = (text: string, on: string) => {
     if (!daysInDoubt(text, said, note.follow_up_date)) return null;
     if (LONG_DATE.test(text)) return `The weekday and the date do not match${on}.`;
-    const [words, passing] = [text.match(WEEKDAY)?.[0], relativeDay(text)];
-    return words ? `Write the date for "${words}"${on}.` : passing ? `Write the day in place of "${inside(passing)}"${on}.` : null;
+    // "Thursday, Dec 24" has its date.
+    if (FULL_DATE.test(text)) return null;
+    const [words, passing] = [text.match(WEEKDAY)?.[0], passingWord(text)];
+    return words ? `Write the date for "${words}"${on}.` : passing ? `Write the day in place of "${passing}"${on}.` : null;
   };
   const task = note.suggested_task;
+  const shown = shownUnder(note, context);
   return (
     day(note.statement, "") ??
-    (note.section === "people" && numbersLeftOut([{ subject: note.subject ?? null, statement: note.statement, lineIdx: note.evidence.map((_, i) => i) }], note.evidence.map((q) => ({ speaker: q.speaker, text: q.quote })), notes, context.own[0]).size ? leftOut(note.evidence.map((q) => q.quote), notes) : null) ??
-    notCarried(note, context) ??
-    (onlyThey(context.lines.map((l) => l.text), context.own.join(" "))(note.statement) ? 'The conversation says "they" and no name.' : null) ??
+    (note.section === "people" && numbersLeftOut([{ subject: note.subject ?? null, statement: note.statement, lineIdx: note.evidence.map((_, i) => i) }], note.evidence.map((q) => ({ speaker: q.speaker, text: q.quote })), notes, context.own[0]).size ? leftOut(shown.map((q) => q.quote), notes) : null) ??
+    (onlyTheySaid(note, context) && /\bthey\b/i.test(shown.map((q) => q.quote).join("\n")) ? 'The conversation says "they". Check who is meant.' : null) ??
+    (notCarried(note, context) || null) ??
     (task ? day(`${task.title}. ${task.description}`, " on the ticket") : null)
   );
 }
@@ -320,7 +449,7 @@ function leftOut(quotes: string[], notes: string[]): string | null {
   const digits = (n: string) => n.replace(/\D/g, "").slice(-10);
   const known = new Set(notes.flatMap((n) => phonesIn(n).map((p) => digits(p.number))));
   const all = Array.from(new Map(quotes.flatMap(phonesIn).filter((p) => !known.has(digits(p.number))).map((p) => [digits(p.number), p.number.trim()])).values());
-  return all.length === 1 ? `The phone number ${all[0]} is in no note.` : all.length ? `The phone numbers ${all.slice(0, -1).join(", ")} and ${all[all.length - 1]} are in no note.` : null;
+  return all.length === 1 ? `The phone number ${all[0]} is not in these notes.` : all.length ? `The phone numbers ${all.slice(0, -1).join(", ")} and ${all[all.length - 1]} are not in these notes.` : null;
 }
 
 /* ---------- What a first draft still needs ---------- */
