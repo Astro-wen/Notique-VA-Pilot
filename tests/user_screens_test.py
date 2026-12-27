@@ -1983,6 +1983,15 @@ def one_client(browser, session):
     for route in held:
         route.abort()
 
+    # A conversation that is open again: a note she only confirmed, and one she corrected
+    swing = dict(fact(9, "needs", None, None, "The porch swing does not stay.", True), id="swing", confirmed_by_user=True)
+    offer = dict(fact(9, "budget", "Budget", None, "Dana can go up to $720,000.", True), id="offer", confirmed_by_user=True, corrected_from="Dana can go up to $700,000.", corrected_from_day=None)
+    S["facts"] += [swing, offer]
+    opened()
+    figures = page.locator("main div:has(> div > h3:text-is('Numbers and dates'))").last
+    check("eu3-F5: a note she only confirmed is not said to be corrected, and one without a figure does not stand there", "porch swing" not in figures.inner_text() and figures.inner_text().count("Corrected by you") == 1 and "$720,000" in figures.inner_text(), figures.inner_text())
+    S["facts"] = [f for f in S["facts"] if f not in (swing, offer)]
+
     # Only a person in a note
     lone = dict(event("e-lone", "Note about the inspector", "ready"), source="note", summary="The note names the inspector.", occurred_at="2026-12-14T17:20:00+00:00")
     S["earlier"] = [lone]

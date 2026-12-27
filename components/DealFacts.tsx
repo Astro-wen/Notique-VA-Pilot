@@ -10,7 +10,7 @@ import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
 import { sentTo } from "@/lib/client/who";
 import { Struck } from "./Amounts";
 import { FixNote, type Correction, type Fixes } from "./agent/FixNote";
-import { criterion, inUsersWords } from "./criterion";
+import { correctedByUser, criterion, inUsersWords } from "./criterion";
 import { ordered, underTitles } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx, motionMs } from "./ui";
@@ -74,10 +74,10 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
   const opens = fact.evidence.length > 0 || (!sourced && !!fact.event_title);
   const mark =
     fact.unverified && fact.confirmed_by_user ? (
-      // The user put this one right before the assistant checked the conversation.
+      // The user put this one right, or confirmed it, and the assistant has not checked the conversation since.
       <span className="inline-flex items-center gap-1 text-xs text-ok pointer-coarse:text-[13px]">
         <BadgeCheck className="h-3.5 w-3.5" />
-        {asUser ? "Corrected by you" : `Corrected by ${user}`}
+        {correctedByUser(fact) ? "Corrected" : "Confirmed"} by {asUser ? "you" : user}
       </span>
     ) : fact.unverified && asUser ? (
       mixed ? <span className="text-xs text-ink-3 pointer-coarse:text-[13px]">Not checked yet</span> : null

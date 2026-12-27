@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { criterion, inUsersWords } from "@/components/criterion";
+import { correctedByUser, criterion, inUsersWords } from "@/components/criterion";
+import type { Fact } from "@/lib/types";
 
 const note = { section: "needs" as const, tag: "Deal breaker", statement: "No busy street.", verdict: "approved" as const };
 
@@ -27,4 +28,18 @@ test("the tag of the old words does not stand beside the User's own", () => {
   assert.equal(criterion({ ...note, confirmed_by_user: true }), "Deal breaker");
   assert.equal(criterion({ ...note, confirmed_by_user: true, corrected_from: note.statement }), "Deal breaker");
   assert.equal(criterion({ ...corrected, confirmed_by_user: false }), "Deal breaker");
+});
+
+test("eu3-F5: a note the User only confirmed is not one the User corrected", () => {
+  const note = { statement: "The porch swing does not stay.", follow_up_date: null, confirmed_by_user: true } as Fact;
+  assert.equal(correctedByUser(note), false);
+  assert.equal(correctedByUser({ ...note, corrected_from: note.statement, corrected_from_day: null }), false);
+  assert.equal(correctedByUser({ ...note, corrected_from: "The porch swing stays.", corrected_from_day: null }), true);
+  // Only the day was moved, or taken out.
+  assert.equal(correctedByUser({ ...note, follow_up_date: "2027-01-06", corrected_from: note.statement, corrected_from_day: "2027-01-05" }), true);
+  assert.equal(correctedByUser({ ...note, corrected_from: note.statement, corrected_from_day: "2027-01-05" }), true);
+  // A record without the day says nothing about it.
+  assert.equal(correctedByUser({ ...note, follow_up_date: "2027-01-06", corrected_from: note.statement }), false);
+  // The VA decided it since.
+  assert.equal(correctedByUser({ ...note, confirmed_by_user: false, corrected_from: "The porch swing stays." }), false);
 });

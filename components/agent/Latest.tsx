@@ -7,6 +7,7 @@ import { withOldDay } from "@/lib/client/promises";
 import { stillSays, summaryNow } from "@/lib/client/summary";
 import type { EventRow, Fact } from "@/lib/types";
 import { Struck } from "../Amounts";
+import { correctedByUser } from "../criterion";
 import { Badge, Button, Card, Fold, cx } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
 
@@ -87,7 +88,7 @@ export function Latest({
   const onCorrect = fresh ? correct : undefined;
   const notes = fresh || !event.summary ? facts.filter((f) => f.event_id === event.id && !!f.unverified === fresh) : [];
   // A note the User corrected, or is correcting, never leaves the list.
-  const stays = (f: Fact) => fresh && (!!f.confirmed_by_user || fixes.open === f.id);
+  const stays = (f: Fact) => fresh && (correctedByUser(f) || fixes.open === f.id);
   // A promise that names an older figure is among the promises, where that is marked. Until it is checked she can put it right only here.
   const rows = withoutRepeats(
     notes.filter((f) => stays(f) || ((fresh || !f.statement_parts) && f.section !== "questions" && f.section !== "people" && (hasFigures(f.statement) || !!f.follow_up_date))),
@@ -233,7 +234,7 @@ export function Latest({
                       <p className="mt-0.5 text-[13px] tabular-nums text-ink pointer-coarse:text-sm">{noteDay(f, true)}</p>
                     ) : f.follow_up_date && !namesDay(f.statement, f.follow_up_date, said) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{noteDay(f)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
-                    <Fold open={fresh && !!f.confirmed_by_user} enter={recent.includes(f.id)}>
+                    <Fold open={fresh && correctedByUser(f)} enter={recent.includes(f.id)}>
                       <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok pointer-coarse:text-sm" role={recent.includes(f.id) ? "status" : undefined}>
                         <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
                         <span>{vaName ? `Corrected by you. ${vaName} has the change.` : "Corrected by you"}</span>
