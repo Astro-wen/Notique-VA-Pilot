@@ -66,6 +66,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
   const [fileProblem, setFileProblem] = useState<string | null>(null);
   const [made, setMade] = useState<Task | null>(null);
   const [sending, setSending] = useState<string | null>(null);
+  // The button keeps the name it was pressed under, and with it its place.
+  const [retry, setRetry] = useState(false);
   const sent = useRef<FilesSent>(new Map());
   const stop = useRef<AbortController | null>(null);
   useKeepOpen(open && !!made && busy);
@@ -85,6 +87,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
     setFiles([]);
     setFileProblem(null);
     setMade(null);
+    setRetry(false);
     sent.current = new Map();
     // With one client there is nothing to choose, and with none it is about no client.
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
@@ -184,6 +187,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
     if (missing.length === 0) return finish(to);
     setFiles(missing.map((m) => m.file));
     setFailed(notThrough(missing, assistant));
+    setRetry(true);
   }
   async function save() {
     const marks = files.map(fileMark);
@@ -254,16 +258,16 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
     return (
       <Modal
         open={open}
-        onClose={leave}
+        // The window is lower than the form was, so on a computer the second click of a double click lands beside it.
+        onClose={() => (busy && window.event?.type === "mousedown" ? undefined : leave())}
         title="New request"
         footer={
           <>
             <Button onClick={leave}>Close</Button>
-            {busy ? null : (
-              <Button variant="primary" onClick={() => void sendFiles(made)}>
-                Try again
-              </Button>
-            )}
+            {/* It stays where it was pressed, so a second tap never lands on Close. */}
+            <Button variant="primary" busy={busy} onClick={() => void sendFiles(made)}>
+              {retry ? "Try again" : sendTo(assistant)}
+            </Button>
           </>
         }
       >
