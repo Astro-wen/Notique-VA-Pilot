@@ -413,6 +413,7 @@ test("hn2-2: an answer sent again after a failed save ends the waiting, once", a
   broken = [{ table: "tasks", method: "PATCH" }];
   await send({ id: randomUUID() });
   assert.equal(rows("tasks")[0].status, "in_progress");
+  await new Promise((done) => setTimeout(done, 5));
   rows("tasks")[0].status = "waiting";
   broken = [{ table: "tasks", method: "PATCH" }, { table: "tasks", method: "PATCH" }];
   await assert.rejects(send(), { status: 500, message: "That was not saved. Try again." });
@@ -473,4 +474,28 @@ test("hn2-2: a question sent again waits and is told once, and changes nothing t
   rows("notifications").length = 0;
   await ask(id, { ask: false });
   assert.deepEqual([queued("message"), task.status], [1, "in_progress"]);
+});
+
+test("hu2-05: a move pressed again after a lost answer says what the first one did", async () => {
+  const id = randomUUID();
+  Object.assign(rows("projects")[1], { client_name: "Lucy Ferraro" });
+  rows("events").push({ id, project_id: client, agent_id: ruth.id, title: "Call with Dana", source: "note", status: "submitted", created_by: ruth.id, audio_path: null, source_path: null, raw_text: "Dana wants a yard.", occurred_at: "2026-12-20T10:00:00Z", settles: [] });
+  const move = (args: Row, who = ruth) => as(who, "moveEvent", { event_id: id, ...args });
+  const lucy = { project_id: second, client_name: "Lucy Ferraro" };
+  assert.deepEqual(await move({ project_id: second }), lucy);
+  const event = rows("events")[0];
+  // Still being read, read, and verified there.
+  for (const status of ["extracting", "ready", "submitted"]) {
+    event.status = status;
+    assert.deepEqual(await move({ project_id: second }), lucy);
+    assert.deepEqual([event.status, rows("audit_log").filter((r) => r.action === "event.move").length], [status, 1]);
+  }
+  // To a new client, whose name only the window knows.
+  const made = await move({ client_name: "Max Orr" });
+  event.status = "extracting";
+  assert.deepEqual(await move({ client_name: " Max Orr " }), made);
+  // Another client is another move, and so is the name of the client it stands at when nobody moved it there under that name.
+  await assert.rejects(move({ project_id: client }), { status: 409, message: "This conversation is still being read. Try again in a few minutes." });
+  await assert.rejects(move({ client_name: "Max Orr" }, grace), { status: 409 });
+  await assert.rejects(move({ client_name: "Somebody" }), { status: 409 });
 });

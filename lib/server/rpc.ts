@@ -1851,6 +1851,13 @@ async function readAgain(event: { id: string; audio_path: string | null; raw_tex
   }
 }
 
+const MOVED = "event.move";
+/** The client this person last moved a conversation to. */
+async function movedTo(p: Profile, eventId: string): Promise<string | null> {
+  const [last] = q(await db().from("audit_log").select("actor_id,detail").eq("action", MOVED).eq("object_id", eventId).order("at", { ascending: false }).limit(1)) as { actor_id: string | null; detail: { to?: string } | null }[];
+  return last?.actor_id === p.id ? last.detail?.to ?? null : null;
+}
+
 /** The screenshots a conversation was read from. Its own row names only the first. */
 async function screenshotsOf(eventId: string): Promise<string[]> {
   const made = (await db().from("audit_log").select("detail").eq("action", "event.create").eq("object_id", eventId).limit(1)).data as { detail: { image_paths?: string[] } | null }[] | null;
@@ -4546,6 +4553,9 @@ export const handlers: Record<string, Handler> = {
   async moveEvent(ctx, args): Promise<{ project_id: string; client_name: string }> {
     const p = me(ctx);
     const event = await loadEvent(p, args.event_id);
+    // Pressed again after a lost answer: it is there already. A new client has no id in the window, so the record of the move says it.
+    const there = args.project_id === event.project_id || (!args.project_id && (await movedTo(p, event.id)) === event.project_id) ? (q(await db().from("projects").select("id,client_name").eq("id", event.project_id).single()) as Pick<Project, "id" | "client_name">) : null;
+    if (there && (args.project_id || there.client_name === String(args.client_name ?? "").trim())) return { project_id: there.id, client_name: there.client_name };
     const ask = p.role === "agent" ? `Ask ${await assistantOf(event, "Notique")} to move it.` : "";
     // One the VA has verified goes back to the VA, who checks it again where it belongs.
     if (ask && (event.status === "escalated" || (event.status === "submitted" && (event as any).created_by !== p.id))) throw new RpcError(ask, 403);
@@ -4592,7 +4602,7 @@ export const handlers: Record<string, Handler> = {
           .eq("id", event.id)
           .select("id"),
       );
-      await audit(p, "event.move", "event", event.id, { agent_id: event.agent_id, from: from.id, to: to.id, title: event.title, gone: [...notes.map((n) => n.id), ...leaving.gone] });
+      await audit(p, MOVED, "event", event.id, { agent_id: event.agent_id, from: from.id, to: to.id, title: event.title, gone: [...notes.map((n) => n.id), ...leaving.gone] });
     } catch (err) {
       // It shows as failed, and Try again reads it where it is.
       await failEvent(event.id, err).catch(() => {});
