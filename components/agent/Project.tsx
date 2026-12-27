@@ -466,6 +466,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
   const vaName = firstName(data.va?.name);
   // What she asked for that is about no client: only requests and their files.
   const own = !!data.project.is_own;
+  const update = preview || own || data.project.archived_at || !data.facts.length ? undefined : `Write an update on where things stand that I can send to ${data.project.client_name}`;
   const at = own && tab !== "files" ? "tasks" : tab;
   const suggested = data.tasks.filter((t) => t.status === "suggested");
   const waiting = data.tasks.filter((t) => t.status === "waiting");
@@ -838,7 +839,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
           onChanged={() => reload(true)}
           settled={settled}
           ideasFirst={ideasFirst}
-          onAskUpdate={preview || own || data.project.archived_at || !data.facts.length ? undefined : () => setNewTask(`Write an update on where things stand that I can send to ${data.project.client_name}`)}
+          onAskUpdate={update ? () => setNewTask(update) : undefined}
         />
       ) : null}
 
@@ -921,6 +922,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, openReques
         onClose={() => setNewTask(null)}
         projectId={projectId}
         start={newTask ?? undefined}
+        update={update}
         onSaved={(t) => {
           reload(true);
           setTab("tasks");

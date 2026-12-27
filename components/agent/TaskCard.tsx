@@ -33,7 +33,7 @@ const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
 
-export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; onSaved: (task: Task) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
+export function TaskFormDialog({ open, onClose, projectId, task, start, update, onSaved, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; /** On a client's page: the words that ask for an update, offered while nothing is typed. */ update?: string; onSaved: (task: Task) => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
   const toast = useToast();
   const { me } = useSession();
   const assistant = firstName(me?.assistant);
@@ -366,6 +366,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
               placeholder="Draft a follow-up email after Saturday's showing"
             />
           </Field>
+          {update && !task && !start && !title.trim() && !description.trim() ? (
+            <Button variant="link" size="sm" disabled={busy} onClick={() => setTitle(update)}>
+              {assistant ? `Ask ${assistant} for an update to send` : "Ask for an update to send"}
+            </Button>
+          ) : null}
         </div>
         {theirs ? null : (
           <Field label="Details (optional)" error={missing.details}>
