@@ -169,6 +169,26 @@ test("rd3-2: the day is only certain where nothing behind it takes it back or na
   for (const more of ["The repair man comes Tuesday. It's only a spring.", "The painter comes on Monday. He needs two days.", "I'll email Curtis the address and the gate code by Tuesday.", "Yes, the movers are booked for the 28th."]) sure(["And when does the photographer come?", OUT[0], more]);
 });
 
+test("rd3-2: a message that moves the visit, and a no without a day, keep the question", () => {
+  const NOTE = "The photographer comes to 14 Maple next Friday at one.";
+  const Q = "Which Friday is meant by next Friday for the photographer?";
+  const TALK = ["This Friday is New Year's Day. Next Friday at one for the photos?", "Sounds good, thank you."];
+  const written = (...lines: string[]) => laterDays(lines, "2026-12-26").write(NOTE, [0]);
+  for (const back of [
+    "I'll text Dana to come Wednesday.", "I'll call them and ask for Tuesday.", "I'll text Dana to be there tomorrow.", "I'll call Dana and move it to Thursday.", "I will text Dana to make it Monday.", "I'll text Dana for Wednesday.", "I'll text Dana the new time by Wednesday.", "I'll send you the crew by Wednesday.", "I'll text Dana, Wednesday.", "I'll call the crew in on Wednesday.",
+    "Could we do it another day?", "That does not work for me.", "That doesn't work.", "Weds is better.", "Two weeks out is better.", "In two weeks.", "Right after Christmas is better.", "The eve is better.", "Not then.", "Next wk?", "I can't then.", "We're out of town that day.", "Let's hold off.", "The photographer has moved it.", "Before the open house.", "Any day but that.", "Can it be later?", "Mid January?", "Let me check with Tom first.", "Dana is booked that day.", "She can't.",
+  ]) {
+    assert.equal(written(...TALK, back), NOTE, back);
+    assert.equal(written(TALK[0], back), NOTE, back);
+    assert.equal(laterDays([...TALK, back], "2026-12-26").answered(Q, [0], [NOTE]), false, back);
+  }
+  // Only as the answer itself: later on it answers something else.
+  for (const no of ["No.", "Maybe.", "I'm not sure.", "We'll be in Hawaii."]) assert.equal(written(TALK[0], no), NOTE, no);
+  for (const more of ["I'm not sure. I'll ask and let you know.", "I'll email Curtis the address and the gate code by Tuesday.", "And I will call your lender Noe Kealoha on the 2nd.", "We have to be out of the rental in two weeks.", "It can't be helped.", "Half of them are out of town.", "All right. We move to Tucson at the end of February.", "I'm off that day.", "No problem.", "The glass man comes Wednesday."]) assert.equal(written(...TALK, more), "The photographer comes to 14 Maple Friday, January 8 at one.", more);
+  // A question whose second sentence says something new about the later day is not answered.
+  assert.equal(laterDays(TALK, "2026-12-26").answered(`${Q} Friday, January 8 does not suit Dana, ask for another day.`, [0], ["The photographer comes Friday, January 8 at one."]), false);
+});
+
 test("rd3-2: a day said twice is judged by the first time", () => {
   const talk = ["The next thing is their inspector.", "Not this Friday, because of the holiday. Next Friday at ten.", "Next Friday at ten. The house is empty then.", "He can use the lockbox on the back door.", "I'll email Neil the address and the lockbox code by Tuesday."];
   const NOTE = "Neil Farrow inspects the house next Friday at ten.";
