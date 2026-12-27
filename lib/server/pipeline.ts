@@ -1,6 +1,6 @@
 import { CHECK_FAILED, DRAFT_FAILED, NOT_FINISHED, NOT_SET_UP, STOPPED, UNREADABLE, logDetail } from "./log";
 import { SECTION_KEYS, SECTION_TAGS, TASK_SECTIONS, type Section, type SuggestedTask } from "@/lib/types";
-import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, laterDays, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
+import { CLOSELY, asDaySaid, asNotes, askedFor, daysInDoubt, endsWithHer, herName, herPurpose, laterDays, numbersLeftOut, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, onlyThey, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutClause, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut } from "./certain";
 import { attends } from "./daykind";
 import { dealForModel } from "./deal";
 import { citesUser } from "./mail/clean";
@@ -655,6 +655,8 @@ ${transcript}`;
   // "Next Friday" where the talk has just ruled this Friday out: that is one day, and nobody has to be asked.
   const later = laterDays(input.lines.map((l) => l.text), eventDay);
   let answered = false;
+  // Who sets a condition is not certain where the talk only says "they", also when another line names somebody.
+  const guessedParty = onlyThey(input.lines.map((l) => l.text), `${input.agentFullName ?? ""} ${input.agentName ?? ""} ${input.project.client_name}`);
   const rightDate = (text: string) => withoutWrongDate(text, eventDay, heard);
   const plain = (text: string) => onlySaid(withoutOnFile(rightDate(withoutPassing(asCalled(text)))), given, year);
   // What is done to what, without names, streets and numbers.
@@ -714,7 +716,7 @@ ${transcript}`;
       // The checks above read the words of the model.
       statement: cutWords(section === "questions" ? whichDay(statement, eventDay, unique.map((n) => input.lines[n].text)) : statement, 400),
       lineIdx: unique,
-      confidence: Math.min(doubt ? CLOSELY : cut ? 0.7 : 1, Number.isFinite(conf) ? Math.max(0, conf) : 0.5),
+      confidence: Math.min(doubt ? CLOSELY : cut || (section !== "questions" && guessedParty(statement)) ? 0.7 : 1, Number.isFinite(conf) ? Math.max(0, conf) : 0.5),
       change_type: changed ? "changed" : "new",
       changed_from: changed && typeof f.changed_from === "string" && f.changed_from.trim() && f.changed_from.trim().length <= 40 ? f.changed_from.trim() : null,
       // An answer to an earlier question replaces it even though nothing about it "changed".
@@ -762,7 +764,7 @@ ${transcript}`;
   const named = Array.isArray(raw?.settles) ? Array.from(new Set((raw.settles as unknown[]).filter((x): x is string => typeof x === "string"))) : [];
   return {
     facts: trimFacts(onceEach(facts)),
-    summary: typeof raw?.summary === "string" ? cutWords(later.write(asDaySaid(rightDate(withoutPassing(asCalled(raw.summary))), eventDay, input.lines.map((l) => l.text))), 600) : "",
+    summary: typeof raw?.summary === "string" ? cutWords(later.write(asDaySaid(withoutClause(rightDate(withoutPassing(asCalled(raw.summary))), guessedParty), eventDay, input.lines.map((l) => l.text))), 600) : "",
     speakers,
     settles: named.filter((id) => priorIds.has(id)).slice(0, 30),
     dropped: named.filter((id) => loose.some((x) => x.id === id)).slice(0, 30),

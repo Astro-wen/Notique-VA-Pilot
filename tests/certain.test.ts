@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, laterDays, numbersLeftOut, phonesIn, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
+import { asDaySaid, askedFor, asNotes, daysInDoubt, endsWithHer, herName, herPurpose, laterDays, numbersLeftOut, phonesIn, ofClient, onceEach, oneName, onePlace, onlyMissing, onlyPromised, onlySaid, onlyThey, ordersContact, plainly, roomsToFill, saidOn, stillUnsaid, takenOut, toCheck, whichDay, withoutAmount, withoutClause, withoutGuessedNames, withoutGuessedStreets, withoutOnFile, withoutPassing, withoutWeekday, withoutWrongDate, workedOut, withoutWrongDays } from "@/lib/server/certain";
 
 // Every first example is what the real model wrote on December 25, 2026, word for word.
 process.env.OPENROUTER_API_KEY = "unit-test";
@@ -257,6 +257,29 @@ test("rd-1: only the User's own number is passed over, and one without separator
     return (await extractFacts({ lines: [{ start_ms: null, speaker: "Leonard", text: "Yes, my wife is on the title. If you need her to sign, call her at 206-555-0152." }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-08T10:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Leonard Voss", deal_type: "seller", area: null, budget: null }, priorFacts: [], agentName: "Raymond", agentFullName: "Raymond Cole" })).facts.map((f) => f.confidence);
   };
   assert.deepEqual([await read("questions"), await read("next_steps")], [[0.5, 0.9], [0.9, 0.9]]);
+});
+
+test("va22j-1: who sets a condition is not certain where the talk only says they", async () => {
+  const BANK = "Valley Crest Credit Union, up to $640,000. We're putting 20 percent down from savings.";
+  const THEY = "Then we stay at $600,000. They said they'll take it if we get the inspection done this week.";
+  const doubt = onlyThey([BANK, THEY], "Diane Webb Tom Hadley");
+  for (const text of ["Valley Crest Credit Union will take the loan only if the inspection is done this week.", "Valley Crest Credit Union: Tom's lender, which will proceed if the inspection is done this week.", "Tom's lender needs the inspection done this week.", "If the inspection is done this week, the sellers will take $600,000.", "Diane said that the lender will go on if the inspection is done this week."]) assert.ok(doubt(text), text);
+  for (const text of ["Valley Crest Credit Union approved Tom for up to $640,000.", "Tom will stay at $600,000 if the inspection is done this week.", "The offer stands if the inspection is done this week.", "The lender needs two pay stubs.", "The inspection is done this week.", "The sellers will fix the roof if the buyers pay half."]) assert.equal(doubt(text), false, text);
+  // The line itself says who they are, or nobody says "they".
+  for (const line of ["The sellers called. They'll take it if we get the inspection done this week.", "The sellers will take it if we get the inspection done this week."]) assert.equal(onlyThey([BANK, line], "")("The sellers will take $600,000 if the inspection is done this week."), false, line);
+  assert.equal(onlyThey(["They talked to her dad and can go to $480,000 now if the garage is permitted."], "Ruth Dent Denise and Tom Marsh")("Denise and Tom can go up to $480,000 for the Wolcott bungalow if the garage is permitted."), false);
+
+  const SUMMARY = "Tom and Karen want the Larkmere house. The sellers countered at $612,000, but Tom's limit is $600,000, and the lender needs the inspection done this week.";
+  assert.equal(withoutClause(SUMMARY, doubt), "Tom and Karen want the Larkmere house. The sellers countered at $612,000, but Tom's limit is $600,000.");
+  assert.equal(withoutClause("The lender needs the inspection done this week. Tom's limit is $600,000.", doubt), "Tom's limit is $600,000.");
+  // Not certain where it ends, or nothing would be left.
+  for (const same of ["The lender needs the inspection done this week, and Tom agreed.", "The lender needs the inspection done this week.", "Tom's limit is $600,000, and Diane will email the details."]) assert.equal(withoutClause(same, doubt), same);
+
+  const note = (section: string, statement: string, lines: number[]) => ({ section, statement, lines, confidence: 0.9 });
+  reply = { summary: SUMMARY, facts: [note("risks", "Valley Crest Credit Union will take the loan only if the inspection is done this week.", [2]), { ...note("people", "Valley Crest Credit Union: Tom's lender, which will proceed if the inspection is done this week.", [1, 2]), subject: "Valley Crest Credit Union" }, note("budget", "Valley Crest Credit Union approved Tom for up to $640,000.", [1])] };
+  const out = await extractFacts({ lines: [{ start_ms: null, speaker: "Tom", text: BANK }, { start_ms: null, speaker: "Diane", text: THEY }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-26T10:00:00-08:00", timezone: "America/Los_Angeles", project: { client_name: "Tom Hadley", deal_type: "buyer", area: null, budget: null }, priorFacts: [], agentName: "Diane", agentFullName: "Diane Webb" });
+  assert.deepEqual(out.facts.map((f) => f.confidence), [0.7, 0.7, 0.9]);
+  assert.ok(!/lender/.test(out.summary));
 });
 
 test("a promise filed under the client's own name is the client's", () => {

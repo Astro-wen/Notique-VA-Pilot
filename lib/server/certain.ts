@@ -276,6 +276,47 @@ export function numbersLeftOut(people: { subject: string | null; statement: stri
   return out;
 }
 
+const CONDITION = "(?:if|unless|as\\s+long\\s+as|provided|only\\s+(?:when|once))";
+const PARTY = /\b(?:lender|bank|credit\s+union|seller|buyer|owner|landlord|tenant|insurer|insurance|HOA|association|appraiser|inspector|contractor|builder|agent|broker|attorney|lawyer|escrow|company|parents?|famil(?:y|ies))(?=s?\b)/i;
+/** Words with a capital in front of a condition that name nobody. */
+const THING = new RegExp(`^(?:${DAY}|${MONTH}|offer|approval|price|deal|closing|sale|purchase|contract|inspection|showing|which|who)$`, "i");
+/** The words of a condition that tell it from another one, by their stems. */
+const weigh = (text: string) => [...new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(?:this|that|then|they|them|with|have|will|been|from|only|gets?|getting|needs?|wants?|before|after|when|once|does|also|very|just)$/.test(w)).map((w) => w.replace(/(?:ing|ed|es|s|e)$/, "")))];
+
+/**
+ * True for a text that says who sets a condition where the talk only says "they": "They'll take it if we get the inspection
+ * done this week" is no word of the lender, whichever line names one. own holds the names of the User and the client, who
+ * are not meant. A text about another condition, one that names nobody, and one whose party stands in that very line pass.
+ */
+export function onlyThey(lines: string[], own: string): (text: string) => boolean {
+  const said = lines.flatMap((line) =>
+    [...line.matchAll(new RegExp(`\\bthey(?:['’](?:ll|d|re|ve))?\\s[^.!?]*?\\b${CONDITION}\\s+([^.!?]+)`, "gi"))].map((m) => ({ line: line.toLowerCase(), on: weigh(m[1]) })).filter((x) => x.on.length));
+  const mine = new Set(own.split(/[^\p{L}-]+/u).filter(Boolean));
+  return (text) => {
+    if (!said.length) return false;
+    const clause = new RegExp(`\\b(?:${CONDITION}|needs?|wants?|requires?|insists?\\s+on|depends?\\s+on)\\b([^.!?;]*)`, "i").exec(text);
+    if (!clause) return false;
+    // "If the inspection is done, the lender will": who it is stands behind the comma.
+    const comma = clause[1].search(/,(?!\d)/);
+    const rest = text.slice(0, clause.index) + (!clause.index && comma >= 0 ? clause[1].slice(comma) : "");
+    const about = weigh(!clause.index && comma >= 0 ? clause[1].slice(0, comma) : clause[1]);
+    // Who does it is named first in the last part that names anybody: "Tom's lender, which will proceed".
+    const named = rest.split(/,(?!\d)|;|\b(?:that|but|while|because|so)\b/).map((part) => [...part.matchAll(new RegExp(`(?<![\\p{L}\\d])\\p{Lu}\\p{Ll}[\\p{L}-]+(?!['’\\p{L}])|${PARTY.source}`, "gu"))].map((m) => m[0]).find((w) => PARTY.test(w) || (/^\p{Lu}/u.test(w) && !OPENS.test(w) && !THING.test(w)))).filter((w) => w !== undefined).at(-1);
+    if (!named || mine.has(named) || mine.has(named.replace(/e?s$/, ""))) return false;
+    return said.some(({ line, on }) => on.filter((w) => about.includes(w)).length >= Math.min(2, on.length) && !line.includes(named.toLowerCase()));
+  };
+}
+
+/** A summary without the last clause of a sentence, or the sentence, that doubt is true for. It never ends up empty. */
+export function withoutClause(summary: string, doubt: (text: string) => boolean): string {
+  const kept = summary.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|St|Ct|Ave|Rd|Ln|Dr|Pl|Blvd)\.)\s+/).flatMap((sentence) => {
+    const cut = /^(.+),\s+(?:and|but|while)\s+(.+)$/su.exec(sentence);
+    if (cut) return doubt(cut[2]) && !doubt(cut[1]) ? [`${cut[1]}.`] : [sentence];
+    return doubt(sentence) ? [] : [sentence];
+  });
+  return kept.length ? kept.join(" ") : summary;
+}
+
 const STREET = "(?:St|Street|Ave|Avenue|Pl|Place|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Way|Blvd|Boulevard|Ter|Terrace|Cir|Circle|Pkwy|Parkway|Hwy|Highway|Trl|Trail|Row)";
 const ADDRESS = new RegExp(`(?<!\\p{L})(\\d{1,5}\\s+(?:[NSEW]\\.?\\s+)?((?:\\p{Lu}[\\p{L}'’]+|\\d+(?:st|nd|rd|th))(?:\\s+\\p{Lu}[\\p{L}'’]+)?))\\s+${STREET}(?![\\p{L}\\d])(?!\\s+${STREET}(?![\\p{L}\\d]))(\\.(?=\\s*(?:[,;:)]|\\p{Ll}|\\d)))?`, "gu");
 
