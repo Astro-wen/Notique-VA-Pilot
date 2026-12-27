@@ -32,7 +32,7 @@ export function serviceRows({ daily, notices_since, notices_failed_at, notices_u
   else if (notices_unsent) rows.push({ label: "Notices", text: `${notices_unsent} did not go out in the last 24 hours`, warn: true });
   if (reading) rows.push({ label: "Reading", text: reading === "stopped" ? "Stopped. Check the account at OpenRouter." : "The last 3 conversations could not be read.", warn: true });
   if (recordings) rows.push({ label: "Recordings", text: recordings === "stopped" ? "Stopped. Check the account at AssemblyAI." : "The last 3 recordings could not be read.", warn: true });
-  if (cost) rows.push({ label: "Reading and drafts, this month", text: cost.left === null ? dollars(cost.month) : `${dollars(cost.month)}, ${dollars(cost.left)} left`, warn: cost.left !== null && cost.left < LOW });
+  if (cost) rows.push({ label: "AI cost this month", text: cost.left === null ? dollars(cost.month) : `${dollars(cost.month)}, ${dollars(cost.left)} left`, warn: cost.left !== null && cost.left < LOW });
   return rows;
 }
 

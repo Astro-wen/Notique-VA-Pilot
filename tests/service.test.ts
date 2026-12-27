@@ -218,12 +218,12 @@ test("the cost comes from the answer about the key, with what its limit leaves",
   jobs = null;
   // Runs that cannot be read are no runs that did not happen: only the cost has a row.
   answer = key({ usage_monthly: 3.2000362, limit: null, limit_remaining: null });
-  assert.deepEqual(await rows(), ["Reading and drafts, this month: $3.20"]);
+  assert.deepEqual(await rows(), ["AI cost this month: $3.20"]);
   assert.deepEqual(asked, ["http://model.invalid/api/v1/key"]);
   answer = key({ usage_monthly: 3.2, limit: 10, limit_remaining: 6.8 });
-  assert.deepEqual(await rows(), ["Reading and drafts, this month: $3.20, $6.80 left"]);
+  assert.deepEqual(await rows(), ["AI cost this month: $3.20, $6.80 left"]);
   answer = key({ usage_monthly: 8.1, limit: 10, limit_remaining: 1.9 });
-  assert.deepEqual(await rows(), ["! Reading and drafts, this month: $8.10, $1.90 left"]);
+  assert.deepEqual(await rows(), ["! AI cost this month: $8.10, $1.90 left"]);
 });
 
 test("without an answer about the key there is no cost row", async () => {

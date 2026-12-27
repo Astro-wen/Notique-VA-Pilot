@@ -85,7 +85,7 @@ const guessedOn = (f: Fact, context: NoteContext): { note: string[]; ticket: str
 
 /** What Verify says about a marked word of a ticket, beside it and once more before Submit. */
 const onlyOnTicket = (words: string[]) => `Check ${quoted(words, "or")} on the ticket. Nobody said ${words.length > 1 ? "them" : "it"}.`;
-const inNone = (figure: string) => `The summary names ${figure}, which is in no note.`;
+const inNone = (figure: string) => `The summary says ${figure}, but no note does. Fix the summary.`;
 
 /** A text with these words marked. */
 const Marked = ({ text, words }: { text: string; words: string[] }) => markedIn(text, words).map((p, i) => (p.guess ? <mark key={i} className="rounded-sm bg-warn-soft text-warn">{p.text}</mark> : p.text));
@@ -2362,7 +2362,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               <p key={line} className="text-ink">{line}</p>
             ))}
             {unsaid ? <p className="text-ink">{unsaid}</p> : null}
-            {passing ? <p className="text-ink">{`The summary says "${passing}". ${first} may read it on another day.`}</p> : null}
+            {passing ? <p className="text-ink">{`The summary says "${passing}". Write the date.`}</p> : null}
             {summary && (declined || changed || passing || figures.length || guessed.length) ? <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p> : null}
           </div>
         ) : null}

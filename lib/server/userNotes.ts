@@ -52,7 +52,7 @@ export function userNoteHandlers(kit: ServerKit): Record<string, KitHandler> {
       const p = kit.staff(ctx);
       const user = await served(p, args.agent_id);
       const body = typeof args.body === "string" ? args.body.trim() : "";
-      if (body.length > MAX) throw new kit.RpcError(`This can be at most ${MAX} characters. It is ${body.length} now.`);
+      if (body.length > MAX) throw new kit.RpcError(`This is too long. Shorten it by ${body.length - MAX} ${body.length - MAX === 1 ? "character" : "characters"}.`);
       const notSaved = "That was not saved. Try again.";
       const seen = typeof args.seen === "string" ? args.seen : null;
       const now = await read(user);

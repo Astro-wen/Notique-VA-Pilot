@@ -790,7 +790,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                   `${first} will see ${inSentence(dateTime(picked, tz, true))}`
                 ) : task.eta_older ? (
                   <>
-                    Set before the day changed. {first} does not see it.{" "}
+                    This ETA is older than the new day, so {first} does not see it.{" "}
                     <button className="font-medium text-accent hover:underline" disabled={busy === "eta"} onClick={() => void run("eta", "setTaskEta", { eta: task.eta, seen })}>
                       Keep this ETA
                     </button>

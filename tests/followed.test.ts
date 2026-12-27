@@ -2560,11 +2560,11 @@ test("hd-1: a long message and a long note for changes arrive whole, and one tha
   for (const who of [user, va]) {
     await who("sendTaskMessage", { task_id: id, body: long });
     assert.equal(threadOf(task).at(-1), long);
-    await assert.rejects(who("sendTaskMessage", { task_id: id, body: tooLong }), { message: "Message can be at most 20000 characters. It is 20004 now." });
+    await assert.rejects(who("sendTaskMessage", { task_id: id, body: tooLong }), { message: "Message is too long. Shorten it by 4 characters." });
   }
   Object.assign(task, { status: "delivered", delivered_at: "2026-12-24T17:00:00.000Z" });
   const before = threadOf(task).length;
-  await assert.rejects(user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: tooLong }), { message: "Your note can be at most 20000 characters. It is 20004 now." });
+  await assert.rejects(user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: tooLong }), { message: "Your note is too long. Shorten it by 4 characters." });
   assert.deepEqual([task.status, threadOf(task).length], ["delivered", before]);
   await user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: long });
   assert.deepEqual([task.status, threadOf(task).at(-1)], ["in_progress", long]);

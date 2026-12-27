@@ -224,7 +224,7 @@ function str(v: unknown, label: string, max = 500): string {
 /** Rejects text over the limit instead of silently cutting the end off. */
 function longText(v: unknown, label: string, max: number): string {
   if (typeof v !== "string" || !v.trim()) throw new RpcError(`${label} is required.`);
-  if (v.trim().length > max) throw new RpcError(`${label} can be at most ${max} characters. It is ${v.trim().length} now.`);
+  if (v.trim().length > max) throw new RpcError(`${label} is too long. Shorten it by ${v.trim().length - max} ${v.trim().length - max === 1 ? "character" : "characters"}.`);
   return v.trim();
 }
 
@@ -268,7 +268,7 @@ function timezone(v: unknown): string {
   } catch {
     /* fall through */
   }
-  throw new RpcError("Choose a valid time zone, for example America/Los_Angeles.");
+  throw new RpcError("Choose a time zone from the list.");
 }
 
 /** Storage keys are issued by createUpload. Only that exact shape is accepted, so a key can never point outside its project. */

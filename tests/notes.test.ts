@@ -957,7 +957,7 @@ test("the VA puts a line with a note she asks about, and changes or removes it u
   assert.equal((await va("getEvent", { event_id: EVENT })).facts[0].question, "Before closing costs?");
   // Nothing reaches the User before the conversation is submitted.
   assert.equal(JSON.stringify(await user("getProject", { project_id: PROJECT })).includes("closing costs"), false);
-  await assert.rejects(ask("x".repeat(201)), /at most 200/);
+  await assert.rejects(ask("x".repeat(201)), /is too long\. Shorten it by 1 character\./);
   await assert.rejects(user("setQuestion", { fact_id: NOTE, question: "Mine?" }), { status: 403 });
 
   await va("submitEvent", { event_id: EVENT, checks: CHECKED });
@@ -989,7 +989,7 @@ test("an answer closes the question in every list, is kept as her own words, and
   // A day and a price in her words are words.
   const words = "Yes, for $500 more, from January 9.";
   await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "  " }), { message: "Your answer is required." });
-  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "x".repeat(401) }), /at most 400/);
+  await assert.rejects(user("answerFact", { fact_id: NOTE, answer: "answer", words: "x".repeat(401) }), /is too long\. Shorten it by 1 character\./);
   await assert.rejects(va("answerFact", { fact_id: NOTE, answer: "answer", words }), { status: 403 });
   assert.deepEqual(await user("answerFact", { fact_id: NOTE, answer: "answer", words, asked: null }), { ok: true });
   assert.equal(asItWas(), before);
@@ -1449,7 +1449,7 @@ test("what a VA writes about a User is read by the next VA, and a newer text is 
   tables.user_notes[0].updated_by = null;
   assert.deepEqual([(await read()).body, (await read()).updated_by], ["Mine.", null]);
   assert.equal(tables.audit_log.some((r) => JSON.stringify(r).includes("Mine.")), false);
-  await assert.rejects(va("saveUserNote", { agent_id: USER.id, body: "x".repeat(4001), seen: null }), /at most 4000 characters\. It is 4001 now/);
+  await assert.rejects(va("saveUserNote", { agent_id: USER.id, body: "x".repeat(4001), seen: null }), /This is too long\. Shorten it by 1 character\./);
 });
 
 test("a text about a User reaches neither the User nor a VA who does not serve the User, and no other code reads it", async () => {

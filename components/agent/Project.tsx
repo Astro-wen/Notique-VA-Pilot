@@ -804,7 +804,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           {newer ? (
             <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc] pointer-coarse:text-sm">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>{newer === 1 ? "Notique is checking your newer conversation. What it changes is not here yet." : `Notique is checking ${newer} newer conversations. What they change is not here yet.`}</span>
+              <span>{newer === 1 ? "Your newer conversation is still being checked. Something here may change." : `Your ${newer} newer conversations are still being checked. Something here may change.`}</span>
             </div>
           ) : null}
           {top && misfit ? (
