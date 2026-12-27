@@ -112,7 +112,10 @@ export function CloseDialog({ open, onClose, user, people, closed = false, onClo
       if (deleting) {
         toast(isUser ? `Everything of ${name} is deleted.` : `${name} is deleted.`);
         onDeleted(user.id);
-      } else onClosed(user.id);
+      } else {
+        toast(`${first(user.name)}'s account is closed.`);
+        onClosed(user.id);
+      }
       onClose();
     } catch (err) {
       setFailed((err as Error).message);
@@ -204,7 +207,7 @@ export function CloseDialog({ open, onClose, user, people, closed = false, onClo
           </Field>
         ) : null}
         <p className="text-sm text-ink-2">
-          {first(user.name)} cannot sign in from now on. {served.length === 0 ? "Everything stays here." : next === "none" && alone.length ? `${names(alone.map((u) => first(u.name)))} ${alone.length === 1 ? "has" : "have"} no assistant until you choose one.` : null}
+          {first(user.name)} cannot sign in from now on. {served.length === 0 ? "Everything stays here. You can open the account again." : next === "none" && alone.length ? `${names(alone.map((u) => first(u.name)))} ${alone.length === 1 ? "has" : "have"} no assistant until you choose one.` : null}
         </p>
         {copy.note}
         {failed ? <ErrorNote message={failed} /> : null}
