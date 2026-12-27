@@ -948,10 +948,11 @@ async function openItemsFor(event: any): Promise<OpenItem[]> {
   const touched = CHANGING.filter((s) => own.some((n) => n.section === s));
   const replaced = new Set(await earlierNotes(own.filter((n) => n.verdict !== "declined")));
   const changing = before.length && touched.length ? await newestIn<Row>(before, MOST_CHANGED + replaced.size, (part) => read(part).in("section", touched).in("verdict", ["approved", "edited"]).is("resolved_at", null)) : [];
-  // One that is ticked stays on the list, so what the VA sees ticked is what Submit closes.
-  const ticked = before.length && settles.length ? await newestIn<Row>(before, settles.length, (part) => read(part).in("section", CHANGING).in("verdict", ["approved", "edited"]).in("id", settles)) : [];
+  // One that is ticked stays on the list, so what the VA sees ticked is what Submit closes. One the VA unticked stays too, to be ticked again.
+  const stays = Array.from(new Set([...settles, ...(before.length ? await untickedOn(event.id) : [])]));
+  const ticked = before.length && stays.length ? await newestIn<Row>(before, stays.length, (part) => read(part).in("section", CHANGING).in("verdict", ["approved", "edited"]).in("id", stays)) : [];
   const free = (r: Row) => !replaced.has(r.id);
-  const rows = [...open, ...changing.filter((r) => free(r) && !settles.includes(r.id)).slice(0, MOST_CHANGED), ...ticked.filter(free)];
+  const rows = [...open, ...changing.filter((r) => free(r) && !stays.includes(r.id)).slice(0, MOST_CHANGED), ...ticked.filter(free)];
   return rows.filter((r) => !r.resolved_at || settles.includes(r.id)).map((r) => ({ id: r.id, section: r.section, statement: r.statement, event_title: titles[r.event_id] ?? "" }));
 }
 

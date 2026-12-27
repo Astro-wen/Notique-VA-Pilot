@@ -6481,6 +6481,33 @@ async function stagers(replaces: boolean) {
   return { ticket, old, second, shown, tick, title: STAGERS.suggested_task.title, send: () => va("submitEvent", { event_id: second, checks: CHECKS }) };
 }
 
+test("rc-3: an older note that is listed only for its tick stays there when it is unticked, and can be ticked again", async () => {
+  const first = await add(user, "First meeting", "text_upload", [{ section: "decisions", statement: "Connie lists the house in May." }, { section: "decisions", statement: "Connie keeps the piano." }]);
+  await submit(first);
+  const [old, piano] = [factOf(first), factOf(first, 1)];
+  const second = await add(user, "Connie called", "text_upload", [{ section: "next_steps", tag: "Other", subject: "Connie", statement: "Connie will call the lender." }], [old.id]);
+  const now = async () => {
+    const d = await va("getEvent", { event_id: second });
+    return [d.openItems.map((i: Row) => i.id), d.event.settles];
+  };
+  const set = (settles: string[]) => va("updateEventMeta", { event_id: second, settles });
+  assert.deepEqual(await now(), [[old.id], [old.id]]);
+  await set([]);
+  assert.deepEqual(await now(), [[old.id], []]);
+  await set([]);
+  assert.deepEqual(await now(), [[old.id], []]);
+  await set([old.id]);
+  assert.deepEqual(await now(), [[old.id], [old.id]]);
+  // Unticked, Submit leaves it. Ticked again, it closes it. The one that was never offered stays either way.
+  await set([]);
+  await submit(second);
+  assert.equal(old.resolved_at, null);
+  await va("reopenEvent", { event_id: second });
+  await set([old.id, piano.id]);
+  await submit(second);
+  assert.deepEqual([!!old.resolved_at, piano.resolved_at], [true, null]);
+});
+
 test("g1: Submit does not cancel a request the User said is still needed, unless the VA ticks it by hand after that", async () => {
   for (const replaces of [true, false]) {
     const { ticket, old, second, shown, tick, title, send } = await stagers(replaces);
