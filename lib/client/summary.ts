@@ -156,8 +156,13 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
     if (kinds.length && others.length ? !kinds.some((k) => others.includes(k)) : !kinds.length && !others.length && !thingsIn(mine).some((w) => thingsIn(theirs).includes(w))) return "other";
     if (forTwo(text.slice(0, p.start), before)) return "shared";
     if (differs(mine, theirs, WHICH_AMOUNT) || (lacks(things, those) && lacks(those, things)) || noneShared(whose(mine), whose(theirs))) return "apart";
-    // Words that name no kind say it only by the thing itself: "The roof repair costs".
-    return kinds.length || others.length ? (kinds.length && others.length ? "same" : "unsure") : things.length && !lacks(things, those) && !lacks(those, things) ? "same" : "unsure";
+    return kinds.length && others.length ? "same" : "unsure";
+  };
+  /** Words that name no kind of amount say it only by the thing itself: "The roof repair costs". That is enough for a strike, and not to say that a place is of another note: a gift can be told in two ways. */
+  const sameThings = (p: { start: number; end: number }) => {
+    const [mine, theirs] = [own ? partAround(before, own.start, own.end) : "", partAround(text, p.start, p.end)];
+    const [things, those] = [mine, theirs].map(tellsOf);
+    return typeof c.was === "number" && !kindsIn(mine).length && !kindsIn(theirs).length && things.length > 0 && !lacks(things, those) && !lacks(those, things);
   };
   /** In doubt it is not the same: another person, another hour, another kind of amount beside this one. */
   const certain = (p: { start: number; end: number }) => {
@@ -173,7 +178,7 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
     if (/\bby\s+$/i.test(text.slice(0, p.start)) !== /\bby\s+$/i.test(before.slice(0, own?.start))) return false;
     return !lacks(kindsIn(mine).map(String), kindsIn(part).map(String)) && !lacks(kindsIn(part).map(String), kindsIn(mine).map(String)) && !noneShared(namesOf(before), namesOf(part));
   };
-  return whereNamed(text, c).map((p) => ({ start: p.start, end: p.end, about: about(p) })).map((p) => ({ ...p, sure: p.about === "same" && certain(p) }));
+  return whereNamed(text, c).map((p) => ({ start: p.start, end: p.end, about: about(p) })).map((p) => ({ ...p, sure: (p.about === "same" || (p.about === "unsure" && sameThings(p))) && certain(p) }));
 }
 
 /** What a client has at more than one home, so that an address tells which one it is. */

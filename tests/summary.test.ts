@@ -358,6 +358,15 @@ test("d1g 2 (R36): a place that fits a note that stands better than the correcte
   assert.deepEqual(seen([`The inspection is on ${J4}.`, `The inspection is on ${J4}.`, J4, J6, `Dana will be home for the inspection on ${J4}.`]), [[[`${J4} > ${J6}`], false], [J4]]);
 });
 
+test("d1g 3 (R36): an older gift or deposit that another note tells in other words does not stay without the line", () => {
+  const GIFT = "Walt Whitfield, Dana's father: now giving $60,000 toward the down payment.";
+  const RAISED = "Her father raised the gift to $60,000, so the down payment is $155,000.";
+  assert.deepEqual(seen(["Her father raised his gift to $60,000, so her ceiling moves to $785,000.", GIFT, "$60,000", "$50,000", RAISED])[0], LINE);
+  assert.deepEqual(seen(["The earnest money is $10,000.", "Sam puts $10,000 down as a deposit.", "$10,000", "$12,000", "The earnest money is $10,000."])[0], LINE);
+  // The other way: said of the same thing it is still struck.
+  assert.deepEqual(seen(["The earnest money is $10,000.", "The earnest money is $10,000.", "$10,000", "$12,000"])[0], [["$10,000 > $12,000"], false]);
+});
+
 test("ed3-3 (R36): a day and its hour are struck together, or nothing is", () => {
   const IS = "The home inspection is on";
   const moved = (from: string, to: string) => fact(`${IS} ${to}.`, `${IS} ${from}.`);
