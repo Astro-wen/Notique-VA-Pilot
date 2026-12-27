@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, FileText, Link2, Share, Trash2, Upload } from "lucide-react";
 import { ApiError, SEND_MS, openFile, rpc } from "@/lib/client/api";
-import { addedGoing, addedHere, didNotGo, keepAdded } from "@/lib/client/filesLeft";
+import { addedAgain, addedGoing, addedHere, didNotGo, keepAdded } from "@/lib/client/filesLeft";
 import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import { useKeepOpen } from "@/lib/client/keepOpen";
@@ -174,7 +174,7 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
     const ids = chosen.map((f) => idOf(fileMark(f)));
     if (kept)
       chosen.forEach((f, i) => {
-        keepAdded(ids[i], { ...kept, name: f.name });
+        keepAdded(ids[i], { ...kept, name: f.name, mark: fileMark(f) });
         addedGoing(ids[i], true);
       });
     let at: File | null = null;
@@ -186,12 +186,12 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
         up = null;
         const id = ids[added];
         up = await sendFileOnce(projectId, file);
-        if (kept) keepAdded(id, { ...kept, name: file.name, path: up.path });
+        if (kept && !addedAgain(id)) keepAdded(id, { ...kept, name: file.name, mark: fileMark(file), path: up.path });
         await rpc("addFile", { id, project_id: projectId, task_id: taskId, kind, name: up.name, path: up.path, size: up.size, mime: up.mime }, { limitMs: SEND_MS });
         tried.current.delete(fileMark(file));
         if (kept) {
           addedGoing(id, false);
-          addedHere(kept.user, kept.task, id, file.name);
+          addedHere(kept.user, kept.task, id, file.name, fileMark(file));
         }
         added += 1;
       }
@@ -210,10 +210,12 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
       } else {
         // The request was closed, or another page is there, so nobody reads it under the button.
         for (const id of ids) addedGoing(id, false);
-        const names = chosen.slice(added).map((f) => f.name);
+        // One that was chosen again since and has arrived is not missing.
+        const missing = chosen.filter((_, i) => i >= added && !addedAgain(ids[i]));
         // Uploaded, and only the answer that it is there was lost.
-        const maybe = up && status === 0 ? `Check that "${names.shift()}" arrived.` : "";
-        toast(status === 413 ? why : [maybe, names.length ? didNotGo(names) : ""].filter(Boolean).join(" "), { tone: "error" });
+        const maybe = up && status === 0 && missing[0] === at ? `Check that "${missing.shift()!.name}" arrived.` : "";
+        const said = [maybe, missing.length ? didNotGo(missing.map((f) => f.name)) : ""].filter(Boolean).join(" ");
+        if (said) toast(status === 413 ? why : said, { tone: "error" });
         onAdded();
         return;
       }

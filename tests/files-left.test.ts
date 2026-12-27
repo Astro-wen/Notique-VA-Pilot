@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { addedGoing, addedHere, addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft, untold } from "@/lib/client/filesLeft";
+import { addedAgain, addedGoing, addedHere, addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft, untold } from "@/lib/client/filesLeft";
 import { addToRequest, filesLeft, type FilesSent } from "@/lib/client/requestFiles";
 import { Dropped, sendFileOnce, type Uploaded } from "@/lib/client/upload";
 
@@ -150,4 +150,36 @@ test("hu3-01: what arrives takes the place of what did not, and of nothing the U
   addedHere("u", "t", "4", "c.jpg");
   addedGoing("6", false);
   assert.deepEqual([names(), addedLeft("u", "other").length], [["d.jpg"], 1]);
+});
+
+test("hu3-01: chosen again while the first is still on its way, it is not missing when that one gives up", () => {
+  const added = (name: string, mark: string) => ({ user: "u", task: "t", name, mark });
+  const names = () => addedLeft("u", "t").map((a) => a.name);
+  for (const [id, mark] of [["1", "a 10 1"], ["2", "a 20 2"]]) {
+    addedGoing(id, true);
+    keepAdded(id, added("image.jpg", mark));
+  }
+  addedHere("u", "t", "3", "image.jpg", "a 10 1");
+  assert.deepEqual([addedAgain("1"), addedAgain("2")], [true, false]);
+  addedGoing("1", false);
+  addedGoing("2", false);
+  // The other photo of that name is another photo.
+  assert.deepEqual(addedLeft("u", "t").map((a) => a.id), ["2"]);
+  // On another request it is another one too.
+  addedHere("u", "other", "4", "image.jpg", "a 20 2");
+  assert.deepEqual(names(), ["image.jpg"]);
+  // Chosen once more under that id, it counts anew.
+  addedGoing("1", true);
+  assert.equal(addedAgain("1"), false);
+  addedGoing("1", false);
+});
+
+test("hu3-01: of two that are missing, one that arrives under another name takes the place of one", () => {
+  keepAdded("1", { user: "u", task: "t", name: "a.jpg", told: true });
+  keepAdded("2", { user: "u", task: "t", name: "b.jpg", told: true });
+  addedHere("u", "t", "3", "IMG_1.jpg", "IMG_1.jpg 3 1");
+  // Nobody can say which.
+  assert.equal(didNotGo(addedLeft("u", "t").map((a) => a.name)), "1 file did not go through.");
+  addedHere("u", "t", "4", "b.jpg", "b.jpg 3 1");
+  assert.deepEqual(addedLeft("u", "t"), []);
 });

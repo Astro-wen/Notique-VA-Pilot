@@ -54,6 +54,8 @@ export interface Added {
   user: string;
   task: string;
   name: string;
+  /** Tells it from another file of that name (fileMark). */
+  mark?: string;
   /** It is uploaded, and only the answer that it stands on the request is missing. */
   path?: string;
   /** The request was opened since, and said so. */
@@ -82,7 +84,11 @@ export function keepAdded(id: string, file: Added | null) {
   if (file) all[id] = { ...file, at: Date.now() };
   storeAdded(all);
 }
+/** Still on their way when the same file, chosen once more, arrived. They are not missing, however they end. */
+const doubled = new Set<string>();
+export const addedAgain = (id: string) => doubled.has(id);
 export function addedGoing(id: string, on: boolean) {
+  if (on) doubled.delete(id);
   if (on) going.add(id);
   else going.delete(id);
 }
@@ -92,13 +98,24 @@ export const addedLeft = (user: string, task: string): (Added & { id: string })[
     .filter(([id, a]) => a.user === user && a.task === task && !going.has(id))
     .map(([id, a]) => ({ ...a, id }));
 
-/** One arrived. It takes the place of one of that name, or else of those the User has read about. */
-export function addedHere(user: string, task: string, id: string, name: string) {
+/** One arrived. It takes the place of the same file, or else of one of that name, or else of one the User has read about. */
+export function addedHere(user: string, task: string, id: string, name: string, mark?: string) {
   const all = allAdded();
   delete all[id];
-  const others = addedLeft(user, task).filter((a) => a.id !== id);
+  const twins = Object.keys(all).filter((k) => mark && all[k].user === user && all[k].task === task && all[k].mark === mark);
+  for (const k of twins) {
+    if (going.has(k)) doubled.add(k);
+    delete all[k];
+  }
+  const others = twins.length ? [] : addedLeft(user, task).filter((a) => a.id !== id);
+  const told = others.filter((a) => a.told);
   const same = others.find((a) => a.name === name);
-  for (const a of same ? [same] : others.filter((x) => x.told)) delete all[a.id];
+  if (same) delete all[same.id];
+  else if (told.length) {
+    delete all[told[0].id];
+    // Under another name nobody can say which of them it was.
+    for (const a of told.slice(1)) all[a.id] = { ...all[a.id], name: "" };
+  }
   storeAdded(all);
 }
 
