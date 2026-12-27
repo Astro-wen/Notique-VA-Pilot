@@ -10,6 +10,7 @@ import { yearReplaced } from "@/lib/client/years";
 import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
 import { changeForUser, correctionForUser, dayNeededBy, expectedOpen } from "@/lib/client/format";
+import { profileNote } from "@/components/dealNote";
 import { cancelledFor } from "@/lib/cancelled";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
@@ -5561,6 +5562,23 @@ stillDay("re3-2: the client or the User who moves a visit is not somebody else w
     await movedIn([check, dale], [[check, now]]);
     assert.deepEqual(await struckNotes(), [], now);
   }
+});
+
+stillDay("ed3-4: the shared page and the copy give one moved appointment one day, and keep the day of a promise that did not move", async () => {
+  const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
+  const promise = (statement: string): Row => ({ section: "next_steps", tag: "User", statement, follow_up_date: "2027-01-05" });
+  const [there, other] = [promise("Diane will be at the home inspection on Tuesday, January 5 at 9 AM."), promise("Diane will send Connie the net sheet by Tuesday, January 5.")];
+  await movedIn([check, there, other], [[check, "The home inspection is on Friday, January 8 at 2 PM."]]);
+  const moved = "Diane will be at the home inspection on Friday, January 8 at 2 PM.";
+  const { token } = await va("createShareLink", { project_id: PROJECT });
+  const shared = ((await va("shareView", { token })) as Row).facts.filter((f: Row) => f.section === "next_steps").map((f: Row) => [f.statement, f.follow_up_date]);
+  assert.deepEqual(shared.sort(), [[moved, null], [other.statement, "2027-01-05"]].sort());
+  const copy = profileNote("Connie", (await va("getProject", { project_id: PROJECT })).facts, null);
+  assert.match(copy, new RegExp(`${moved}$`, "m"));
+  assert.match(copy, /net sheet by Tuesday, January 5\. \(due Tue, Jan 5, 2027\)$/m);
+  // Only the hour moved: the older hour is not said either.
+  await movedIn([check, there], [[check, "The home inspection is on Tuesday, January 5 at 2 PM."]]);
+  assert.ok(!/9 AM/.test(profileNote("Connie", (await va("getProject", { project_id: PROJECT })).facts, null)));
 });
 
 stillDay("ed2-2 re-7: a draft that still names the older day is never without a line over it", async () => {

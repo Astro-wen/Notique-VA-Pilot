@@ -63,5 +63,8 @@ export function withoutOlderDay(statement: string, parts: AmountPart[], hand: { 
   return parts.map((p, i) => (i === on ? { text: p.text } : p)).reduce<AmountPart[]>((all, p) => (p.now === undefined && all.length && all[all.length - 1].now === undefined ? [...all.slice(0, -1), { text: all[all.length - 1].text + p.text }] : [...all, p]), []);
 }
 
+/** Whether the day kept beside a note is the one struck in its sentence. Then the sentence has the new one, and the kept day and hour are over. */
+export const keptDayIsOver = (day: string | null | undefined, parts: AmountPart[] | null | undefined, read: string): boolean => !!day && !!parts?.some((p) => p.now && (saidDays(p.text, read) ?? []).some((d) => d.day === day));
+
 /** As plain text, with what stands now in the place of what is struck. */
 export const asNow = (parts: AmountPart[]): string => parts.map((p) => p.now || p.text).join("");

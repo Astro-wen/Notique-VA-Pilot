@@ -63,7 +63,7 @@ import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, 
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
 import { isPast, missesDay, newestCorrections } from "@/lib/client/format";
 import { amountParts, asItStands, correctedAway, repeatsOlder, sameElsewhere, stillThere, type AmountPart, type Correction as DayCorrection, type CorrectedAway } from "@/lib/client/amounts";
-import { asNow, promiseParts, withDayNow, withoutOlderDay } from "@/lib/client/promises";
+import { asNow, keptDayIsOver, promiseParts, withDayNow, withoutOlderDay } from "@/lib/client/promises";
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
@@ -6478,7 +6478,8 @@ export const handlers: Record<string, Handler> = {
             verdict: f.verdict,
             change_type: f.change_type,
             changed_from: saysAgain(f) ? null : f.changed_from,
-            follow_up_date: f.follow_up_date,
+            // The day of an appointment that moved is in its sentence. The older one is not said below it.
+            follow_up_date: keptDayIsOver(f.follow_up_date, struck.get(f.id), userDay(new Date(f.event_occurred_at ?? f.created_at), detail.agent.timezone)) ? null : f.follow_up_date,
             day_kind: f.day_kind,
             day_time: f.day_time,
             follow_up_condition: f.follow_up_condition,

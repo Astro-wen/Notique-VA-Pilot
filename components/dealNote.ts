@@ -1,6 +1,6 @@
 /* The deal status as text, for "Copy deal status". */
 import { dayName, followUpText, noteDay, plainDate, toLocalInput } from "@/lib/client/format";
-import { asNow } from "@/lib/client/promises";
+import { asNow, keptDayIsOver } from "@/lib/client/promises";
 import { PROFILE_GROUPS, SECTION_TAGS, type Fact, type Section } from "@/lib/types";
 import { criterion, reworded } from "./criterion";
 
@@ -51,7 +51,8 @@ export function profileNote(clientName: string, facts: Fact[], verified: { at: s
     const rows = ordered(facts.filter((f) => g.sections.includes(f.section)), g.sections);
     if (rows.length === 0) continue;
     lines.push("", `${g.label}:`);
-    rows.forEach((f, i) => {
+    rows.forEach((row, i) => {
+      const f = keptDayIsOver(row.follow_up_date, row.statement_parts, toLocalInput(row.event_occurred_at ?? row.created_at, tz).slice(0, 10)) ? { ...row, follow_up_date: null } : row;
       const follow = f.follow_up_date && f.section === "next_steps" && !f.follow_up_condition ? ` (${noteDay(f, false, plainDate(f.follow_up_date)).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_condition ? ` (${followUpText(f.follow_up_date ? plainDate(f.follow_up_date) : null, f.follow_up_condition).replace(/^[A-Z]/, (c) => c.toLowerCase())})` : f.follow_up_date ? ` (follow up ${plainDate(f.follow_up_date)})` : "";
       lines.push(`${i + 1}. ${before(f)}${f.statement_parts ? asNow(f.statement_parts) : f.statement}${follow}${answerText(f, userFirst)}${f.unverified ? " (unverified)" : ""}`);
     });
