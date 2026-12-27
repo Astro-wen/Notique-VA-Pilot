@@ -164,17 +164,18 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     if (open) setOnlyAdd(toAdd);
   }, [open]);
   useEffect(() => {
-    if (!open) return;
-    // Opened again before the page behind has reloaded: what the last call returned is the newer list.
-    setList(latest.current?.over === contacts ? latest.current.list : contacts);
-    setProblem(NO_ERROR);
-    setLacks(null);
-    // What was typed and not saved is still there. Otherwise the client is chosen.
+    // The choice goes back to the client as the window closes too, so the next one does not open with a name field that folds away.
+    // What was typed and not saved is still there.
     if (!draft.email.trim() && !draft.phone.trim() && !missing()) {
       setOther(false);
       if (person.trim() === savedPerson) setPerson("");
       setSavedPerson(null);
     }
+    if (!open) return;
+    // Opened again before the page behind has reloaded: what the last call returned is the newer list.
+    setList(latest.current?.over === contacts ? latest.current.list : contacts);
+    setProblem(NO_ERROR);
+    setLacks(null);
     setName(client);
     setBefore(client);
     setNameProblem(null);

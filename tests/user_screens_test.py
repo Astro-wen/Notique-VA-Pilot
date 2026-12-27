@@ -118,7 +118,7 @@ def handle(fn, a):
         S["moved"] = a["event_id"]
         return {"project_id": "p2", "client_name": a["client_name"]}
     if fn == "deleteRefused":
-        return {"why": None, "cancels": 2}
+        return {"why": None, "cancels": 0 if a.get("event_id") == "u3" else 2}
     if fn == "pollProject":
         return {"working": 0, "changed": False}
     if fn == "getTask":
@@ -1025,6 +1025,7 @@ def notices(browser, session):
     check("Not now holds on this phone", page.locator(CARD).count() == 0 and not saved())
     check("Notices can still be turned on from the account menu", window(page) == "Notices are off for this phone." and page.locator("[data-modal] button:text-is('Turn on notices')").count() == 1)
     ctx.close()
+    S.pop("contact", None)
     ctx, page = opened(start="Object.defineProperty(Notification, 'permission', { get: () => 'denied', configurable: true });")
     page.goto(f"{BASE}/agent")
     page.wait_for_selector("[data-tour='project-list']")
@@ -1832,7 +1833,7 @@ def one_client(browser, session):
     S["confirm"] = []
     S["facts"] += [dict(fact(8, "people", None, "Ray", "Ray Holcomb is the inspector, 206-555-0184."), id="ray")]
     page_of = {}  # what getProject says beside the usual
-    slow, refuse, hang, held, slow_save = [], [], [], [], []
+    slow, refuse, hang, held, slow_save, lose = [], [], [], [], [], []
 
     def answer(route):
         body = json.loads(route.request.post_data or "{}")
@@ -1846,6 +1847,9 @@ def one_client(browser, session):
             data = {"ok": True}
         elif fn == "addClientContact":
             S["calls"].append((fn, args))
+            if lose:
+                lose.clear()
+                return route.abort()
             page_of["contacts"] = [{"id": "k1", "project_id": PID, "kind": args["kind"], "value": "+12065550184", "person": args["person"]}]
             slow.append(1) if not hang else None
             data = page_of["contacts"]
@@ -1984,6 +1988,19 @@ def one_client(browser, session):
     for route in held:
         route.abort()
 
+    held.clear()
+    page_of["contacts"] = []
+    opened()
+    page.click("button:text-is('Add contact')")
+    page.fill("[data-modal] [aria-label='Phone number']", "206 555 0184")
+    lose.append(1)
+    page.click("[data-modal] button:text-is('Save')")
+    page.wait_for_selector("[data-modal] [role=alert]")
+    lost = last_call("addClientContact")
+    page.click("[data-modal] button:text-is('Save')")
+    page.wait_for_selector("[data-modal]", state="detached")
+    check("uc3j-1: Save again after a lost answer is the same try", bool(lost["id"]) and last_call("addClientContact") == lost and calls("addClientContact") == 4, str(S["calls"][-4:]))
+
     # A conversation that is open again: a note she only confirmed, and one she corrected
     swing = dict(fact(9, "needs", None, None, "The porch swing does not stay.", True), id="swing", confirmed_by_user=True)
     offer = dict(fact(9, "budget", "Budget", None, "Dana can go up to $720,000.", True), id="offer", confirmed_by_user=True, corrected_from="Dana can go up to $700,000.", corrected_from_day=None)
@@ -2099,6 +2116,7 @@ def one_client(browser, session):
     # She leaves right after Save, or the answer is lost
     kept_box = page.locator("[aria-label='Correct this note']")
     done = "Corrected by you. VA1 has the change."
+    held.clear()
     fixing(price, hers)
     slow_save.append(1)
     page.locator("main button:text-is('Save')").click()
