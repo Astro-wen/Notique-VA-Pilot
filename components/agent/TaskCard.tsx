@@ -215,7 +215,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     // The same again after a lost answer may have arrived in time, so its hour is not asked for anew.
     const next = task ? null : sameTry(tried.current, tryOf({ pid, title, description, needed, hour }));
     const again = !!next && next.id === tried.current?.id && needed >= today;
-    const typed = task ? details() : description;
+    // Details nobody touched here are the ones that stand on the request now.
+    const typed = !task ? description : description === began.description ? task.description : details();
     // What is longer than the name of a request goes on in its details, under the line that says what changed.
     const { title: name, rest } = splitRequest(title);
     const under = task ? requestParts(typed) : { change: null, request: typed };
