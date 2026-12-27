@@ -781,6 +781,24 @@ test("R35 re3-1 ed3-1 eu3-F3 ed3-5: finished work is marked by its own words, an
   assert.deepEqual([file(phone), file(signing)], [0, 1]);
 });
 
+/** How many changes of one note a finished text is marked with. */
+const markedWith = ([section, before, now]: readonly [section: string, before: string, now: string], text: string, who = changedAfterForUser) => who(task({ status: "delivered", delivered_at: at(20), title: "Write the email", description: "", text }), moves(section, before, now), new Map(), ["Helen and Bob Marsh", "Joyce Park"]).length;
+
+test("R35 re3-1 ed3-1: an older month counts at the end of a line, before a name and at the start of a sentence", () => {
+  const closing = ["timeline", "The closing is on Friday, January 29.", "The closing is on Friday, February 12."] as const;
+  const march = ["decisions", "Helen wants to list in March.", "Helen wants to list in May."] as const;
+  const may = ["decisions", march[2], "Helen wants to list in June."] as const;
+  const june = ["decisions", "Bob wants to move out in June.", "Bob wants to move out in August."] as const;
+  for (const text of ["We close in late January\n\nJoyce", "Closing: late January\r\nPrice: $640,000", "Closing: January\n2 keys at the office", "We close in January Helen.", "closing in january"]) assert.equal(markedWith(closing, text), 1, text);
+  for (const text of ["Listing: March\nPrice: $640,000", "We list in March\n\nJoyce", "A March listing suits you.", "In March we list the home.", "List date: March 15", "You list around March 1.", "The listing goes live on March 15."]) assert.equal(markedWith(march, text), 1, text);
+  for (const text of ["Move out: June\nKeys: Joyce", "You move in June\n\nJoyce"]) assert.equal(markedWith(june, text), 1, text);
+  assert.equal(markedWith(may, "Listing: May\nPrice: $640,000"), 1);
+  for (const text of ["The photos are on January 8\nHoward", "January 2, 2027\n\nDear Helen, thank you.", "The roof was done in January 2015\nHoward"]) assert.equal(markedWith(closing, text), 0, text);
+  for (const text of ["The photos are on March 3.", "Please march on."]) assert.equal(markedWith(march, text), 0, text);
+  for (const text of ["Question: May we come by at noon?", "Write to May Lee."]) assert.equal(markedWith(may, text), 0, text);
+  assert.equal(markedWith(june, "Call June Park\nJoyce"), 0);
+});
+
 test("d66: what the User says is not true is told at once, and its figures go once the VA has removed it", () => {
   const offer = note({ section: "decisions", statement: "Cal offers $455,000 for 9 Elm Street.", verdict: "insufficient", resolved_at: at(21), checked: false });
   const letter = task({ title: "Write the offer letter", description: "State $455,000." });

@@ -766,12 +766,16 @@ function nearDay(text: string, was: string, written: string): boolean {
   return [...text.matchAll(new RegExp(LOOSE_DAY, "gi"))].some(([m]) => (/^(?:today|tonight|tomorrow|yesterday)$/i.test(m) ? away <= 2 : /^weekend$/i.test(m) ? weekend && away <= 10 : /week|\bin\s/i.test(m) ? away <= 45 : true));
 }
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/** Whether a text names this month without a date: "in late January". "June Park" is a person, and the month of another year another one. "May" and "March" need a word in front. */
+/** What can stand in front of a month, also where a sentence starts. */
+const LEAD_TO_MONTH = "in of by early mid late until during from to and or for before after since between this next a the around".split(" ").map((w) => `[${w[0].toUpperCase()}${w[0]}]${w.slice(1)}`).join("|");
+/** Whether a text names this month without a date: "in late January". "June Park" is a person, and the month of another year another one. "May" and "March" need a word in front. A new line is another matter: "Closing: January", and "2 keys" under it. */
 function bareMonth(text: string, month: string, written: string): boolean {
-  const front = month === "May" || month === "March" ? "\\b(?:in|of|by|early|mid|late|until|during|from|to|and|or|for|before|after|since|between|this|next)[\\s-]+" : "\\b";
+  const front = month === "May" || month === "March" ? `(?:\\b(?:${LEAD_TO_MONTH})[\\s-]+|:[^\\S\\n]*(?!May\\s+\\p{Ll}))` : "\\b";
   const year = Number(written.slice(0, 4));
   if ((month === "May" || month === "March") && new RegExp(`\\b${month}\\s+(?:or|and|to|through)\\s+(?:${MONTH_NAMES.join("|")})\\b`).test(text)) return true;
-  return new RegExp(`${front}${month}\\b(?!\\s+\\p{Lu})(?!,?\\s+(?!(?:${year}|${year + 1})\\b)\\d)`, "u").test(text);
+  const person = /^(?:April|May|June|August)$/.test(month) ? "(?![^\\S\\n]+\\p{Lu})" : "";
+  const said = month === "May" || month === "March" ? month : `[${month[0]}${month[0].toLowerCase()}]${month.slice(1)}`;
+  return new RegExp(`${front}${said}\\b${person}(?!,?[^\\S\\n]+(?!(?:${year}|${year + 1})\\b)\\d)`, "u").test(text);
 }
 /** Around which day of a year each holiday is, and how many days next to it can be meant by its name: "right after New Year's". */
 const HOLIDAYS: [name: RegExp, month: number, date: number, near: number][] = [
@@ -797,7 +801,7 @@ function mayHold(text: string, was: number | string, now = "", written = was, lo
 
 /** A date with its month and what belongs to it: "Tuesday, January 12 at 9 AM", "1 PM on Sunday, January 17", "1/12". */
 const HOUR_OF = "(?:\\d{1,2}(?::\\d{2})?(?:\\s?[AaPp]\\.?[Mm]\\b)?|noon|midnight)";
-const FULL_DATE = new RegExp(`(?:\\b(?:at\\s+)?(?:\\d{1,2}(?::\\d{2})?\\s?[AaPp]\\.?[Mm]\\.?|noon)\\s+on\\s+)?(?:\\b(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs?)?|Fri|Sat(?:ur)?|Sun)(?:day)?\\.?,?\\s+)?(?:\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)(?!\\s+(?:\\p{Lu}\\p{Ll}+\\s+){1,2}(?:Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Way)\\b)|(?<![\\d/])(?:0?[1-9]|1[0-2])/(\\d{1,2})(?![\\d/]*\\d*\\s*(?:acres?|baths?|inch|mile)\\b)(?:/\\d{2,4})?(?!\\d))(?:,?\\s+\\d{4}\\b)?(?:,?\\s+(?:at|from)\\s+${HOUR_OF}(?:\\s*(?:to|until|-|\u2013)\\s*${HOUR_OF})?|,?\\s+\\d{1,2}(?::\\d{2})?\\s?[AaPp]\\.?[Mm]\\b)?`, "gu");
+const FULL_DATE = new RegExp(`(?:\\b(?:at\\s+)?(?:\\d{1,2}(?::\\d{2})?\\s?[AaPp]\\.?[Mm]\\.?|noon)\\s+on\\s+)?(?:\\b(?:Mon|Tues?|Wed(?:nes)?|Thu(?:rs?)?|Fri|Sat(?:ur)?|Sun)(?:day)?\\.?,?\\s+)?(?:\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?[^\\S\\n]+(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)(?!\\s+(?:\\p{Lu}\\p{Ll}+\\s+){1,2}(?:Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Way)\\b)|(?<![\\d/])(?:0?[1-9]|1[0-2])/(\\d{1,2})(?![\\d/]*\\d*\\s*(?:acres?|baths?|inch|mile)\\b)(?:/\\d{2,4})?(?!\\d))(?:,?\\s+\\d{4}\\b)?(?:,?\\s+(?:at|from)\\s+${HOUR_OF}(?:\\s*(?:to|until|-|\u2013)\\s*${HOUR_OF})?|,?\\s+\\d{1,2}(?::\\d{2})?\\s?[AaPp]\\.?[Mm]\\b)?`, "gu");
 const SHORT_MONTHS = MONTH_NAMES.map((m) => m.slice(0, 3));
 const dateOf = (said: string) => {
   const slash = /(\d{1,2})\/(\d{1,2})/.exec(said);
@@ -809,7 +813,7 @@ const GREETS = /\b(?:(?:a|your)\s+(?:good|great|nice|lovely|wonderful|happy|safe
 /** One word for what is said in several. */
 const asOne = (w: string) => (/^(?:photo|picture|shoot)/.test(w) ? "photo" : /^(?:list|market)/.test(w) ? "list" : /^(?:inspect|apprais)/.exec(w)?.[0] ?? stemOf(w));
 /** The words by which a sentence is known to speak of a thing. known: the names that stand in every work. */
-const wordsOfThings = (text: string, known: Set<string>) => new Set(ownThings(text.toLowerCase().replace(/\bopen\s+house\b/g, "openhouse")).filter((w) => !COMMON.has(w) && !SAYS_LITTLE.has(w) && !FILLS_IN.has(w) && ![...known].some((k) => k.toLowerCase() === w)).map(asOne));
+const wordsOfThings = (text: string, known: Set<string>) => new Set(ownThings(text.toLowerCase().replace(/\bopen\s+house\b/g, "openhouse").replace(/\b(?:we|you|to|will)\s+list\b|\blist(?:ing)?\s+(?:date|day)\b|\blisting\s+(?:goes|starts)\b/g, "marketing")).filter((w) => !COMMON.has(w) && !SAYS_LITTLE.has(w) && !FILLS_IN.has(w) && ![...known].some((k) => k.toLowerCase() === w)).map(asOne));
 /** A thing a sentence names: "the roofer", "your last invoice". The day itself is none: "the end of the month". */
 const namesThing = (sentence: string) => [...sentence.matchAll(/(?<!\p{L})(?:the|an?|his|her|their|your|our|my|its|some|two|three|four)\s+(\p{Ll}[\p{L}-]*(?:\s+\p{Ll}[\p{L}-]*)?)/giu)].some(([, words]) => ownThings(words).some((w) => !COMMON.has(w) && !SAYS_LITTLE.has(w) && !/^(?:day|month|year|couple|coming|new)$/.test(w)));
 
