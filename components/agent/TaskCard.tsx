@@ -261,6 +261,11 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       // Sent again without the photo, nothing of it is missing any more.
       if (next && (next.id !== saved.id || !files.length)) keepFilesLeft(user, next.id, null);
       if (mine !== openings.current) return late(saved);
+      // Closed since: another window may stand there now, so the request does not open itself.
+      if (!shown.current && !files.length) {
+        if (projectId && !task) toast(sentTo(assistant));
+        return late(saved);
+      }
       if (next) dropSent(scope, next);
       if (!task && files.length) return await sendFiles(saved);
       finish(saved);
