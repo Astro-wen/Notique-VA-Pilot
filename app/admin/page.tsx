@@ -938,7 +938,7 @@ function AdminPage() {
             // A role change empties the matches on both sides, as the server does. Another assistant shows under Who serves whom too.
             const matched = (x: AdminUser) => {
               const others = x.assigned_agent_ids.filter((id) => id !== u.id);
-              return { ...x, assigned_agent_ids: u.role === "agent" && u.role === edit.value?.role && u.served_by?.includes(x.id) ? [...others, u.id] : others };
+              return { ...x, served_by: u.role === edit.value?.role ? x.served_by : x.served_by?.filter((id) => id !== u.id), assigned_agent_ids: u.role === "agent" && u.role === edit.value?.role && u.served_by?.includes(x.id) ? [...others, u.id] : others };
             };
             setData((list) => (list ?? []).map((x) => (x.id === u.id ? u : u.role === "agent" || u.role !== edit.value?.role ? matched(x) : x)));
             setSaved((s) => ({ id: u.id, n: (s?.n ?? 0) + 1 }));
