@@ -6032,6 +6032,35 @@ stillDay("f22 f32: a year that a checked note replaced is named in a draft that 
   for (const none of [says.replace("2016", "2018").replace("2019", "2018"), "Furnace: checked on January 12, 2016.", "The furnace is at 2016 Oak Street.", "The kitchen is from 2016.", "Furnace seen on 1/12/2016.", "The furnace cost $2016."]) assert.deepEqual(await told(none), [], none);
 });
 
+test("va32-F1, R21: once the User's words replace a criterion its label is gone everywhere, and the conversation is verified as before", async () => {
+  const [LIGHT, POOL] = ["They want a sunroom.", "They want a pool."];
+  const first = await add(user, "Call", "text_upload", [{ section: "needs", tag: "Must have", statement: LIGHT }, { section: "needs", tag: "Must have", statement: POOL }]);
+  await submit(first);
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  const [light, pool] = [factOf(first), factOf(first, 1)];
+  const was = { ...tables.events.find((e) => e.id === first) };
+  const said = "A sunroom would be nice, but it is not a must.";
+  const labels = async (id: string) => {
+    const pages = [await va("getProject", { project_id: PROJECT }), await user("getProject", { project_id: PROJECT }), await handlers.shareView({ profile: null } as never, { token: "t" }) as Row];
+    return pages.map((page) => page.facts.find((f: Row) => f.id === id)?.tag);
+  };
+  await user("answerFact", { fact_id: light.id, answer: "not_right", from_statement: LIGHT, statement: said });
+  await va("settleAnswer", { fact_id: light.id, from_statement: LIGHT, statement: said });
+  assert.deepEqual([light.statement, light.tag, light.verdict, await labels(light.id)], [said, null, "edited", [null, null, null]]);
+  assert.deepEqual(tables.events.find((e) => e.id === first), was);
+  // A second press changes nothing. A note that is kept as it was keeps its label.
+  await assert.rejects(va("settleAnswer", { fact_id: light.id, from_statement: LIGHT, statement: said }), { status: 409 });
+  assert.equal(tables.events.find((e) => e.id === first)?.status, "submitted");
+  await user("answerFact", { fact_id: pool.id, answer: "not_right", from_statement: POOL, statement: "A pool is fine." });
+  await va("settleAnswer", { fact_id: pool.id, from_statement: POOL });
+  assert.deepEqual([pool.statement, await labels(pool.id)], [POOL, ["Must have", "Must have", "Must have"]]);
+  // The label the VA chooses in Verify afterwards stands.
+  await va("reopenEvent", { event_id: first });
+  await va("setVerdict", { fact_id: light.id, verdict: "edited", statement: said, tag: "Nice to have" });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  assert.deepEqual(await labels(light.id), ["Nice to have", "Nice to have", "Nice to have"]);
+});
+
 stillDay("f22: a year is replaced only when the two sentences are certain", () => {
   const change = (a: string, b: string) => { const c = yearReplaced(a, b); return c && [c.was, c.now, c.of]; };
   assert.deepEqual(change("The house has a furnace from 2016.", "The house has a furnace from 2018."), ["2016", "2018", ["furnace"]]);

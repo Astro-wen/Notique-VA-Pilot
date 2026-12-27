@@ -10,7 +10,7 @@ import { OPEN_SECTIONS, PROFILE_GROUPS, type Fact } from "@/lib/types";
 import { sentTo } from "@/lib/client/who";
 import { Struck } from "./Amounts";
 import { FixNote, type Correction, type Fixes } from "./agent/FixNote";
-import { criterion } from "./criterion";
+import { criterion, inUsersWords } from "./criterion";
 import { ordered, underTitles } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Badge, Button, Fold, cx, motionMs } from "./ui";
@@ -36,7 +36,7 @@ function tagLabel(fact: Fact, user?: string | null): string | null {
     if (fact.tag === "Client") return `${fact.subject || "Client"} promised`;
     return fact.subject ? `${fact.subject} promised` : null;
   }
-  return fact.tag === "Other" ? null : (fact.tag ?? null);
+  return fact.tag === "Other" || (fact.section === "needs" && inUsersWords(fact)) ? null : (fact.tag ?? null);
 }
 
 /** The words of a note, where a phone number calls. */

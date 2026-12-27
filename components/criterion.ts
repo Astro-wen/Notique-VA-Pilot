@@ -2,9 +2,12 @@ import { SECTION_TAGS, type Fact } from "@/lib/types";
 
 const SAYS_IT = /must[\s-]have|nice[\s-]to[\s-]have|deal[\s-]?breaker/i;
 
+/** The User's own words stand in this note and no VA has approved it since. Its tag was given to the words before them. */
+export const inUsersWords = (fact: Pick<Fact, "statement" | "confirmed_by_user" | "corrected_from">): boolean => !!fact.confirmed_by_user && !!fact.corrected_from && fact.corrected_from !== fact.statement;
+
 /** The User put this note in other words or answered on it, and the VA has not approved it since, so its tag was given to the old words. */
 export const reworded = (fact: Pick<Fact, "statement" | "verdict" | "answer" | "confirmed_by_user" | "corrected_from">): boolean =>
-  (!!fact.answer && fact.verdict === "insufficient") || (!!fact.confirmed_by_user && !!fact.corrected_from && fact.corrected_from !== fact.statement);
+  (!!fact.answer && fact.verdict === "insufficient") || inUsersWords(fact);
 
 /**
  * How firm a note under Criteria is, for the User: "Must have", "Nice to have" or "Deal breaker".

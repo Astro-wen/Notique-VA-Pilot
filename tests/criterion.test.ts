@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { criterion } from "@/components/criterion";
+import { criterion, inUsersWords } from "@/components/criterion";
 
 const note = { section: "needs" as const, tag: "Deal breaker", statement: "No busy street.", verdict: "approved" as const };
 
@@ -19,6 +19,7 @@ test("a sentence that says it itself gets no second word for it", () => {
 test("the tag of the old words does not stand beside the User's own", () => {
   const corrected = { ...note, statement: "A busy street is fine.", corrected_from: note.statement };
   assert.equal(criterion({ ...corrected, confirmed_by_user: true }), null);
+  assert.deepEqual([true, false].map((confirmed_by_user) => inUsersWords({ ...corrected, confirmed_by_user })), [true, false]);
   const answer = { text: "She changed her mind.", question: null, at: "2026-12-20T10:00:00Z" };
   assert.equal(criterion({ ...note, verdict: "insufficient", answer }), null);
   assert.equal(criterion({ ...note, answer }), "Deal breaker");
