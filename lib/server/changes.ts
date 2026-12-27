@@ -828,7 +828,7 @@ const namesThing = (sentence: string) => [...sentence.matchAll(/(?<!\p{L})(?:the
  * The parts of a finished text in which a day that is not written out can be the one that was replaced. dates: the older ones.
  * bare: without its other full dates, as "January 12" does not name the 12th of another month. loose: where a weekday or an hour
  * alone counts. With another full date in the text it may be of that day, so then only a sentence that speaks of the same thing
- * counts. soon: where "next week" does: not in a sentence that names another thing.
+ * counts, or one that stands below the older date and above the next other one. soon: where "next week" does: not in a sentence that names another thing.
  */
 function partsWithDays(text: string, said: string[], dates: string[], known: Set<string>): { bare: string; loose: string; soon: string; speaking: string } {
   const about = new Set(said.flatMap((x) => [...wordsOfThings(x, known)]));
@@ -838,8 +838,11 @@ function partsWithDays(text: string, said: string[], dates: string[], known: Set
   const bare = text.replace(/^\s*[^\n]*\n/, (line) => (/^[\s,.]*$/.test(line.replace(FULL_DATE, "")) ? "\n" : line)).replace(GREETS, " ").replace(/\b([ap])\.\s?m\b\.?/gi, "$1m").replace(new RegExp(`\\b(${SHORT_MONTHS.join("|")}|Sept|Mr|Mrs|Ms|Dr|St|Ave)\\.`, "g"), "$1").replace(FULL_DATE, (d) => (dates.includes(dateOf(d)) ? d : OTHER));
   const sentences = bare.split(/[.!?;\n]+(?=\s|$)|\n/).filter((s) => s.trim());
   const dated = bare.includes(OTHER);
+  // The day each sentence ends on, where it names one in full: an hour on a line below the older date is one of that day.
+  const last = sentences.map((s) => { const at = [...s.matchAll(FULL_DATE)].findLast((m) => dates.includes(dateOf(m[0])))?.index ?? -1; return at < 0 && !s.includes(OTHER) ? "" : at > s.lastIndexOf(OTHER) ? "same" : "other"; });
   const loose = !dated ? [bare] : sentences.flatMap((s, i) => {
     if (dates.some((d) => [...s.matchAll(FULL_DATE)].some((m) => dateOf(m[0]) === d))) return [s];
+    if (!s.includes(OTHER) && last.slice(0, i).findLast((x) => x) === "same") return [s];
     const before = sentences[i - 1] ?? OTHER;
     if (!s.includes(OTHER)) return speaks(s) || (!namesThing(s) && !before.includes(OTHER) && speaks(before)) ? [s] : [];
     return s.split(/,\s+|\s(?:and|but|while|then)\s/).filter((x) => !x.includes(OTHER) && speaks(x));

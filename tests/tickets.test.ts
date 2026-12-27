@@ -1181,3 +1181,17 @@ test("ed4-1: a value that did not change marks nothing, however often the older 
     ["The inspection is on Tuesday, January 5 at 9 AM and the tour on Thursday, January 7 at 9 AM.", "The inspection is on Tuesday, January 5 at 9 AM and the tour on Thursday, January 7 at 9 AM with Ann Pope.", "The inspection is on Tuesday, January 5 at 9 AM."],
   ]) assert.equal(markedWith(["decisions", before, now], text), 0, now);
 });
+
+test("re4-1: an hour on a line of its own below the older date is one of that day, up to the next full date", () => {
+  const C = "\n\nClosing\nFriday, January 29";
+  const hour = ["timeline", "The home inspection is on Tuesday, January 5 at 9 AM.", "The home inspection is on Tuesday, January 5 at 2 PM."] as const;
+  const house = ["timeline", "The open house is on Saturday, January 9 from 1 to 3 PM.", "The open house is on Saturday, January 9 from 2 to 4 PM."] as const;
+  for (const text of [
+    `Home inspection\nTuesday, January 5\n9:00 AM${C}`, `Home inspection\nTuesday, January 5\n9:00 AM`, `Home inspection\nDate: Tuesday, January 5\nTime: 9:00 AM${C}`, `Home inspection: Tuesday, January 5\n9:00 AM${C}`, `Home inspection\nTuesday, January 5, 9:00 AM${C}`,
+    `Home inspection\nWhen: Tuesday, January 5\nWhere: 14 Elm Court\nTime: 9 AM${C}`, `Closing\nFriday, January 29\n\nHome inspection\nTuesday, January 5\n9:00 AM`,
+    "The home inspection is on Tuesday, January 5. Dale starts at 9 AM and needs three hours. The closing is on Friday, January 29.",
+  ]) assert.equal(markedWith(hour, text), 1, text);
+  for (const text of [`Open house\nSaturday, January 9\n1 PM to 3 PM${C}`, `Open house: Saturday, January 9, 1 to 3 PM${C}`]) assert.equal(markedWith(house, text), 1, text);
+  // No hour, the new hour, or the hour of the next day in the text.
+  for (const text of [`Home inspection\nTuesday, January 5${C}`, `Home inspection\nTuesday, January 5\n2:00 PM${C}`, `Home inspection\nTuesday, January 5${C}\n9:00 AM`, `${C.trim()}\n9:00 AM\n\nHome inspection\nTuesday, January 5\n2:00 PM`, "The home inspection is on Tuesday, January 5, and the closing is on Friday, January 29. Please bring your license at 9 AM."]) assert.equal(markedWith(hour, text), 0, text);
+});
