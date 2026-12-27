@@ -64,8 +64,8 @@ export async function readOnNotes(ids: string[], fail: (error: unknown) => Error
   return onNotes(await everyOf<NoteRow>(ids, (part) => db().from("audit_log").select("object_id,action,detail,at").in("action", [ASK, SETTLED, "fact.answer", "fact.answer_undo"]).in("object_id", part).order("at").order("id"), fail));
 }
 
-/** The note asks something itself: it ends in its question, or begins with it and says more behind it. "I noted this about ..." is a statement, whatever it quotes. */
-const isQuestion = (note: string): boolean => /\?"?$/.test(note) || (!/^I noted this about |^About [^:]+: you said /.test(note) && /^(?:[^.!?]|\.(?=\d))*\?"?\s/.test(note.replace(/^(?:A question|An open question|Still open) about [^:]+: /, "")));
+/** The note asks something itself: it ends in its question, or begins with it and says more behind it. "I noted this about ..." is a statement, whatever it quotes, and so is one that quotes a question: 'Tom asked "how much?" and Megan said 15.' */
+const isQuestion = (note: string): boolean => /\?"?$/.test(note) || (!/^I noted this about |^About [^:]+: you said /.test(note) && /^(?:"(?:[^.!?"]|\.(?=\d))*\?"|(?:[^.!?]|\.(?=\d))*\?)\s+(?!\p{Ll})/u.test(note.replace(/^(?:A question|An open question|Still open) about [^:]+: /, "")));
 
 const asked = (line: string) => (/[.?!]$/.test(line) ? line : `${line}?`);
 

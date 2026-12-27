@@ -134,6 +134,10 @@ test("va3-F5: a question of the VA that names the client goes alone in place of 
   assert.equal(put(MORE, "Is it 10 or 15?"), `${MORE} Is it 10 or 15?`);
   // A question behind a statement is not what the note asks, and one in the words of a statement is none.
   assert.equal(put('Megan asked "how much?" and Tom said 15.', OWN, false), `I noted this about Megan and Tom Price: "Megan asked 'how much?' and Tom said 15." ${OWN}`);
+  // Where nothing stands in front of it, a statement that quotes a question is still none, and a question that quotes a word is still one.
+  for (const said of ['Megan and Tom asked "how much?" and Megan said 15.', 'Megan and Tom asked "how much?" Megan said 15.']) assert.equal(askWith(said, OWN, true), `${said} ${OWN}`);
+  assert.equal(askWith('Does "as is" mean that Megan and Tom are firm? Nobody said.', OWN, true), OWN);
+  assert.equal(askWith('"How much will Megan and Tom put down?" Nobody said.', OWN, true), OWN);
   assert.equal(put("The amount is open. Will Tom decide? He was not sure.", OWN), `Still open about Megan and Tom Price: The amount is open. Will Tom decide? He was not sure. ${OWN}`);
   // Without the note in front nobody knows whose money it is.
   assert.equal(put(NOTE, "Is it 10 or 15?"), `${NOTE} Is it 10 or 15?`);
