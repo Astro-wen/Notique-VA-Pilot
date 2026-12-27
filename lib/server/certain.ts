@@ -714,6 +714,8 @@ export function herName(text: string, first: string | null | undefined, around =
   const does = "(?:send|review|share|use|pick|choose|decide|text|email|call|pass|forward|give|show|recommend|quote|answer|talk|ask|meet|fill|supply|tell|make\\s+(?:the|those|these|that)\\s+(?:phone\\s+)?calls?|(?<=\\bso\\s+(?:that\\s+)?the\\s+agent\\s+can\\s+)confirm\\s+(?:them|it|these|those))";
   const she = new RegExp(`(?<!\\b(?:whether|if|ask|asks|asking|confirms?|that|when|which|whom|who|where)\\s)\\b([Tt])he agent(?=\\s+(?:(?:can|could|may|will|wants?\\s+to|needs?\\s+to|has\\s+to|(?<=\\b(?:for|[Rr]eminds?|wants?|needs?)\\s+[Tt]he agent\\s+)to)\\s+(?:then\\s+|also\\s+)?${does}\\b|knows\\b))`, "g");
   return text
+    // "Confirm that the agent still plans to send the net sheet". Not beside somebody else by name.
+    .replace(/(?<=\b[Tt]hat )the agent(?=\s+(?:still\s+)?plans\s+to\s+(?:send|share|email|text|prepare|draft|write|give)\b)/g, (all, at: number) => (/\p{Lu}\p{Ll}+\s+\p{Lu}\p{Ll}+|\b[Aa]sks?\s+\p{Lu}/u.test(text.slice(0, at)) ? all : first))
     // "Card wording, which the agent must approve". Not a showing or an offer, which a listing agent approves, and not beside somebody else by name.
     .replace(/\b[Tt]he agent(?=\s+(?:must|has\s+to|needs\s+to|should)\s+(?:first\s+)?approve\b([^.!?;\n]*))/g, (all, behind: string, at: number) =>
       new RegExp(ABOUT_A_HOME, "i").test(`${text.slice(0, at).split(/[.!?;\n]/).at(-1)} ${behind}`) || /\p{Lu}\p{Ll}+\s+\p{Lu}\p{Ll}+|\b[Aa]sks?\s+\p{Lu}/u.test(text.slice(0, at)) ? all : first)

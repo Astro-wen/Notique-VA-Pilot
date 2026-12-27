@@ -13,8 +13,12 @@ const NOTES = "(?:unverified|unchecked)\\s+(?:AI\\s+)?notes?";
 const WHY = new RegExp(`,?\\s+(?:since|because|as(?=\\s+(?:it|this|that|they|these|the|both)\\b))\\s+[^.;,\\d]{0,80}?(?:\\bunverified|\\b(?:not|none)\\b[^.;,\\d]{0,40}\\bverified(?:\\s+yet)?|\\b${NOTES})(?=[.;,]|$)`, "gi");
 const ASIDE = new RegExp(`\\s*\\((?:${UNSURE}(?:\\s+(?:question|notes?))?|unverified,\\s+from\\s+[^()]*)\\)`, "gi");
 const ASIDE_END = new RegExp(`[;,]\\s+${UNSURE}(?=\\))`, "gi");
-const WHICH = new RegExp(`,\\s+which\\s+(?:is|are)\\s+${UNSURE}(?:\\s+and\\s+came\\s+from\\s+${NOTES})?(?:,(?=\\s)|(?=[.;]|$))`, "gi");
+const WHICH = new RegExp(`,\\s+which\\s+(?:(?:is|are)\\s+${UNSURE}|(?:has|have)\\s+not\\s+(?:yet\\s+)?been\\s+verified(?:\\s+yet)?)(?:\\s+and\\s+came\\s+from\\s+${NOTES})?(?:,(?=\\s)|(?=[.;]|$))`, "gi");
 const ONLY_THAT = new RegExp(`[.;]\\s+(?:(?:This|It|They|Both|These|All)(?:\\s+(?:fact|plan|detail|date))?\\s+(?:(?:is|are)\\s+(?:${UNSURE}|an\\s+unverified\\s+next\\s+step)|(?:comes?|came)\\s+from\\s+(?:an\\s+)?${NOTES})|The\\s+(?:facts|notes|profile)\\s+(?:lists?|marks?)\\s+(?:it|them|this(?:\\s+\\p{Ll}+)?)\\s+(?:as\\s+)?unverified)(?=[.]|$)`, "giu");
+/** "The profile marks it unverified, though Tom reportedly confirmed it." */
+const MARKED = /[.;]\s+The\s+(?:facts|notes?|profile)\s+(?:lists?|marks?)\s+(?:it|them|this)\s+(?:as\s+)?unverified,\s+(?:(?:even\s+)?though|although|but)\s+[^.;]*\bconfirmed\s+(?:it|them|this)(?=[.]|$)/gi;
+/** "The unverified search details". A review or a source on the web is unverified by itself. */
+const THE_UNVERIFIED = /\b(the)\s+unverified\s+(?=\p{Ll})(?!(?:and|or|but)\b|(?:\p{L}+\s+)?(?:reviews?|sources?|listings?|claims?|contractors?|licen[cs]es?)\b)/giu;
 const NEEDS = new RegExp(`\\s+(?:is|are)\\s+${UNSURE}\\s+and(?=\\s+needs?\\s)`, "gi");
 const IS_UNSURE = new RegExp(`\\b(is|are)\\s+${UNSURE}(?:\\s+in\\s+the\\s+(?:client['’]s\\s+)?notes)?`, "gi");
 
@@ -29,12 +33,14 @@ export function toConfirm(line: string): string {
     .replace(ASIDE_END, "")
     .replace(WHICH, "")
     .replace(ONLY_THAT, "")
+    .replace(MARKED, "")
     .replace(NEEDS, "")
     // "The verified note says", "An unverified note says". "A verified source" and "verified features" are the VA's own work.
     .replace(/\b(the)\s+(?:un)?verified\s+facts\b/gi, "$1 notes")
     .replace(/\b(the|an?)\s+(?:un)?verified\s+(?=(?:AI\s+)?(?:notes?|records?|entry)\b)(\p{L})/giu, (_, the: string, next: string) => `${/^the$/i.test(the) ? the : `${the[0]}${/[aeiou]/i.test(next) ? "n" : ""}`} ${next}`)
     .replace(/(^|[.]\s+)Unverified\s+notes\b/g, "$1Notes")
     .replace(/\bunverified\s+(?=notes\b)/g, "")
+    .replace(THE_UNVERIFIED, "$1 ")
     .replace(IS_UNSURE, "$1 still to check")
     // No screen shows the VA such a file.
     .replace(/\s+against\s+the\s+(?:client(?:['’]s)?\s+)?file(?=[.,;]|\s+before\b|$)/gi, "")

@@ -149,6 +149,11 @@ test("ec-1 ec-3: a line says what to check, and not that its notes were unverifi
     ["The lease end date is marked unverified in the client's notes; confirm it.", "The lease end date is still to check; confirm it."],
     ["The April target is unverified and needs confirming.", "The April target needs confirming."],
     ["The fenced yard need is unverified. Check it against the client's file before this goes out.", "The fenced yard need is still to check. Check it before this goes out."],
+    // rd-4, ec2-3
+    ["Confirm the $640,000 budget, which has not been verified.", "Confirm the $640,000 budget."],
+    ["Confirm the dues, which have not yet been verified, before it goes out.", "Confirm the dues before it goes out."],
+    ["Check the unverified search details (three bedrooms, Pasadena) against Beverly's records before the email goes out.", "Check the search details (three bedrooms, Pasadena) against Beverly's records before the email goes out."],
+    ["Confirm the photo time with the photographer before sending. The profile marks it unverified, though Tom reportedly confirmed it.", "Confirm the photo time with the photographer before sending."],
   ]) assert.equal(toConfirm(line), want);
   // What the VA looks up is verified there, and a reason that says something stays.
   for (const line of [
@@ -158,6 +163,9 @@ test("ec-1 ec-3: a line says what to check, and not that its notes were unverifi
     "Confirm the price, since the survey was verified by the county.",
     "Check the dues against the file number on the letter.",
     "This is unverified by the county.",
+    "Confirm the lot size, which has not been verified by the county.",
+    "Leave out the unverified reviews of each mover.",
+    "The profile marks it unverified, though Tom confirmed it.",
     "Unverified",
   ]) assert.equal(toConfirm(line), line);
   assert.equal(toConfirm("Confirm the earnest money, since the $9,500 is unverified."), "Confirm the earnest money, since the $9,500 is still to check.");
