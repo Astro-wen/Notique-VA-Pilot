@@ -25,12 +25,12 @@ interface Row {
  * The days that come up for a User, today and the next seven in her time zone, the soonest first. A note counts by the
  * rules of the VA's Coming up (daysUp). Hers also has the notes nobody has checked yet and the ones the VA asks her about, and says so,
  * and one she corrected or answered with her own words, until the assistant has settled it.
- * settled: the notes a conversation that waits for its check has settled, which her page does not show any more.
+ * settled: the notes that conversations waiting for their check have settled, each with those conversations. Her page does not show them any more.
  */
 export async function comingUp(
   user: { id: string; timezone: string },
   projectIds: string[],
-  settled: Set<string>,
+  settled: Map<string, string[]>,
   now: Date,
   { replaced, daysOn, promisesNow, fail }: { replaced: Replaced; promisesNow: PromisesNow; /** The day somebody set on these tickets, by ticket. */ daysOn: (tasks: string[]) => Promise<Map<string, string | null>>; fail: (error: unknown) => Error },
 ): Promise<(ComingUp & { project_id: string })[]> {
@@ -55,11 +55,14 @@ export async function comingUp(
   const idea = (r: Row) => r.tasks?.find((t) => t.status === "suggested")?.id ?? "";
   // A question nobody has checked may be one that nobody asked. The one it replaces stands until the VA has, as on the client's page.
   const guessed = (n: Pick<Row, "section" | "verified_by" | "events" | "said_at">) => n.section === "questions" && !n.said_at && n.verified_by !== user.id && (Array.isArray(n.events) ? n.events[0] : n.events)?.status !== "submitted";
-  const asked = rows.filter((r) => r.section === "questions").map((r) => r.id);
-  const later = await everyOf<Pick<Row, "section" | "verified_by" | "events"> & { id: string; supersedes_id: string }>(asked, (part) => db().from("facts").select("id,supersedes_id,section,verified_by,events!inner(status)").in("supersedes_id", part).neq("verdict", "declined").order("id"), fail);
+  // It stands whatever it is: also a day that only such a question puts in doubt.
+  const ids = rows.map((r) => r.id);
+  const later = await everyOf<Pick<Row, "section" | "verified_by" | "events"> & { id: string; event_id: string; supersedes_id: string }>(ids, (part) => db().from("facts").select("id,event_id,supersedes_id,section,verified_by,events!inner(status)").in("supersedes_id", part).neq("verdict", "declined").order("id"), fail);
   // Once that one is answered itself, nothing waits for it any more.
   const over = await replaced(later.map((n) => n.id));
-  const stands = new Set(asked.filter((id) => later.some((n) => n.supersedes_id === id) && later.every((n) => n.supersedes_id !== id || (guessed(n) && !over.has(n.id) && !settled.has(n.id)))));
+  // The read calls what such a question replaces settled as well. Another conversation that settled it did.
+  const settledElse = (id: string) => (settled.get(id) ?? []).some((e) => !later.some((n) => n.supersedes_id === id && n.event_id === e));
+  const stands = new Set(ids.filter((id) => later.some((n) => n.supersedes_id === id) && !settledElse(id) && later.every((n) => n.supersedes_id !== id || (guessed(n) && !over.has(n.id) && !settled.has(n.id)))));
   const [old, days, said] = await Promise.all([replaced(rows.map((r) => r.id)), daysOn(rows.map(idea).filter(Boolean)), promisesNow(rows)]);
   const notes = rows.flatMap((r) => {
     const heard = Array.isArray(r.events) ? r.events[0] : r.events;

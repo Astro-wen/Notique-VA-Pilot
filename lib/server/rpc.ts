@@ -2182,7 +2182,8 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   ]);
   const tasks = forHer ? await asWaiting(stored, unread) : stored;
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
-  const settled = new Set<string>(events.filter((e) => ["ready", "in_review"].includes(e.status)).flatMap((e) => e.settles ?? []));
+  const settled = new Map<string, string[]>();
+  for (const e of events.filter((x) => ["ready", "in_review"].includes(x.status))) for (const id of e.settles ?? []) settled.set(id, [...(settled.get(id) ?? []), e.id]);
   const [promised, doubts, hers, after, coming, passed] = await Promise.all([
     ticketDays(tasks.filter((t) => OPEN_WORK.includes(t.status))),
     doubtsOn(going.map((t) => t.id), forHer),
@@ -2221,7 +2222,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   });
 }
 
-async function comingFor(agentId: string, projectIds: string[], settled: Set<string>) {
+async function comingFor(agentId: string, projectIds: string[], settled: Map<string, string[]>) {
   if (projectIds.length === 0) return [];
   const { timezone } = q(await db().from("profiles").select("timezone").eq("id", agentId).single()) as { timezone: string };
   return comingUp({ id: agentId, timezone }, projectIds, settled, new Date(), { replaced: replacedNotes, daysOn: (ids) => daysSet(ids, unread), promisesNow, fail: unread });

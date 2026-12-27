@@ -6050,6 +6050,36 @@ stillDay("rf-4: a question nobody has checked is not on home by its day, and the
   assert.deepEqual(await coming(), [["2026-12-29", "The painter comes on Tuesday, December 29."], ["2026-12-31", ASKS_AGAIN.statement]]);
 });
 
+stillDay("rf3-2: a checked day stays on home while only an unchecked question puts it in doubt, as on the client's page", async () => {
+  const closing: Row = { section: "timeline", tag: "Milestone", statement: "The closing is on Wednesday, December 30.", follow_up_date: "2026-12-30" };
+  const keys: Row = { ...HER_WORD, tag: "Client", subject: "Connie", statement: "Connie will sign the disclosure on Tuesday, December 29.", follow_up_date: "2026-12-29" };
+  const coming = async () => (await herCard()).coming.map((c: Row) => c.text);
+  const page = async () => (await user("getProject", { project_id: PROJECT })).facts.map((f: Row) => f.statement);
+  const first = await add(user, "First call", "text_upload", [closing, keys]);
+  await submit(first);
+  const [old, signs] = [closing, keys].map((n) => tables.facts.find((f) => f.statement === n.statement) as Row);
+  const both = [keys.statement, closing.statement];
+  assert.deepEqual(await coming(), both);
+  const doubt = (statement: string, of: Row): Row => ({ section: "questions", tag: "Open", statement, supersedes_id: of.id, change_type: "changed" });
+  const second = await add(user, "Second call", "text_upload", [doubt("Does the closing move to Thursday, December 31?", old), doubt("Does Connie sign on another day?", signs)], [old.id, signs.id]);
+  assert.deepEqual([await coming(), (await page()).sort()], [both, [closing.statement, keys.statement].sort()]);
+  // Another conversation, not checked either, says that the closing is done.
+  const third = await add(user, "Third call", "text_upload", []);
+  (tables.events.find((e) => e.id === third) as Row).settles = [old.id];
+  assert.deepEqual([await coming(), await page()], [[keys.statement], [keys.statement]]);
+  tables.events.splice(tables.events.findIndex((e) => e.id === third), 1);
+  // A note that is no question takes its place at once, as before.
+  const fourth = await add(user, "Fourth call", "text_upload", [{ ...closing, statement: "The closing is on Friday, January 1.", follow_up_date: "2027-01-01", supersedes_id: factOf(second).id, change_type: "changed" }]);
+  assert.deepEqual(await coming(), [keys.statement, "The closing is on Friday, January 1."]);
+  tables.events.splice(tables.events.findIndex((e) => e.id === fourth), 1);
+  tables.facts.splice(tables.facts.findIndex((f) => f.event_id === fourth), 1);
+  // Thrown out, the question changes nothing. Checked, it takes the place of the day.
+  await va("setVerdict", { fact_id: factOf(second).id, verdict: "declined" });
+  assert.deepEqual(await coming(), both);
+  await submit(second);
+  assert.deepEqual(await coming(), []);
+});
+
 stillDay("re-6: a day set by hand back to the one in the words is right again everywhere, and only a newer note takes it", async () => {
   const [A, B, C] = ["Tuesday, January 5 at 9 AM", "Friday, January 8 at 2 PM", "Saturday, January 9 at 1 PM"];
   const thing: Row = { section: "timeline", tag: "Milestone", statement: `The home inspection is on ${A}.` };
