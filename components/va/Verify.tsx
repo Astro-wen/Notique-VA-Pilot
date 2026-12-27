@@ -291,7 +291,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // The window that shows what the bulk button approves, and when it opened.
   const [listing, setListing] = useState(false);
   const listedAt = useRef(0);
-  const bulkRun = useRef<Promise<boolean>>(Promise.resolve(true));
+  // Gives the notes that were approved.
+  const bulkRun = useRef<Promise<string[]>>(Promise.resolve([]));
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [showKeys, setShowKeys] = useState(false);
@@ -1237,21 +1238,22 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     bulkRun.current = Promise.all(ids.map((id) => saving.current[id]))
       // Each of the counted notes is approved by itself. Those left out are not touched.
       .then(() => Promise.allSettled(ids.map((id) => rpc<Fact>("setVerdict", { fact_id: id, verdict: "approved", from: "pending", ...seen.current[id] }))))
-      .then(
-        async (all) => {
-          const failed = all.flatMap((r) => (r.status === "rejected" ? [r.reason as Error & { status?: number }] : []));
-          if (failed.length === all.length) throw failed[0];
-          // Another window decided some of them first: show what is true now.
-          if (failed.length) await load();
-          return true;
-        },
-        async (err: Error) => {
-          setBulk(null);
-          say("bulk", err.message);
-          await load();
-          return false;
-        },
-      );
+      .then(async (all) => {
+        const failed = ids.filter((_, i) => all[i].status === "rejected");
+        if (!failed.length) return ids;
+        const reasons = all.flatMap((r) => (r.status === "rejected" ? [r.reason as Error & { status?: number }] : []));
+        // One whose answer was lost may be approved all the same.
+        const unheard = failed.filter((_, i) => reasons[i].status === 0);
+        for (const id of unheard) lost.current[id] = [...(lost.current[id] ?? []), "approved"];
+        // Those that failed are open again, also when nothing can be read now.
+        setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (failed.includes(f.id) && f.verdict === "approved" ? { ...f, verdict: "pending" as Verdict } : f)) } : d));
+        // Another window may have decided some of them first: show what is true now.
+        const now = await load();
+        const done = ids.filter((id) => !failed.includes(id) || (unheard.includes(id) && now?.facts.some((f) => f.id === id && f.verdict === "approved" && f.verified_by === myId)));
+        setBulk((b) => (b?.ids === ids ? (done.length ? { ...b, ids: done } : null) : b));
+        if (!done.length) say("bulk", reasons[0].message);
+        return done;
+      });
   }
 
   async function undoBulk() {
@@ -1261,10 +1263,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     // The approval may still be on its way. It lands first, then it is taken back.
     const landed = await bulkRun.current;
     setBulk(null);
-    if (!landed || rows.length === 0) return;
-    setFocusId(rows[0].id);
+    const back = rows.filter((f) => landed.includes(f.id));
+    if (back.length === 0) return;
+    setFocusId(back[0].id);
     // Each note goes back the same way as with its own Undo button.
-    for (const f of rows) takeBack(f);
+    for (const f of back) takeBack(f);
   }
 
   async function doEscalate() {
