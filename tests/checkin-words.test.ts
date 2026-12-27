@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
+import { asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, nothingOpen, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
 import { askAboutNote, askedFrom, hereToday, questionToUser, reachedAt, waitFromQuestion, saysWho } from "@/lib/server/checkin";
 import { askWith } from "@/lib/server/questions";
 import type { CheckinItem } from "@/lib/types";
@@ -90,6 +90,18 @@ test("hv2-2: a question that was answered during the call is still what the word
   // Nobody answered: it is asked once, and nothing is asked that was not picked.
   assert.deepEqual(ids(asksIn(said, [SHED], took)), [SHED.id]);
   assert.deepEqual(ids(asksIn(said, [SHED], null)), [SHED.id]);
+});
+
+test("hv3-2: held words whose question has left the list are said to be settled, and words of the VA are not judged", () => {
+  const said = compose([SHED], "Morgan", "Patrick");
+  const over = (message: string, asked: CheckinItem[], live: CheckinItem[]) => nothingOpen(message, asked, live, "Morgan", "Patrick");
+  assert.equal(over(said, [SHED], [HOA]), true);
+  assert.equal(over(compose([SHED, RATE], "Morgan", "Patrick"), [SHED, RATE], [HOA]), true);
+  // Still open, one of two still open, words of the VA, an empty box.
+  assert.equal(over(said, [SHED], [SHED]), false);
+  assert.equal(over(compose([SHED, RATE], "Morgan", "Patrick"), [SHED, RATE], [RATE]), false);
+  assert.equal(over(`${said} Thanks`, [SHED], [HOA]), false);
+  assert.equal(over("", [], [HOA]), false);
 });
 
 test("rc3-1: said to be a call right after its answer was written down, the message is the one that was asked", () => {

@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
-import { MOST_ASKED, asksIn, compose, heardOn, heardWith, keyOf, toAsk, withLine, withoutLine, type Heard, type TookUp } from "./checkinWords";
+import { MOST_ASKED, asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, nothingOpen, toAsk, withLine, withoutLine, type Heard, type TookUp } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
@@ -195,9 +195,10 @@ export function Checkin({ nav }: { nav: VaNav }) {
   function choose(item: CheckinItem, into: boolean) {
     heard.current = null;
     const key = keyOf(item);
-    const next = into ? [...picked, item] : picked.filter((it) => keyOf(it) !== key);
+    // Nothing that was wiped from the box comes back with it.
+    const next = into ? [...(message.trim() ? picked : []), item] : picked.filter((it) => keyOf(it) !== key);
     // Words the VA has not changed are put together anew, also while they are held.
-    const own = touched && message.trim() && message !== compose(picked, first, mine);
+    const own = touched && message.trim() && message !== compose(asked(), first, mine);
     const held = (how !== null || (touched && message.trim())) && next.length ? compose(next, first, mine) : null;
     const text = own ? (into ? withLine(message, item, picked) : withoutLine(message, item)) : held;
     // What was answered meanwhile and still stands in the words is asked with the rest.
@@ -313,6 +314,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
   };
 
   const titles = [`Needs ${first}'s answer`, `Waiting for ${first} to decide`, "Delivered, no answer yet", "Still open"];
+  // The User has answered what the held words ask, or it was settled another way.
+  const over = touched && nothingOpen(message, asked(), live, first, mine);
   const canSend = data.reach.email || data.reach.sms;
 
   // What came back since. Nobody has to be asked about it again.
@@ -399,7 +402,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   <Card className="divide-y divide-line overflow-hidden">
                     {(all ? rows : rows.slice(0, FIRST)).map((item) => {
                       const key = keyOf(item);
-                      const inMessage = pickedKeys.includes(key);
+                      const inMessage = !!message.trim() && pickedKeys.includes(key);
                       const openClient = () => nav.go("project", { id: item.project_id, tab: item.task_id ? "tickets" : "profile", from: "checkin", task: item.task_id ?? undefined });
                       return (
                         <AnswerRow key={key} answered={answered} row={item} receiptClassName="px-4">
@@ -482,6 +485,14 @@ export function Checkin({ nav }: { nav: VaNav }) {
             <div ref={area}>
               <SectionTitle>Message to {first}</SectionTitle>
               <Textarea className="mt-2" rows={4} aria-label={`Message to ${first}`} value={message} onChange={(e) => edit(e.target.value)} />
+              {over && !busy ? (
+                <p className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink-2" role="status">
+                  {asked().length === 1 ? "This question is no longer open." : "These questions are no longer open."}
+                  <button className="btn font-medium text-accent hover:underline pointer-coarse:min-h-11" onClick={() => moveOn(nav.agent.id)}>
+                    {firstToAsk(live).length ? "Next question" : "Clear message"}
+                  </button>
+                </p>
+              ) : null}
             </div>
 
             {canSend ? (

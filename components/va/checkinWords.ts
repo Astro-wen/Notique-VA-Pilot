@@ -110,6 +110,10 @@ export function withoutLine(text: string, item: CheckinItem): string {
   return numbered(lines).lines.join("\n");
 }
 
+/** Whether everything that the ready words ask has left the list: they were answered, or settled another way. Words the VA wrote themselves are not judged. */
+export const nothingOpen = (message: string, asked: CheckinItem[], live: CheckinItem[], userFirst: string, mine: string): boolean =>
+  asked.length > 0 && message === compose(asked, userFirst, mine) && !asked.some((it) => live.some((l) => keyOf(l) === keyOf(it)));
+
 /** What the message asked when the VA wrote down the answer to it, and when that was. */
 export interface Heard {
   items: CheckinItem[];
