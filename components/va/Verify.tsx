@@ -1969,8 +1969,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                   ) : null}
                                 </>
                               ) : null}
-                              {more && problems[f.id] === NO_DATE ? null : problem}
                               <div className="flex flex-wrap items-center gap-2 bg-white lg:sticky lg:-bottom-3 lg:-mb-3.5 lg:pb-3.5 lg:pt-2">
+                                {/* It stands with the buttons, which stay in view when the form is taller than the list. */}
+                                {!problem || (more && problems[f.id] === NO_DATE) ? null : <div className="w-full">{problem}</div>}
                                 {more ? null : (
                                   <Button
                                     size="sm"
