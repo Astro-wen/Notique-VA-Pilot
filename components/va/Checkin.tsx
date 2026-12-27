@@ -196,10 +196,12 @@ export function Checkin({ nav }: { nav: VaNav }) {
   function choose(item: CheckinItem, into: boolean) {
     heard.current = null;
     const key = keyOf(item);
-    // Nothing that was wiped from the box comes back with it.
-    const next = into ? [...(message.trim() ? picked : []), item] : picked.filter((it) => keyOf(it) !== key);
     // Words the VA has not changed are put together anew, also while they are held.
     const own = touched && message.trim() && message !== compose(asked(), first, mine);
+    // On a call, what was asked before stays asked, also once it is answered. In a message still to be sent it falls out.
+    const before = (how === "call" && touched && !own ? asked() : picked).filter((it) => keyOf(it) !== key);
+    // Nothing that was wiped from the box comes back with it.
+    const next = into ? [...(message.trim() ? before : []), item] : before;
     const held = (how !== null || (touched && message.trim())) && next.length ? compose(next, first, mine) : null;
     const text = own ? (into ? withLine(message, item, picked) : withoutLine(message, item)) : held;
     // What was answered meanwhile and still stands in the words is asked with the rest.
