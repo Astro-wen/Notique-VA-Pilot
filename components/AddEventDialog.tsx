@@ -238,9 +238,10 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  const waiting = () => (user && !again ? adoptDraft(slot, scope, marksOf(me?.profile.id ?? "").map(wordsUnder)) : readDraft(slot, scope));
   /** Words left unsent come back. */
   function restore() {
-    const draft = user && !again ? adoptDraft(slot, scope, marksOf(me?.profile.id ?? "").map(wordsUnder)) : readDraft(slot, scope);
+    const draft = waiting();
     hasDraft.current = !!draft;
     if (draft) {
       // Kept from when it stood under a kind that does not show the words.
@@ -940,7 +941,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           <Button
             onClick={() => {
               // The page behind hears about everything when the dialog closes; here the form only starts again.
-              reset(true);
+              // Words that wait have their own client, or none yet.
+              reset(!waiting());
               restore();
             }}
           >
