@@ -1,8 +1,9 @@
 /* What the summary of a conversation says that its notes do not. Nothing is stored and no model is asked. */
 import type { Fact } from "@/lib/types";
-import { ofAnotherPart, otherThing, thingOf } from "@/lib/server/movedPromise";
+import { namesIn, NO_NAME } from "@/lib/server/changes";
+import { anotherOne, ofAnotherPart, otherThing, thingOf } from "@/lib/server/movedPromise";
 import { addresses, dayForm, longDay, samePlace } from "@/lib/server/work";
-import { amountParts, correctedAway, namesGone, stillThere, whereNamed, type AmountPart, type CorrectedAway } from "./amounts";
+import { amountParts, correctedAway, namesGone, stillThere, whereNamed, withoutPlaces, type AmountPart, type CorrectedAway } from "./amounts";
 import { rewordedSince, saidDays } from "./figures";
 import { CALLS_ABOUT } from "./promises";
 import { thingsIn } from "./years";
@@ -57,6 +58,25 @@ function partAround(text: string, start: number, end: number): string {
   return `${front.slice(from ? from.index + from[0].length : 0)} ${behind.slice(0, behind.search(edge) < 0 ? undefined : behind.search(edge))}`;
 }
 
+/** Which one of several is meant: "the second showing". "First Bank" is a name. */
+const WHICH = [/\b(?:first|1st|initial)\b|^\s*First\s+(?=\p{Ll})/u, /\b(?:second|2nd)\b|^\s*Second\s+(?=\p{Ll})/u, /\b(?:third|3rd)\b/, /\b(?:other|another|neighbou?r(?:s|ing|['\u2019]s)?|comps?|comparables?|similar|nearby|next\s+door)\b/i, /\bcounter[- ]?offer/i, /\b(?:old|current|former)\s+(?:house|home|place|condo)\b/i, /\bnew\s+(?:house|home|place|condo)\b/i];
+/** What the bank approved is no budget, a counter is no offer, and what is left for the seller is no price. */
+const WHICH_AMOUNT = [...WHICH, /approv/i, /\bcounter/i, /\bnet(?:s|ted|ting)?\b/i];
+const differs = (a: string, b: string, which: RegExp[]) => which.some((w) => w.test(a) !== w.test(b));
+/** Said of any amount. What is left tells which one it is: the roof, the condo. */
+const OF_ANY_AMOUNT = new Set("list listed listing price priced asking budget ceiling floor maximum minimum lowest under below least most more than less approved approval preapproved offer offered offering counter countered cost costing total amount agreed ready willing spend afford paying pays going goes takes worth roughly nearly start starting buying selling sells sell both they their would only currently".split(" "));
+const tellsOf = (words: string) => thingsIn(withoutPlaces(words)).filter((w) => !OF_ANY_AMOUNT.has(w));
+/** Said of any day, and of any promise with one. */
+const OF_ANY_DAY = new Set("scheduled planned moved moving postponed pushed rescheduled booked confirmed confirm happens happening takes taking comes coming goes going starts begins held promised promises agreed plans available ready both either morning afternoon evening they their there would could should also gets give gives giving provide sends sending emails finish free".split(" "));
+const kindOfDay = (w: string) => (/^(?:photo|picture|shoot|session)/.test(w) ? "photo" : /^(?:inspect|apprais|clos|show|tour|sign)/.exec(w)?.[0] ?? w);
+const dayTellsOf = (words: string) => thingsIn(withoutPlaces(words)).filter((w) => !OF_ANY_DAY.has(w)).map(kindOfDay);
+const namesOf = (words: string) => namesIn(withoutPlaces(words)).flatMap((n) => n.split(/\s+/)).filter((n) => !NO_NAME.has(n));
+/** Whose it is: "Dana's budget", "Marcus has a budget". */
+const whose = (words: string) => [...words.matchAll(/(\p{Lu}[\p{L}-]+)(?=['\u2019]s\b|\s+has\b)/gu)].map((m) => m[1]);
+/** Both lists say something, and nothing the same. */
+const noneShared = (a: string[], b: string[]) => a.length > 0 && b.length > 0 && !a.some((w) => b.includes(w));
+const lacks = (a: string[], b: string[]) => a.some((w) => !b.includes(w));
+
 /** In front of an amount or a day that the text itself calls the older one: "moved from January 5". */
 const WAS_BEFORE = /\b(?:from|instead of|not|off|was|were)\s+$/i;
 
@@ -84,8 +104,8 @@ function forTwo(front: string, before: string): boolean {
 /** "After the inspection Colleen will send the net sheet on": the inspection only says when. */
 const onlyWhen = (front: string, word: string) => new RegExp(`\\b(?:after|before|following|once)\\s+(?:\\p{L}+\\s+){0,3}?${word}(?!\\p{L})`, "iu").test(front);
 
-/** shared: the day is said once for this thing and for another one. */
-type Place = { start: number; end: number; about: "same" | "other" | "unsure" | "shared" };
+/** shared: it is said once for this thing and for another one. apart: it is most likely of another one of the same kind. sure: nothing around it speaks against the same. */
+type Place = { start: number; end: number; about: "same" | "other" | "unsure" | "shared" | "apart"; sure: boolean };
 /** Where a text says what a correction took out of a sentence, and whether it says it of the same thing there. */
 function placesOf(text: string, before: string, c: CorrectedAway, read: string): Place[] {
   const by = (sentence: string, at: number) => /\b(?:by|due|until|no later than)\s+(?:on\s+)?$/i.test(sentence.slice(0, at));
@@ -98,26 +118,48 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
       const thing = (words: string) => thingOf(closing(words), c.was as string, read);
       const [mine, theirs] = [thing(before), thing(text)];
       if (!mine?.word || !theirs?.word) return "unsure";
+      const part = partAround(text, p.start, p.end);
       // Of a sentence with several parts the one the day stands in says whose it is: "After the inspection, Colleen will send the net sheet on".
       const from = [...text.slice(0, p.start).matchAll(/[,;]\s|\b(?:and|but|while)\s/g)].at(-1);
       const near = from && thing(text.slice(from.index + from[0].length));
       // As in the notes: who inspects the roof, and a call about the inspection, keep their day when the inspection moves.
-      if (ofAnotherPart(partAround(text, p.start, p.end), before) || (CALLS_ABOUT.test(text.slice(0, p.start)) && !CALLS_ABOUT.test(before.slice(0, own?.start)))) return "other";
+      if (ofAnotherPart(part, before) || (CALLS_ABOUT.test(text.slice(0, p.start)) && !CALLS_ABOUT.test(before.slice(0, own?.start)))) return "other";
       if (!otherThing(mine, theirs) && forTwo(text.slice(0, p.start), before)) return "shared";
       if (otherThing(mine, theirs) || (near?.words.length && otherThing(mine, near))) return "other";
       if (mine.word !== theirs.word && onlyWhen(closing(text).slice(0, p.start), mine.word)) return "other";
-      if (own && by(before, own.start) === by(text, p.start)) return "same";
+      // "The home inspection is on" beside a septic inspection that moved, and "the inspections are on" beside one of them.
+      if (ofAnotherPart(before, part) || (own && differs(partAround(before, own.start, own.end), part, WHICH))) return "apart";
+      if (theirs.word === `${mine.word}s`) return "shared";
+      if (own && (by(before, own.start) === by(text, p.start) || (mine.word === "closing" && theirs.word === "closing"))) return "same";
       // "The condo inspection on" and "the condo net sheet by": one is due by a day, the other is on it, and only the condo is in both.
       return mine.word.replace(/s$/, "") === theirs.word.replace(/s$/, "") ? "unsure" : "other";
     }
     const [mine, theirs] = [own ? partAround(before, own.start, own.end) : "", partAround(text, p.start, p.end)];
     const [kinds, others] = [mine, theirs].map(kindsIn);
-    if (kinds.length && others.length) return kinds.some((k) => others.includes(k)) ? "same" : "other";
-    // Words that name no kind leave open what the amount is of. Without a word in common it is another one: "They have $60,000 saved" beside "They put $60,000 down".
-    return kinds.length || others.length || thingsIn(mine).some((w) => thingsIn(theirs).includes(w)) ? "unsure" : "other";
+    const [things, those] = [mine, theirs].map(tellsOf);
+    if (kinds.length && others.length ? !kinds.some((k) => others.includes(k)) : !kinds.length && !others.length && !thingsIn(mine).some((w) => thingsIn(theirs).includes(w))) return "other";
+    if (forTwo(text.slice(0, p.start), before)) return "shared";
+    if (differs(mine, theirs, WHICH_AMOUNT) || (lacks(things, those) && lacks(those, things)) || noneShared(whose(mine), whose(theirs))) return "apart";
+    // Words that name no kind say it only by the thing itself: "The roof repair costs".
+    return kinds.length || others.length ? (kinds.length && others.length ? "same" : "unsure") : things.length && !lacks(things, those) && !lacks(those, things) ? "same" : "unsure";
   };
-  return whereNamed(text, c).map((p) => ({ start: p.start, end: p.end, about: about(p) }));
+  /** In doubt it is not the same: another person, another hour, another kind of amount beside this one. */
+  const certain = (p: { start: number; end: number }) => {
+    const part = partAround(text, p.start, p.end);
+    // A word that both say is no name of somebody else, also where the sentence begins with it: "Listing photos are set for".
+    const said = part.replace(/^\s*\p{Lu}[\p{L}-]*/u, (w) => (c.said.toLowerCase().includes(w.trim().toLowerCase()) ? w.toLowerCase() : w));
+    const mine = own ? partAround(before, own.start, own.end) : "";
+    if (typeof c.was === "string") {
+      const [things, those] = [mine, part].map((x) => dayTellsOf(closing(x)));
+      return !(lacks(things, those) && lacks(those, things)) && !noneShared(whose(mine), whose(part)) && [said, closing(said)].some((x) => !anotherOne(x, thingOf(closing(text), c.was as string, read), undefined, before, c.said));
+    }
+    return !lacks(kindsIn(mine).map(String), kindsIn(part).map(String)) && !lacks(kindsIn(part).map(String), kindsIn(mine).map(String)) && !noneShared(namesOf(before), namesOf(part));
+  };
+  return whereNamed(text, c).map((p) => ({ start: p.start, end: p.end, about: about(p) })).map((p) => ({ ...p, sure: p.about === "same" && certain(p) }));
 }
+
+/** Whether words behind an amount take it from there: "and the bank has approved Dana for that amount". */
+const sameAmount = (text: string, p: Place) => /\b(?:that|the\s+same|this)\s+(?:amount|price|figure|number|much)\b/i.test(text.slice(p.end));
 
 /** Whether words of a text take their day from this place: "the appraisal is the same day". Behind another date they mean that one. */
 const sameDay = (text: string, p: Place) => /\bsame\s+day\s+as\b/i.test(text) || /\b(?:same\s+(?:day|date|morning|afternoon|evening)|that\s+(?:day|morning|afternoon|evening)|the\s+(?:next|following)\s+day|(?:the|a)\s+day\s+(?:before|after|earlier|later))\b/i.test(text.slice(p.end).split(new RegExp(`\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d`))[0]);
@@ -154,14 +196,16 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
         return [placesOf(summary, words, c, read).filter((p) => p.about === "same").map((p) => p.start)];
       });
       const ofAnother = (p: Place) => others.some((o) => o.includes(p.start));
-      // Nobody else in the conversation has it, so one sentence that does not say what it is of can only mean this one.
-      // Of an amount that stands twice only the kind is known: "The condo is listed at $500,000 and the cabin is listed at $500,000."
-      const twice = typeof c.was === "number" && named.filter((p) => p.about !== "other").length > 1;
-      const sure = (p: Place) => c.now !== null && !holdsNew && !twice && (p.about === "same" ? !ofAnother(p) : p.about === "unsure" && !others.length && named.length === 1);
+      // A note that stands and gives it to another thing: whose the place in the summary is cannot be known for certain.
+      const rival = notes.some((x) => x !== n && x.verdict !== "declined" && namesGone(x.statement, [c]) && !placesOf(x.statement, before, c, read).every((p) => p.sure));
+      const only = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start))).length === 1;
+      // A strike is drawn only where all of it is certain. In every other case the line stands.
+      const sure = (p: Place) => p.sure && c.now !== null && !holdsNew && only && !rival && !ofAnother(p) && !(typeof c.was === "string" ? sameDay : sameAmount)(summary, p);
       // What the summary itself calls the older one is right as it stands, and so is what it surely says of another note.
       const places = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start)) && !(p.about === "other" && ofAnother(p)));
       if (places.length ? !places.every(sure) : !named.length && (typeof c.was === "number" ? numbers(summary).some((x) => same((c.was as number) / 100, x)) : mayMean(summary, c.was, read))) older = true;
-      if (typeof c.was === "string" && places.some((p) => sure(p) && sameDay(summary, p))) older = true;
+      // "Be home on Monday" may mean the day that is struck in front of it.
+      if (typeof c.was === "string" && places.some((p) => sure(p) && mayMean(summary.slice(0, p.start) + " " + summary.slice(p.end), c.was as string, read))) older = true;
       for (const p of places.filter(sure)) if (!marks.some((m) => m.start < p.end && p.start < m.end)) marks.push({ start: p.start, end: p.end, now: c.now as string });
     }
   }

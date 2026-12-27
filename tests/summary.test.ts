@@ -176,8 +176,8 @@ test("hd2-1: two things that shared a day keep their own new one, or nothing is 
   assert.deepEqual(now(`After the inspection, Colleen will send the net sheet on ${J4}.`, inspection(J5)), LINE);
   // The other thing has no note of its own.
   assert.deepEqual(now(`Colleen will send the net sheet by ${J4}. The inspection is on ${J4}.`, fact(`Colleen will send the net sheet by ${J6}.`, `Colleen will send the net sheet by ${J4}.`)), LINE);
-  // Both went to the same new day, and a second note of the same thing changes nothing.
-  assert.deepEqual(now(`It is all on ${J4}.`, inspection(J5), sheet(J5)), [[`${J4} > ${J5}`], false]);
+  // R36: a sentence that names no thing is not certain. A second note of the same thing changes nothing.
+  assert.deepEqual(now(`It is all on ${J4}.`, inspection(J5), sheet(J5)), LINE);
   assert.deepEqual(now(`The condo inspection is on ${J4}.`, inspection(J5), fact(`Maeve will be home for the condo inspection on ${J4}.`)), [[`${J4} > ${J5}`], false]);
   // The same thing was given two days. Nobody can say which one is right.
   assert.deepEqual(now(`The condo inspection is on ${J4}.`, inspection(J5), inspection(J6)), LINE);
@@ -191,10 +191,10 @@ test("ra-2: the same amount of another thing in the summary stays", () => {
   assert.deepEqual(now("They have $60,000 saved and put $60,000 down.", fact("They put $50,000 down.", "They put $60,000 down."), fact("They have $60,000 saved.")), LINE);
   assert.deepEqual(now("The buyers put $10,000 in earnest money.", fact("The roof credit is $8,000.", "The roof credit is $10,000."), fact("The earnest money is $10,000."))[0], []);
   assert.deepEqual(now("27 Tanner Street is listed at $540,000. Walter will ask the bank for the letter.", fact("Walter will ask the bank for the letter for $520,000.", "Walter will ask the bank for the letter for $540,000."), fact("27 Tanner Street is listed at $540,000."))[0], []);
-  // Alone in the conversation, or by its own kind, it is struck as before.
+  // Alone in the conversation it is struck as before. R36: beside another note that stands with the same amount nothing is.
   assert.deepEqual(now("The roof repair costs $5,000.", fact(...ROOF)), [["$5,000 > $6,000"], false]);
   assert.deepEqual(now("They can spend up to $450K.", fact("Their top budget is $475,000.", "Their top budget is $450,000.")), [["$450K > $475,000"], false]);
-  assert.deepEqual(now("They will list at $540,000, and the bank approved $540,000.", fact("The list price is $560,000.", "The list price is $540,000."), fact("The bank approved them for $540,000.")), [["$540,000 > $560,000"], false]);
+  assert.deepEqual(now("They will list at $540,000, and the bank approved $540,000.", fact("The list price is $560,000.", "The list price is $540,000."), fact("The bank approved them for $540,000.")), LINE);
   // The amount is a part of a longer one.
   assert.deepEqual(now("The estate is worth $5,000,000. The roof repair costs $5,000.", fact(...ROOF)), [["$5,000 > $6,000"], false]);
 });
@@ -244,11 +244,59 @@ test("ra-2: two things with the same kind of amount are not both struck", () => 
   assert.deepEqual(now("The condo is listed at $500,000.", condo, fact("Margaret will email the $500,000 list price.")), [["$500,000 > $520,000"], false]);
 });
 
+test("ed3-2, ra3-2 (R36): an amount or a day of another thing is not struck, and the line stands", () => {
+  const all = (cases: [summary: string, before: string, was: string, is: string, other?: string][]) => {
+    for (const [summary, before, was, is, other] of cases) {
+      const others = other ? [fact(other)] : [];
+      const notes = [fact(before.replace(was, is), before), ...others];
+      assert.deepEqual(now(summary, ...notes), LINE, summary);
+      // The note that is right as it stands is not called older either.
+      for (const o of others) assert.equal(stillSays(o, notes, DAY), null, other);
+    }
+  };
+  const [A, B, P, Q] = ["$12,000", "$13,000", "$610,000", "$600,000"];
+  all([
+    ["Edith Lowe sells 9 Elm Court. A new roof costs $12,000, and Gerald will send the comps.", `The furnace costs ${A}.`, A, B],
+    [`A new roof costs ${A}.`, `The furnace costs ${A}.`, A, B, `A new roof costs ${A}.`],
+    [`It costs ${A}.`, `The furnace costs ${A}.`, A, B],
+    [`The roof and the furnace cost ${A}.`, `The furnace costs ${A}.`, A, B],
+    [`Ruth Kemp sells 14 Birch Lane and wants to net ${P}.`, `The list price is ${P}.`, P, Q],
+    [`Ruth Kemp sells 14 Birch Lane and wants to net ${P}.`, `The list price is ${P}.`, P, Q, `Ruth wants to net ${P}.`],
+    ["The bank approved them for $425,000, the top price, and they can put $40,000 down.", "Their top price is $425,000.", "$425,000", "$410,000", "The bank approved them for $425,000, the top price, though they asked for $445,000."],
+    [`They are approved for ${P}.`, `Their budget is up to ${P}.`, P, Q, `They are approved for ${P}.`],
+    [`Their top price is ${P}, and the bank approved them for that amount.`, `Their top price is ${P}.`, P, Q],
+    [`The seller countered at ${P}.`, `The buyers offered ${P}.`, P, Q, `The seller countered at ${P}.`],
+    [`The second offer is ${P}.`, `The first offer is ${P}.`, P, Q, `The second offer is ${P}.`],
+    [`The neighbor listed at ${P}.`, `The home will be listed at ${P}.`, P, Q, `The neighbor listed at ${P}.`],
+    [`The cabin is listed at ${P}.`, `The condo is listed at ${P}.`, P, Q],
+    [`Marcus has a budget of ${P}.`, `Dana's budget is ${P}.`, P, Q, `Marcus has a budget of ${P}.`],
+    [`The home inspection is on ${J4}.`, `The septic inspection is on ${J4}.`, J4, J6, `The home inspection is on ${J4}.`],
+    [`The home inspection is on ${J4}.`, `The roof inspection is on ${J4}.`, J4, J6],
+    [`The inspection is on ${J4}.`, `The septic inspection is on ${J4}.`, J4, J6, `The home inspection is on ${J4}.`],
+    [`The home and septic inspections are on ${J4}.`, `The septic inspection is on ${J4}.`, J4, J6, `The home inspection is on ${J4}.`],
+    [`The second showing is on ${J4}.`, `The first showing is on ${J4}.`, J4, J6, `The second showing is on ${J4}.`],
+    [`The tour of the condo is on ${J4}.`, `The tour of the cabin is on ${J4}.`, J4, J6],
+  ]);
+  // The other way: the same thing in other words, also beside a second note of it.
+  for (const [summary, before, was, is, other] of [
+    [`The new furnace will cost ${A}.`, `A new furnace costs ${A}.`, A, B],
+    [`Dana Cole wants to list the Larkin Street condo at ${P}.`, `Dana will list the Larkin Street condo at ${P}.`, P, Q, `Ruth will email Dana the ${P} list price.`],
+    [`They are approved up to ${P}.`, `The bank approved them up to ${P}.`, P, Q],
+    [`The septic inspection is on ${J4}.`, `The septic inspection is on ${J4}.`, J4, J6],
+    [`Listing photos are set for ${J4} at 10 AM.`, `The listing photos are on ${J4} at 10 AM.`, J4, J6],
+    [`The photo visit is set for ${J4}.`, `The photo visit at 22 Alder Street is on ${J4}.`, J4, J6, `Ruth will send Grace a checklist before the photo visit on ${J4}.`],
+  ]) assert.deepEqual(now(summary, fact(before!.replace(was!, is!), before), ...(other ? [fact(other)] : [])), [[`${was} > ${is}`], false], summary);
+});
+
 test("a struck day that another thing takes its day from has the line", () => {
   const inspection = fact(`The home inspection is on ${J6} at 10 AM.`, `The home inspection is on ${J4} at 10 AM.`);
   const appraisal = fact(`The appraisal of 31 Alder Lane is set for ${J4} at 2 PM.`);
-  const said = (rest: string) => now(`The home inspection is ${J4} at 10 AM${rest}`, inspection, appraisal);
-  for (const rest of [", and the appraisal is the same day at 2 PM.", ". Ruth will send the code by that day.", ". The appraisal is the day after."]) assert.deepEqual(said(rest), [[`${J4} > ${J6}`], true], rest);
+  const said = (rest: string, ...others: Fact[]) => now(`The home inspection is ${J4} at 10 AM${rest}`, inspection, ...others);
+  // R36: the other thing would seem to move with it, so nothing is struck.
+  for (const rest of [", and the appraisal is the same day at 2 PM.", ". Ruth will send the code by that day.", ". The appraisal is the day after."]) for (const others of [[], [appraisal]]) assert.deepEqual(said(rest, ...others), LINE, rest);
+  assert.deepEqual(said(" with Abe Lowe.", appraisal), LINE);
+  // The weekday alone may mean the struck day.
+  assert.deepEqual(said(". Be home on Monday."), [[`${J4} > ${J6}`], true]);
   for (const rest of [" with Abe Lowe.", ". Photos are Friday, January 15, and Tom comes that day."]) assert.deepEqual(said(rest), [[`${J4} > ${J6}`], false], rest);
 });
 
