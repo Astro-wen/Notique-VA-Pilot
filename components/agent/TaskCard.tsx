@@ -6,7 +6,7 @@ import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, c
 import { backLine, dayGone, notStartedBack, whatComes, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
-import { readRequestDraft, writeRequestDraft } from "@/lib/client/requestDraft";
+import { DETAILS_MAX, readRequestDraft, splitRequest, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { addToRequest, fileMark, filesLeft, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { didNotGo, filesGoing, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
 import { useKeepOpen } from "@/lib/client/keepOpen";
@@ -29,6 +29,8 @@ import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Spinner, Textare
 
 /** What the assistant's console writes on the picture of a text or an email that asked for something. How it was filed is not for the User. */
 const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
+
+const TOO_LONG = "This is too long. Put the rest in a file or a message.";
 
 /** A heading inside the card: plain words, one size down from the title. */
 const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
@@ -197,10 +199,16 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     // The same again after a lost answer may have arrived in time, so its hour is not asked for anew.
     const next = task ? null : sameTry(tried.current, { pid, title, description, marks, needed, hour });
     const again = !!next && next.id === tried.current?.id && needed >= today;
+    const typed = task ? details() : description;
+    // What is longer than the name of a request goes on in its details, under the line that says what changed.
+    const { title: name, rest } = splitRequest(title);
+    const under = task ? requestParts(typed) : { change: null, request: typed };
+    const text = rest ? [under.change, withRest(rest, under.request)].filter(Boolean).join("\n") : typed;
+    const fits = (words: string) => words.trim().length <= DETAILS_MAX;
     const gaps = {
       client: !task && !pid ? "Choose a client." : undefined,
-      title: title.trim() ? undefined : "Say what you need.",
-      details: !theirs && (task ? details() : description).trim().length > 2000 ? "This is too long. Put the rest in a file or a message." : undefined,
+      title: !name ? "Say what you need." : rest && (theirs || (fits(typed) && !fits(text))) ? TOO_LONG : undefined,
+      details: theirs || fits(typed) ? undefined : TOO_LONG,
       day: again ? undefined : gone(),
     };
     setMissing(gaps);
@@ -214,7 +222,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       if (files.length) keepFilesLeft(user, tried.current.id, filesLeft(files, sent.current));
     }
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { id: tried.current?.id, project_id: pid, title, description, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) }, { limitMs: SEND_MS });
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title: name, ...(theirs ? {} : { description: text }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { id: tried.current?.id, project_id: pid, title: name, description: text, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) }, { limitMs: SEND_MS });
       dropDraft();
       if (!task && files.length) {
         if (tried.current && tried.current.id !== saved.id) keepFilesLeft(user, tried.current.id, null);
@@ -374,7 +382,6 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !composing(e)) e.preventDefault();
               }}
-              maxLength={140}
               placeholder="Draft a follow-up email after Saturday's showing"
             />
           </Field>

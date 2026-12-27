@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { readRequestDraft, writeRequestDraft } from "@/lib/client/requestDraft";
+import { TITLE_MAX, readRequestDraft, splitRequest, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { sameTry } from "@/lib/client/tries";
 
 const kept = new Map<string, string>();
@@ -57,4 +57,50 @@ test("rb-2: words that were kept before there was a place for each are still the
   assert.equal(readRequestDraft("u1:p1")?.title, typed.title);
   writeRequestDraft("u1:", { ...typed, title: "Another" });
   assert.deepEqual([readRequestDraft("u1:")?.title, readRequestDraft("u1:p1")?.title], ["Another", typed.title]);
+});
+
+/** Nothing repeated and nothing lost: the two read one after the other are the words that were typed. */
+const whole = (words: string) => {
+  const { title, rest } = splitRequest(words);
+  assert.ok(title.length <= TITLE_MAX, title);
+  assert.equal(rest ? `${title} ${rest}` : title, words.trim());
+  return { title, rest };
+};
+
+test("ua3j-1, hd3-3: what is longer than the name of a request goes on in its details, and no word is lost", () => {
+  // Fits, also to the last letter.
+  assert.deepEqual(whole("Order the sign. Two of them."), { title: "Order the sign. Two of them.", rest: "" });
+  assert.equal(whole("a".repeat(TITLE_MAX)).rest, "");
+  // One long sentence: up to the last whole word.
+  const one = "Please write to John Kim about the Oak Street house: the roof was done in 2019, the seller leaves the washer, and tell him clearly that the price is firm at $615,000 and that we need his answer by Tuesday at noon.";
+  assert.deepEqual(whole(one), { title: "Please write to John Kim about the Oak Street house: the roof was done in 2019, the seller leaves the washer, and tell him clearly that the", rest: "price is firm at $615,000 and that we need his answer by Tuesday at noon." });
+  // Several: up to the last end of a sentence that fits, and the number at the end is there.
+  const several = "Move the photo day to Wednesday, same time (10 in the morning). Tell the photographer. Please tell Janice, and call Brian first at (503) 555-0136 because she is at her mother's until then.";
+  assert.deepEqual(whole(several), { title: "Move the photo day to Wednesday, same time (10 in the morning). Tell the photographer.", rest: "Please tell Janice, and call Brian first at (503) 555-0136 because she is at her mother's until then." });
+  const number = `Call the roofer about the leak over the garage and ask when the crew can come. ${"Ask about the price too ".repeat(4)}and give them this number: (503) 555-0136`;
+  assert.ok(whole(number).rest.endsWith("(503) 555-0136"));
+  // The word ends exactly where the room does.
+  assert.equal(whole(`${"b".repeat(TITLE_MAX)} c`).title, "b".repeat(TITLE_MAX));
+});
+
+test("ua3j-1: a point that ends no sentence does not end the name", () => {
+  const { title } = whole(`Ask Mr. Kim and Dr. Lee about the house at 12 St. James at 3 p.m. on Tuesday or $1.2 million ${"and so on ".repeat(12)}`);
+  assert.ok(!/(?:Mr|Dr|St|p\.m)\.$/.test(title), title);
+  assert.ok(title.length > 120);
+  // A question and a quote end one.
+  assert.equal(whole(`Did she say "I will sign."? ${"Then we go on and on ".repeat(8)}`).title, 'Did she say "I will sign."?');
+  // One word without an end is cut, and not through a sign.
+  const link = `https://example.com/${"a".repeat(200)}`;
+  const cut = splitRequest(link);
+  assert.equal(cut.title + cut.rest, link);
+  const signs = "\u{1F600}".repeat(100);
+  const parts = splitRequest(`x${signs}`);
+  assert.equal(parts.title + parts.rest, `x${signs}`);
+  assert.ok(!/[\uD800-\uDBFF]$/.test(parts.title));
+});
+
+test("ua3j-1: the rest stands above what was typed under Details", () => {
+  assert.equal(withRest("and the rest.", " Two of them\n"), "and the rest.\n\nTwo of them");
+  assert.equal(withRest("", "Two of them"), "Two of them");
+  assert.equal(withRest("and the rest.", "  "), "and the rest.");
 });

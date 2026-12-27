@@ -51,3 +51,34 @@ export function writeRequestDraft(scope: string, draft: Omit<RequestDraft, "at" 
   if (draft) drafts[scope] = { ...draft, scope, at: Date.now() };
   store(drafts);
 }
+
+/** The most the name of a request holds, as the server cuts it. */
+export const TITLE_MAX = 140;
+/** The most its details hold. */
+export const DETAILS_MAX = 2000;
+
+/** Behind these a point ends no sentence. */
+const SHORT_FORM = /(?:^|[\s("'“])(?:\p{L}|mrs?|ms|dr|prof|st|ave?|blvd|rd|apt|no|jr|sr|vs|etc|approx|inc|e\.g|i\.e|[ap]\.m)\.$/iu;
+
+/**
+ * What "What do you need?" holds, as the request keeps it: the beginning as its name, up to the last end of a sentence that
+ * fits, or else the last whole word, and the rest. Read one after the other they are the same words.
+ */
+export function splitRequest(words: string): { title: string; rest: string } {
+  const text = words.trim();
+  if (text.length <= TITLE_MAX) return { title: text, rest: "" };
+  let sentence = 0;
+  let word = 0;
+  for (const gap of text.matchAll(/\s+/g)) {
+    if (gap.index > TITLE_MAX) break;
+    word = gap.index;
+    const before = text.slice(0, word);
+    if (/[.!?]["'”’)\]]*$/.test(before) && !SHORT_FORM.test(before)) sentence = word;
+  }
+  // One word as long as that is cut, never through a sign that is stored in two halves.
+  const at = sentence || word || (/[\uD800-\uDBFF]/.test(text[TITLE_MAX - 1]) ? TITLE_MAX - 1 : TITLE_MAX);
+  return { title: text.slice(0, at), rest: text.slice(at).trim() };
+}
+
+/** The details with that rest above them. */
+export const withRest = (rest: string, details: string): string => [rest, details.trim()].filter(Boolean).join("\n\n");
