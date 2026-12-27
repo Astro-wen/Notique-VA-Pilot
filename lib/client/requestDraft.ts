@@ -67,7 +67,7 @@ export const TITLE_MAX = 140;
 export const DETAILS_MAX = 2000;
 
 /** Behind these a point ends no sentence. */
-const SHORT_FORM = /(?:^|[\s("'“])(?:\p{L}|mrs?|ms|dr|prof|st|ave?|blvd|rd|apt|no|jr|sr|vs|etc|approx|inc|e\.g|i\.e|[ap]\.m)\.$/iu;
+const SHORT_FORM = /(?:^|[\s("'“])(?:\p{L}|mrs?|ms|dr|prof|st|ave?|blvd|rd|apt|no|jr|sr|vs|etc|approx|inc|jan|feb|apr|aug|sept?|oct|nov|dec|ln|ct|ste|dept|sq|ft|e\.g|i\.e|[ap]\.m)\.$/iu;
 
 /**
  * What "What do you need?" holds, as the request keeps it: the beginning as its name, up to the last end of a sentence that

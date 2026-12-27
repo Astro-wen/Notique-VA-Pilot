@@ -89,6 +89,7 @@ test("ua3j-1: a point that ends no sentence does not end the name", () => {
   const { title } = whole(`Ask Mr. Kim and Dr. Lee about the house at 12 St. James at 3 p.m. on Tuesday or $1.2 million ${"and so on ".repeat(12)}`);
   assert.ok(!/(?:Mr|Dr|St|p\.m)\.$/.test(title), title);
   assert.ok(title.length > 120);
+  for (const words of ["Send the papers to John Kim on Jan. 12 at noon", "Meet the painter at 12 Oak Ln. and give the keys", "Write that the lot has 4,000 sq. ft. of grass"]) assert.ok(whole(`${words} ${"and so on ".repeat(14)}`).title.length > 120, words);
   // A question and a quote end one.
   assert.equal(whole(`Did she say "I will sign."? ${"Then we go on and on ".repeat(8)}`).title, 'Did she say "I will sign."?');
   // One word without an end is cut, and not through a sign.
