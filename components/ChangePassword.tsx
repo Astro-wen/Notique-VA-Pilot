@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, rpc } from "@/lib/client/api";
 import { thisPhone } from "@/lib/client/push";
+import { sameTry, type Try } from "@/lib/client/tries";
 import { passwordProblem } from "@/lib/password";
 import { PasswordInput } from "./PasswordInput";
 import { Button, ErrorNote, Field, Modal, composing, useToast } from "./ui";
@@ -20,6 +21,8 @@ export function ChangePassword({ open, onClose }: { open: boolean; onClose: () =
   const [next, setNext] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
+  /** The words of the last try, so the same ones pressed again are known. It holds passwords: only here, and never kept. */
+  const tried = useRef<Try | null>(null);
 
   // What was typed is gone as soon as the dialog closes.
   useEffect(() => {
@@ -27,6 +30,7 @@ export function ChangePassword({ open, onClose }: { open: boolean; onClose: () =
     setCurrent("");
     setNext("");
     setProblem(null);
+    tried.current = null;
   }, [open]);
 
   async function save(e: React.FormEvent) {
@@ -38,7 +42,8 @@ export function ChangePassword({ open, onClose }: { open: boolean; onClose: () =
     setBusy(true);
     setProblem(null);
     try {
-      await rpc("changePassword", { current, password: next, endpoint: await thisPhone() });
+      tried.current = sameTry(tried.current, { current, next });
+      await rpc("changePassword", { current, password: next, try: tried.current.id, endpoint: await thisPhone() });
       onClose();
       toast("Password changed.");
     } catch (err) {
