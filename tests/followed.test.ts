@@ -11,6 +11,7 @@ import { otherDays } from "@/components/va/words";
 import { amountParts, stillThere } from "@/lib/client/amounts";
 import { changeForUser, correctionForUser, dayNeededBy, expectedOpen } from "@/lib/client/format";
 import { profileNote } from "@/components/dealNote";
+import { askable } from "@/components/va/checkinWords";
 import { cancelledFor } from "@/lib/cancelled";
 
 // What one conversation after another does to the work: a request in a note, a promise made anew, a promise dropped.
@@ -2452,6 +2453,43 @@ test("everyone is told whether this site has email, and the Email page counts th
   one.created_at = new Date(Date.now() - 3600000).toISOString();
   two.created_at = new Date(Date.now() - 9 * 24 * 3600000).toISOString();
   assert.deepEqual(await count(), { email: { count_week: 1, last_at: one.created_at } });
+});
+
+stillDay("rf3-3, va13j-7: Today and the number beside Check-in count only what the check-in would ask now", async () => {
+  clean();
+  tables.notifications = [];
+  const later = (hours: number) => mock.timers.setTime((clock += hours * 3600000));
+  const row = async () => (await va("vaWorklist", {})).groups.find((g: Row) => g.key === "checkins").items.map((i: Row) => i.reason);
+  // The two and what the page would put in its message are always the same.
+  const counted = async () => {
+    const open = (await va("vaCheckin", { agent_id: USER.id })).items.filter(askable).length;
+    assert.equal((await va("vaCounts", { agent_id: USER.id })).checkin, open);
+    assert.deepEqual(await row(), open ? [`${open} ${open === 1 ? "thing" : "things"} to ask`] : []);
+    return open;
+  };
+  const talk = await add(user, "First call", "text_upload", [{ section: "timeline", tag: "Other", statement: "Connie moves in March." }]);
+  await va("setVerdict", { fact_id: factOf(talk).id, verdict: "insufficient", question: "Is it March 2027?" });
+  later(20);
+  await va("submitEvent", { event_id: talk, checks: CHECKS });
+  assert.equal(await counted(), 0);
+  // Asked on a ticket as well, a moment later.
+  const { id } = await user("createTask", { project_id: PROJECT, title: "Compare two rates" });
+  await va("sendTaskMessage", { task_id: id, body: "Which two?", ask: true });
+  assert.equal(await counted(), 0);
+  // The day after, both wait for the check-in. One the User was told of that very day is not asked again.
+  later(24);
+  assert.equal(await counted(), 2);
+  tables.notifications.push({ id: randomUUID(), agent_id: USER.id, kind: "notes", channel: "email", status: "sent", event_id: talk, task_id: null, send_at: new Date(clock).toISOString(), created_at: new Date(clock).toISOString() });
+  assert.equal(await counted(), 1);
+  tables.notifications.push({ id: randomUUID(), agent_id: USER.id, kind: "question", channel: "hand", status: "sent", event_id: null, task_id: id, send_at: new Date(clock).toISOString(), created_at: new Date(clock).toISOString() });
+  assert.equal(await counted(), 0);
+  later(24);
+  assert.equal(await counted(), 2);
+  // A question nobody answers for days stays counted. One with an answer goes.
+  await user("sendTaskMessage", { task_id: id, body: "The 15 and the 30 year." });
+  assert.equal(await counted(), 1);
+  clean();
+  tables.notifications = [];
 });
 
 test("va1s-5: the check-in raises work the AI suggested only once its conversation is checked", async () => {

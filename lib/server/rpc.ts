@@ -33,7 +33,8 @@ import { CHECK_KEYS, CLEAR_FROM, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, RUN_KEPT_MS, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, UNREADABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { withoutWrongDays } from "./certain";
-import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, hereToday, notesReached, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting, saysWho } from "./checkin";
+import { askable } from "@/components/va/checkinWords";
+import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAnswered, markAsked, hereToday, notesReached, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting, saysWho } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
 import { SEVERAL, finishedLine, noDraft, partsPut } from "../several";
@@ -3610,20 +3611,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
     it.question = asks.get(it.id)?.question ?? null;
     it.ask = askWith(it.ask, it.question, saysWho(it.question ?? "", it.project_name, agent.name));
   }
-  // What the User has answered is not chosen by itself. Work that was suggested after the answer still has to be asked about.
-  const ideas = items.filter((it) => it.kind === "suggested").map((it) => it.id);
-  const fromNote = new Map((await inParts(ideas, 100, async (part) => q(await db().from("tasks").select("id,origin_fact_id,created_at").in("id", part)) as { id: string; origin_fact_id: string | null; created_at: string }[])).map((t) => [t.id, t]));
-  const noteOf = (it: CheckinItem) => (it.kind === "question" ? it.id : fromNote.get(it.id)?.origin_fact_id ?? "");
-  const heard = await readOnNotes([...new Set(items.map(noteOf).filter(Boolean))], unread);
-  // Nor is work whose own question was marked resolved. One that a later note only put in other words is still open.
-  const closed = await inParts([...new Set([...fromNote.values()].flatMap((t) => t.origin_fact_id ?? []))], 100, async (part) => q(await db().from("facts").select("id,resolved_at").in("id", part).eq("section", "questions").not("resolved_at", "is", null)) as { id: string; resolved_at: string }[]);
-  const again = new Set((await inParts(closed.map((f) => f.id), 100, async (part) => q(await db().from("facts").select("supersedes_id").in("supersedes_id", part)) as { supersedes_id: string }[])).map((f) => f.supersedes_id));
-  const resolved = new Map(closed.filter((f) => !again.has(f.id)).map((f) => [f.id, f.resolved_at]));
-  for (const it of items) {
-    const { question, answer } = heard.get(noteOf(it)) ?? {};
-    const over = question ? null : answer?.at ?? resolved.get(noteOf(it));
-    if (over && Date.parse(over) > Date.parse(fromNote.get(it.id)?.created_at ?? "1970-01-01")) it.answered = true;
-  }
+  await markAnswered(items, unread);
   const answers = await recentAnswers(agentId);
   const logs = ((await db().from("audit_log").select("actor_id,detail,at").eq("action", "checkin.sent").eq("object_id", agentId).order("at", { ascending: false }).limit(60)).data ?? []) as { actor_id: string | null; detail: { channel?: string; count?: number; asked?: { id: string; title: string }[] } | null; at: string }[];
   const shown = logs.slice(0, 8);
@@ -6157,7 +6145,7 @@ export const handlers: Record<string, Handler> = {
     const ev = await db().from("events").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", ["ready", "in_review"]);
     const tk = await db().from("tasks").select("id", { count: "exact", head: true }).eq("agent_id", agentId).in("status", OPEN_WORK);
     const checkin = await buildCheckin(p, agentId).catch(() => null);
-    return { queue: ev.count ?? 0, tasks: tk.count ?? 0, checkin: checkin && !checkin.doneToday ? checkin.items.length : 0, mail: await pendingSenderCount(agentId) };
+    return { queue: ev.count ?? 0, tasks: tk.count ?? 0, checkin: checkin && !checkin.doneToday ? checkin.items.filter(askable).length : 0, mail: await pendingSenderCount(agentId) };
   },
 
   /* ---------- Daily check-in ---------- */

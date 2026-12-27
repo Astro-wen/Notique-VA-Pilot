@@ -7,8 +7,9 @@ import { isOneThing, isOrder } from "@/components/va/words";
 import { namedAs } from "@/lib/client/finished";
 import { OPEN_WORK } from "@/lib/tickets";
 import { clientOf } from "@/lib/ownCard";
-import { ofUsers } from "./needed";
+import { everyOf, inParts, ofUsers } from "./needed";
 import { ended } from "./notify";
+import { readOnNotes } from "./questions";
 import { db } from "./supabase";
 import { asWaiting } from "./unread";
 import { localDay } from "./worklist";
@@ -315,6 +316,56 @@ export async function toldOn(taskIds: string[]): Promise<Map<string, string>> {
   const res = await db().from("notifications").select("task_id,send_at").in("task_id", taskIds.slice(0, 100)).eq("kind", "question").eq("status", "sent").not("send_at", "is", null).order("send_at", { ascending: true }).limit(ROWS);
   // The check-in stands without it.
   return new Map(((res.data ?? []) as { task_id: string; send_at: string }[]).map((r) => [r.task_id, r.send_at]));
+}
+
+/** Marks what the User has answered. It is not chosen by itself. Work that was suggested after the answer still has to be asked about. */
+export async function markAnswered(items: CheckinItem[], fail: (error: unknown) => Error): Promise<void> {
+  const ideas = items.filter((it) => it.kind === "suggested").map((it) => it.id);
+  const fromNote = new Map((await everyOf<{ id: string; origin_fact_id: string | null; created_at: string }>(ideas, (part) => db().from("tasks").select("id,origin_fact_id,created_at").in("id", part).order("id"), fail)).map((t) => [t.id, t]));
+  const noteOf = (it: CheckinItem) => (it.kind === "question" ? it.id : fromNote.get(it.id)?.origin_fact_id ?? "");
+  const heard = await readOnNotes([...new Set(items.map(noteOf).filter(Boolean))], fail);
+  // Nor is work whose own question was marked resolved. One that a later note only put in other words is still open.
+  const closed = await everyOf<{ id: string; resolved_at: string }>([...new Set([...fromNote.values()].flatMap((t) => t.origin_fact_id ?? []))], (part) => db().from("facts").select("id,resolved_at").in("id", part).eq("section", "questions").not("resolved_at", "is", null).order("id"), fail);
+  const again = new Set((await everyOf<{ supersedes_id: string }>(closed.map((f) => f.id), (part) => db().from("facts").select("supersedes_id").in("supersedes_id", part).order("id"), fail)).map((f) => f.supersedes_id));
+  const resolved = new Map(closed.filter((f) => !again.has(f.id)).map((f) => [f.id, f.resolved_at]));
+  for (const it of items) {
+    const { question, answer } = heard.get(noteOf(it)) ?? {};
+    const over = question ? null : answer?.at ?? resolved.get(noteOf(it));
+    if (over && Date.parse(over) > Date.parse(fromNote.get(it.id)?.created_at ?? "1970-01-01")) it.answered = true;
+  }
+}
+
+/**
+ * Marks the items of many Users as the Check-in page marks those of one, for the count on Today: what is in the User's
+ * Notique since today, what a notice or the VA by hand told today, and what the User has answered.
+ */
+export async function markAll(users: { items: CheckinItem[]; timezone: string }[], now: Date, fail: (error: unknown) => Error): Promise<void> {
+  const all = users.flatMap((u) => u.items);
+  const ids = (kind: CheckinItem["kind"]) => all.filter((it) => it.kind === kind).map((it) => it.id);
+  const [waiting, confirm] = [ids("waiting"), ids("confirm")];
+  const [said, told, reached, notices] = await Promise.all([
+    everyOf<{ task_id: string; sender_role: string; created_at: string }>(waiting, (part) => db().from("task_messages").select("task_id,sender_role,created_at").in("task_id", part).in("sender_role", ["va", "agent"]).order("created_at", { ascending: false }).order("id"), fail),
+    inParts(waiting, 100, async (part) => [...(await toldOn(part))]),
+    inParts(confirm, 100, async (part) => [...(await notesReached(part))]),
+    noticesSent(confirm, fail),
+    markAnswered(all, fail),
+  ]);
+  const byTicket = new Map<string, typeof said>();
+  for (const m of said) byTicket.set(m.task_id, [...(byTicket.get(m.task_id) ?? []), m]);
+  const from = new Map([...byTicket].flatMap(([id, messages]) => { const since = askedFrom(messages); return since ? [[id, since] as const] : []; }));
+  for (const { items, timezone } of users) {
+    for (const it of items) if (notices.has(it.id)) it.notice = { kind: "notes", state: "sent", at: notices.get(it.id) as string, by: null, who: null, words: null };
+    waitFromQuestion(items, from, new Map(told), now, timezone);
+    hereToday(items, new Map([...from, ...reached]), now, timezone);
+  }
+}
+
+/** When the User was last told of the conversation of each of these notes. */
+async function noticesSent(noteIds: string[], fail: (error: unknown) => Error): Promise<Map<string, string>> {
+  const notes = await everyOf<{ id: string; event_id: string }>(noteIds, (part) => db().from("facts").select("id,event_id").in("id", part).order("id"), fail);
+  const sent = await everyOf<{ event_id: string; send_at: string }>([...new Set(notes.map((n) => n.event_id))], (part) => db().from("notifications").select("event_id,send_at").eq("kind", "notes").eq("status", "sent").not("send_at", "is", null).in("event_id", part).order("send_at", { ascending: true }).order("id"), fail);
+  const last = new Map(sent.map((r) => [r.event_id, r.send_at]));
+  return new Map(notes.flatMap((n) => (last.has(n.event_id) ? [[n.id, last.get(n.event_id) as string] as const] : [])));
 }
 
 /**

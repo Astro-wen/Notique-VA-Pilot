@@ -1,7 +1,8 @@
 import type { DayWord, DoneItem, EarlyWork, NewMessage, Profile, TicketMark, WorkGroup, WorkGroupKey, WorkItem, WorkTone, Worklist, VerifyBy } from "@/lib/types";
 import { clientOf } from "@/lib/ownCard";
 import type { KitHandler, ServerKit } from "./kit";
-import { checkinItems, checkinRows } from "./checkin";
+import { askable } from "@/components/va/checkinWords";
+import { checkinItems, checkinRows, markAll } from "./checkin";
 import { openOnly } from "./closed";
 import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { nextWorkDay } from "./time";
@@ -1089,6 +1090,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       let senders = senderRes.error || !practiceMailAllowed() ? [] : ((senderRes.data ?? []) as SenderIn[]);
       const emails = [...new Set(senders.flatMap((s) => (s.email ? [s.email] : [])))];
 
+      const raised = users.map((u) => ({ id: u.id, timezone: u.timezone, items: checkinItems(asked, u.id, now, u.timezone) }));
       const [{ days, kinds, older, met }, unread, marks, titles, doubts, replaced, moved, contacts, answers, back, said] = await Promise.all([
         daysSet(ticketRows.map((t) => t.id), failed).then(async (set) => {
           const days = new Map(ticketRows.map((t) => [t.id, ticketDay(Array.isArray(t.note) ? t.note[0] : t.note, set.get(t.id))]));
@@ -1106,6 +1108,8 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         leadAnswers(rows<ConversationIn>(conversationRes).filter((e) => e.status === "in_review").map((e) => e.id), failed),
         forAdmin ? backAt(ticketRows.filter(lacksEta).map((t) => t.id), failed) : null,
         promisesNow(noteRows),
+        // Without it everything open is counted.
+        markAll(raised, now, failed).catch(() => {}),
       ]);
       const lapsed = forAdmin ? await lapsedAt(ticketRows.filter((t) => older.has(t.id)), failed) : null;
       // A delivered ticket is on the list only for a message the User wrote since.
@@ -1154,7 +1158,7 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
       }
 
       const checked = rows<{ object_id: string; at: string }>(checkedRes);
-      const checkins = users.map((u) => ({ user_id: u.id, count: checkinItems(asked, u.id, now, u.timezone).length, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
+      const checkins = users.map((u) => ({ user_id: u.id, count: raised.find((r) => r.id === u.id)?.items.filter(askable).length ?? 0, last_at: checked.find((c) => c.object_id === u.id)?.at ?? null }));
 
       const list = buildWorklist({ users, clients, tickets: [...tickets, ...delivered], conversations, notes, watched: rows<{ project_id: string }>(watchRes).map((w) => w.project_id), lastActivity, activityComplete, senders, checkins, news: news.map((n) => (n.kind === "cancelled" && unread.has(n.id) ? { ...n, said: asNew(unread.get(n.id))?.text } : n)), unsettled, ...(forAdmin ? { admin: true, assistants: forAdmin.assistants, unopened: unopenedNews, finished: forAdmin.finished.map((f) => ({ ...f, title_parts: titles.get(f.id) })) } : {}) }, now);
       return forAdmin ? { ...list, ...(forAdmin.daily_late ? { daily_late: forAdmin.daily_late } : {}), ...(forAdmin.service ? { service: forAdmin.service } : {}) } : list;
