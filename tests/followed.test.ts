@@ -5394,6 +5394,40 @@ stillDay("re-1 ed2-1: only the visit that moved gets the new day, and a day some
   assert.deepEqual(await struckNotes(), ["Ann Wu will inspect the roof on ~Tuesday, January 5~Friday, January 8."]);
 });
 
+stillDay("ed2-2 re-7: a draft that still names the older day is never without a line over it", async () => {
+  const O: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
+  const W = (statement: string): Row => ({ section: "next_steps", tag: "User", statement, follow_up_date: "2027-01-05" });
+  const [older, newer] = ["The home inspection is on Tuesday, January 5 at 9 AM.", "The home inspection is on Friday, January 8."];
+  /** The days told as older, and the notes listed as changed since the draft. */
+  const over = async (body: string) => {
+    const id = tables.tasks[0].id;
+    const told = (await toldOf(id, body)).map((c: unknown[]) => c[0]);
+    (tables.task_drafts.find((d) => d.task_id === id) as Row).body = body;
+    return [told, ((await va("getTask", { task_id: id })).draft.changed ?? []).map((c: Row) => c.statement)];
+  };
+  const H = "The home inspection at 62 Quarry Lane ";
+  for (const now of ["moves from Tuesday, January 5 to Friday, January 8 at 2 PM.", "was changed from Tuesday, January 5 to Friday, January 8 at 2 PM.", "has been pushed back from Tuesday, January 5 at 9 AM to Friday, January 8 at 2 PM.", "is on Friday, January 8 at 2 PM, not Tuesday, January 5.", "is not on Tuesday, January 5 but on Friday, January 8 at 2 PM."]) {
+    await movedIn([O], [[O, H + now]]);
+    assert.deepEqual([await over(older), await over(newer)], [[["Tuesday, January 5"], []], [[], []]], now);
+  }
+  // Where it cannot be told, the note itself is there and says nothing of the draft.
+  for (const now of ["is off for Tuesday, January 5 and will be on Friday, January 8.", "is on Tuesday, January 5 at 2 PM."]) {
+    await movedIn([O], [[O, H + now]]);
+    assert.deepEqual(await over(older), [[], [H + now]], now);
+    assert.deepEqual(await over(now.includes("2 PM") ? "The home inspection is on Tuesday, January 5 at 2 PM." : newer), [[], []], now);
+  }
+  const now = H + "is on Friday, January 8 at 2 PM.";
+  for (const [other, told] of [
+    [W("Philip will meet Dale at the home inspection on Tuesday, January 5."), true],
+    [{ section: "questions", tag: null, statement: "Is the home inspection on Tuesday, January 5 or Friday, January 8?" }, true],
+    [W("Philip will call Dale about the home inspection on Tuesday, January 5."), false],
+  ] as [Row, boolean][]) {
+    await movedIn([O, other], [[O, now]]);
+    assert.deepEqual(await over(older), told ? [["Tuesday, January 5"], []] : [[], [now]], other.statement);
+    assert.deepEqual(await over(newer), [[], []], other.statement);
+  }
+});
+
 stillDay("ed2-3: one day for one inspection, also where the newer note names the day it moved from", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const be: Row = { section: "next_steps", tag: "User", statement: "Diane will be at 62 Quarry Lane for the home inspection on Tuesday, January 5 at 9 AM." };

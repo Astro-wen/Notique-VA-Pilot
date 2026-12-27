@@ -54,7 +54,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser, type Kept } from "./doubt";
 import { mayMove, olderDay } from "@/lib/client/otherDay";
-import { WORDS, changedAfter, changedAfterForUser, changedAll, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
+import { WORDS, changedAfter, changedAfterForUser, changedAll, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, untold, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
 import { alsoOf, LETS_IN, anotherOne, eachOfItsOwn, otherThing, ofItsThings, personParts, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
@@ -3028,13 +3028,16 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     const [d, second] = (saidDays(n.statement, n.created_at.slice(0, 10)) ?? []).filter((x) => x.day === c.was);
     // "The inspection and the appraisal are on January 6" still says it of the other one.
     if (!by || !d || second || /\p{Ll}{3,}\s+and\s+[^.]*$/u.test(n.statement.slice(0, d.start)) || Date.parse(n.created_at) > Date.parse(by.at)) return false;
-    return ((n.section !== "next_steps" || n.follow_up_date !== c.was) && amountParts(n.statement, [{ ...by, by_user: true, older_day: undefined }], [], today).some((p) => p.now && stillThere(p.text, [c]).length > 0)) || (Date.parse(n.created_at) < Date.parse(by.at) && olderDay([n.statement], by.statement, null, by.at.slice(0, 10))?.day === c.was);
+    // The newer note can name the day it moved from. A promise is struck here where Deal status strikes it: "will meet Dale at the home inspection on".
+    const now = { ...by, statement: withoutLeftDay(by.statement), by_user: true, older_day: undefined };
+    return ((n.section === "next_steps" ? promiseParts({ statement: n.statement, event_occurred_at: undefined }, [now]) : amountParts(n.statement, [now], [], today)) ?? []).some((p) => p.now && stillThere(p.text, [c]).length > 0) || (Date.parse(n.created_at) < Date.parse(by.at) && olderDay([n.statement], now.statement, null, by.at.slice(0, 10))?.day === c.was);
   };
   // Of a promise moved by hand the older day in its sentence stands no more.
   const left = (n: DatedNote, day: string) => moved.some((m) => m.note === n.id && m.from === day);
   const standing = (c: CorrectedAway & { by?: ChangedSince }) => {
     const has = (n: DatedNote) => [...daysIn(n, n.created_at), n.by_hand].includes(c.was as string);
-    return notes.filter((n) => (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && has(n) && !left(n, c.was as string) && !stale(n, c)).map((n) => ({ ...n, statement: asNow(n.statement, n.created_at, c) })).filter(has);
+    // An open question gives a thing no day.
+    return notes.filter((n) => n.section !== "questions" && (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && has(n) && !left(n, c.was as string) && !stale(n, c)).map((n) => ({ ...n, statement: asNow(n.statement, n.created_at, c) })).filter(has);
   };
   /** The thing a day was said of, by the change that took it out. */
   const thingFor = (c: CorrectedAway & { by?: ChangedSince }): DayThing | null => {
@@ -5534,8 +5537,10 @@ export const handlers: Record<string, Handler> = {
       // Whether or not it can be told that the draft names it, each of them is to be looked at before the work goes out.
       const all: ChangedSince[] = [];
       const since = await changesFrom(task, await draftedAt(draft), (...of) => { all.push(...changedAll(of[0], of[1], of[2])); return changedSince(...of); });
-      const unlisted = all.filter((c) => c.statement !== note?.statement && !changed_since.some((x) => x.statement === c.statement));
       const corrected_away = await awayOn(shown, promise, moved, dated ?? [], [...changed_since, ...since], dues, userDay(new Date(), timezone));
+      // What the ticket lists already is said again here only where the draft still names what it took away and no line tells it.
+      const told = stillThere(draft.body, corrected_away);
+      const unlisted = all.filter((c) => c.statement !== note?.statement && (!changed_since.some((x) => x.statement === c.statement) || untold(draft!.body!, c, told)));
       draft = { ...draft, corrected_away, ...(unlisted.length ? { changed: unlisted } : {}), request_changed, guessed: await guessedInDraft(task, draft.body, rawMessages, note) };
     }
     // The first line names a later conversation. Its title there is cut and has no double quotes, see afterLine.

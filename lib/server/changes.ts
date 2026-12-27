@@ -603,6 +603,19 @@ export function changedAll(task: AnyTask, notes: ChangeNote[], steps: Map<string
   return shown(changesIn(task, notes, steps, Date.parse(task.created_at), Infinity, true).filter((c) => !c.early && c.note.id !== task.origin_fact_id), Infinity);
 }
 
+/**
+ * Whether a draft still names a day, an amount or an hour that this change took away, and none of the lines over the draft tells
+ * it: told are the ones it shows. Then the note itself is repeated there, which says nothing of whether the draft is wrong.
+ */
+export function untold(body: string, c: ChangedSince, told: CorrectedAway[]): boolean {
+  const now = withoutLeftDay(c.statement);
+  const older = [...new Set([...(c.before ? [c.before] : []), ...(c.earlier ?? [])])];
+  const gone = [...older.flatMap((x) => correctedAway(x, now, c.at.slice(0, 10))), ...(c.away ?? [])];
+  if (gone.some((g) => namesGone(body, [g]) && !told.some((t) => t.was === g.was && (t.now === g.now || !g.now)))) return true;
+  // The day stands, and only its hour is another.
+  return !gone.length && older.flatMap(hours).some((h) => !hours(now).includes(h) && hours(body).includes(h));
+}
+
 /** The older deadline of another promise, and the note that gives it a new one. */
 export type DueMoved = CorrectedAway & { note: string; /** Its sentence with the older one, and when that changed. */ before: string; at: string };
 /** What a promise gives, up to what it is for: "the names of two home stagers", "the closing checklist". A checklist or a sale alone can be of anything. */
@@ -704,7 +717,7 @@ const DAYS_BEFORE = `(?:(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\\s+)?(?:
 /** Who agreed to a day. It only tells of the day itself. */
 const AGREED = new RegExp(`,?\\s+(?:which\\s+${PEOPLE}\\s+agreed\\s+to|and\\s+${PEOPLE}\\s+(?:agreed|(?:is|are)\\s+free\\s+then))(?=\\s*(?:[,.]|$))`, "gu");
 /** Which day it was before. In a reason it counts behind the new day only, and not where the reason gives it to another thing: "on January 27, because the closing is on January 29". */
-const LEFT_DAY = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|moved\\s+from)\\s+${DAYS_BEFORE}|\\(was\\s+${DAYS_BEFORE}\\)|(?<=${DAYS_BEFORE},?\\s+)(?:because|since)\\s[^.;]*?(?<!\\b(?:is|are|was|were|now|set|moved|due|stays?|falls?)\\s+(?:on|for|to|by)\\s+)(?<!\\p{L}|day,?\\s+)${DAYS_BEFORE})`, "gu");
+const LEFT_DAY = new RegExp(`,?\\s+(?:(?:instead\\s+of|rather\\s+than|(?:moved|moves|changed|changes|pushed|rescheduled|shifted|switched|postponed)(?:\\s+(?:back|up|out))?\\s+from)\\s+${DAYS_BEFORE}|\\(was\\s+${DAYS_BEFORE}\\)|not\\s+(?:on\\s+)?${DAYS_BEFORE},?\\s+but(?=\\s)|(?<=${DAYS_BEFORE},?\\s+)(?:and\\s+)?(?:not|no\\s+longer)\\s+(?:on\\s+)?${DAYS_BEFORE}|(?<=${DAYS_BEFORE},?\\s+)(?:because|since)\\s[^.;]*?(?<!\\b(?:is|are|was|were|now|set|moved|due|stays?|falls?)\\s+(?:on|for|to|by)\\s+)(?<!\\p{L}|day,?\\s+)${DAYS_BEFORE})`, "gu");
 /** A sentence without the day it says something moved from. */
 export const withoutLeftDay = (text: string) => text.replace(LEFT_DAY, " ");
 /** A note as it stands, without the day it says it moved from. */
