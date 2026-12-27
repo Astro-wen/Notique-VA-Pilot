@@ -321,8 +321,8 @@ export function Console() {
           </nav>
         ) : null}
 
-        <main className={cx("min-w-0 flex-1", focus ? "" : "px-4 py-5 pb-24 md:px-6 md:pb-8")}>
-          <Fold open={lost.open && !!nav} enter className="sticky top-14 z-20">
+        <main className={cx("min-w-0 flex-1", focus ? nav && "lg:flex lg:h-[calc(100dvh-3.5rem)] lg:flex-col" : "px-4 py-5 pb-24 md:px-6 md:pb-8")}>
+          <Fold open={lost.open && !!nav} enter className="sticky top-14 z-20 shrink-0">
             <div className={focus ? "px-4 py-3" : "pb-4 pt-2"}>
               <div role="status" className={cx("mx-auto flex items-center gap-3 rounded-lg bg-warn-soft py-1.5 pl-3 pr-1.5 text-[13px] text-warn", !focus && "max-w-6xl")}>
                 <span className="flex-1">You no longer work with {lost.names}. Everything you saved is still there.</span>

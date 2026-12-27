@@ -1343,7 +1343,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const backLabel = from === "today" ? "Back to Today" : from === "ticket" ? "Back to the ticket" : from === "qc" ? "Back to Quality review" : "Back to Conversations";
   if (error && !detail) {
     return (
-      <div className="mx-auto max-w-md p-6">
+      <div className="mx-auto w-full max-w-md p-6">
         <ErrorNote message={error} onRetry={load} />
         <Button className="mt-4" onClick={() => nav.go("queue")}>
           {backLabel}
@@ -1395,7 +1395,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const addedBy = (f: Fact) => (byUser(f) ? "Added by hand" : f.verified_by === myId || !f.verified_by_name ? "Added by you" : `Added by ${firstName(f.verified_by_name)}`);
 
   return (
-    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col lg:h-[calc(100dvh-3.5rem)]">
+    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col lg:h-auto lg:min-h-0 lg:flex-1">
       {/* Header */}
       <div className="border-b border-line bg-white px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
