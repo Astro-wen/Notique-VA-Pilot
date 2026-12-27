@@ -572,11 +572,9 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
   function askForChanges(said?: TaskMessage) {
     if (!data) return;
     setProblem(null);
-    const kept = `${reader}:${data.task.id}:changes${said ? `:${said.id}` : ""}`;
-    const { send, tried } = readUnsent(kept);
-    // Sent the last time, and only the answer was lost: it stands behind the message that was the newest one then.
-    const arrived = !!tried && data.messages.slice(data.messages.findIndex((m) => m.id === tried.id) + 1).some((m) => m.sender_id === reader && m.body === tried.text);
-    setRevision({ words: (arrived ? "" : send) || (said?.body ?? ""), kept });
+    // Words for one version are never offered for the next one, also when they were sent and only the answer was lost.
+    const kept = `${reader}:${data.task.id}:changes:${data.task.delivered_at}${said ? `:${said.id}` : ""}`;
+    setRevision({ words: readUnsent(kept).send || (said?.body ?? ""), kept });
   }
   const typeChanges = (words: string, kept: string) => {
     setRevision({ words, kept });
@@ -584,9 +582,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
   };
   async function sendChanges({ words, kept }: { words: string; kept: string }) {
     const text = words.trim();
-    if (!text || !data) return;
-    const { tried } = readUnsent(kept);
-    keepUnsent(kept, { send: words, log: "", tried: tried?.text === text ? tried : { id: data.messages.at(-1)?.id ?? "", of: "", box: "send", text } });
+    if (!text) return;
     if (await run("rev", "setTaskFeedback", { feedback: "revision_requested", note: text })) keepUnsent(kept, { send: "", log: "" });
   }
   const trouble = (...keys: string[]) =>
