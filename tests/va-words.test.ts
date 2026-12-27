@@ -332,6 +332,8 @@ test("va12j-6 and rd-5 (R28): a note to look at closely says why wherever it can
   const other = (statement: string, quote: string, over: Partial<Fact> = {}) => why(statement, [quote], { section: "timeline", ...over });
   assert.equal(other("The roofer comes on Thursday.", "He comes Thursday"), 'Write the date for "Thursday".');
   assert.equal(other("The roofer comes on Thursday.", "He comes Thursday", { follow_up_date: "2026-12-31" }), null);
+  assert.equal(other("Ida works every Saturday and Sunday.", "Every Saturday and Sunday I work"), null);
+  assert.equal(other("Ida works every Saturday and Sunday, and the roofer comes on Thursday.", "He comes Thursday"), 'Write the date for "Thursday".');
   assert.equal(other("The roofer comes on Wednesday, December 31.", "He comes Wednesday the 31st"), "The weekday and the date do not match.");
   assert.equal(other("Ida visits on Saturday, January 2.", "Ida visits next weekend"), 'The quote says "next weekend" and no date.');
   assert.equal(other("The inspection is next Friday morning, January 8.", "The inspection is next Friday morning, January 8."), null);

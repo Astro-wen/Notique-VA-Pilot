@@ -285,7 +285,7 @@ function notCarried(note: Quoted, context: NoteContext): string | null {
   return person ? `${name} ${person.map((w) => note.statement.match(new RegExp(`(?<!\\p{L})${w}`, "iu"))?.[0] ?? w).join(" ")}.` : null;
 }
 
-const WEEKDAY = /(?<!\b(?:next|every|each|any|most|an?)\s)\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/;
+const WEEKDAY = /(?<!\b(?:next|every|each|any|most|an?)\s)(?<!\b(?:every|each|any|most)\s(?:\w+day(?:,|\sand|\sor)*\s)+)\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/;
 const LONG_DATE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d/;
 
 /** Why the VA has to look closely at a note that was prepared from the conversation, in one line. Null when nothing here can tell. */
