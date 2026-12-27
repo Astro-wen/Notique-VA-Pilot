@@ -737,6 +737,12 @@ export function stillThere(text: string, away: CorrectedAway[] | undefined): (Co
   });
 }
 
+/** Every place where a text names this amount or day. another: its clause surely speaks of another figure than the corrected sentence. */
+export function whereNamed(text: string, c: CorrectedAway): { start: number; end: number; another: boolean }[] {
+  const found = typeof c.was === "string" ? [...text.matchAll(dayForm(c.was))] : [...text.matchAll(TYPED)].filter((m) => worth(m[0]) === c.was);
+  return found.map((m) => ({ start: m.index, end: m.index + m[0].length, another: typeof c.was === "number" && anotherFigure(clauseAt(text, m.index, m.index + m[0].length), c.said) }));
+}
+
 /** Whether a text names one of these amounts or days at all. */
 export function namesGone(text: string, away: CorrectedAway[]): boolean {
   return away.some((c) => (typeof c.was === "string" ? dayForm(c.was).test(text) : [...text.matchAll(TYPED)].some((m) => worth(m[0]) === c.was)));

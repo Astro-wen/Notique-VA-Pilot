@@ -143,8 +143,9 @@ test("uaj-2: a summary strikes the older day or amount after a correction, and s
   // eu-F7: what was corrected is not in the summary.
   const FLOOR = "Tom won't go under $780,000.";
   assert.deepEqual(now("Susan and Tom Parker want to list their Alder Court house, starting at $815,000, with the listing going live Thursday, January 14.", fact("Tom won't go under $785,000.", FLOOR)), [[], false]);
-  // The same amount as a list price is another one.
-  assert.deepEqual(now("They will list the house at $780,000.", fact("Tom won't go under $785,000.", FLOOR)), [[], false]);
+  // The same amount as a list price is another one, where a note gives it to the list price.
+  assert.deepEqual(now("They will list the house at $780,000.", fact("Tom won't go under $785,000.", FLOOR), fact("The house will be listed at $780,000.")), [[], false]);
+  assert.deepEqual(now("They will list the house at $780,000.", fact("Tom won't go under $785,000.", FLOOR)), [[], true]);
   // The summary may mean it without writing it out.
   assert.deepEqual(now("The photographer comes on Tuesday.", fact("The photographer comes on Thursday, December 31.", "The photographer comes on Tuesday, December 29.")), [[], true]);
   // The assistant wrote the summary again.
@@ -154,6 +155,56 @@ test("uaj-2: a summary strikes the older day or amount after a correction, and s
   // Another thing on the same day keeps it.
   assert.deepEqual(now("The listing photos are set for Tuesday, January 5. The home inspection is on Tuesday, January 5.", fact("The home inspection is on Friday, January 8.", "The home inspection is on Tuesday, January 5."), fact("The listing photos are on Tuesday, January 5."))[1], true);
   assert.deepEqual(now("The photos were moved from Tuesday, January 5 to Wednesday, January 6.", fact("The listing photos are on Friday, January 8.", "The listing photos are on Wednesday, January 6.")), [["Wednesday, January 6 > Friday, January 8"], false]);
+});
+
+const [J4, J5, J6] = ["Monday, January 4", "Tuesday, January 5", "Wednesday, January 6"];
+const LINE = [[], true];
+
+test("hd2-1: two things that shared a day keep their own new one, or nothing is struck", () => {
+  const inspection = (to: string) => fact(`The condo inspection is set for ${to} at 10 AM.`, `The condo inspection is set for ${J4} at 10 AM.`);
+  const sheet = (to: string) => fact(`Colleen will send Maeve the net sheet on ${to}.`, `Colleen will send Maeve the net sheet on ${J4}.`);
+  const said = (day: string) => `Maeve O'Donnell is selling her condo. The inspection is on ${day} at 10 AM, and Colleen promised the condo net sheet by ${day}.`;
+  for (const notes of [[inspection(J5), sheet(J6)], [sheet(J6), inspection(J5)]]) assert.deepEqual(now(said(J4), ...notes), LINE);
+  // One place, whose thing the summary does not say in the words of either note.
+  const ONE = `Colleen promised the condo net sheet by ${J4}.`;
+  assert.deepEqual(now(ONE, inspection(J5), sheet(J6)), LINE);
+  assert.deepEqual(now(ONE, inspection(J5)), LINE);
+  // Where the summary says it, each has its own.
+  assert.deepEqual(now(`Colleen will send the net sheet on ${J4}.`, inspection(J5), sheet(J6)), [[`${J4} > ${J6}`], false]);
+  assert.deepEqual(now(`After the inspection, Colleen will send the net sheet on ${J4}.`, inspection(J5), sheet(J6)), [[`${J4} > ${J6}`], false]);
+  assert.deepEqual(now(`After the inspection, Colleen will send the net sheet on ${J4}.`, inspection(J5)), LINE);
+  // The other thing has no note of its own.
+  assert.deepEqual(now(`Colleen will send the net sheet by ${J4}. The inspection is on ${J4}.`, fact(`Colleen will send the net sheet by ${J6}.`, `Colleen will send the net sheet by ${J4}.`)), LINE);
+  // Both went to the same new day, and a second note of the same thing changes nothing.
+  assert.deepEqual(now(`It is all on ${J4}.`, inspection(J5), sheet(J5)), [[`${J4} > ${J5}`], false]);
+  assert.deepEqual(now(`The condo inspection is on ${J4}.`, inspection(J5), fact(`Maeve will be home for the condo inspection on ${J4}.`)), [[`${J4} > ${J5}`], false]);
+  // The same thing was given two days. Nobody can say which one is right.
+  assert.deepEqual(now(`The condo inspection is on ${J4}.`, inspection(J5), inspection(J6)), LINE);
+});
+
+test("ra-2: the same amount of another thing in the summary stays", () => {
+  const ROOF = ["The roof repair costs $6,000.", "The roof repair costs $5,000."] as const;
+  const BOTH = "The seller gives a $5,000 credit, and the roof repair costs $5,000.";
+  assert.deepEqual(now(BOTH, fact(...ROOF), fact("The seller gives a $5,000 credit.")), LINE);
+  assert.deepEqual(now(BOTH, fact(...ROOF)), LINE);
+  assert.deepEqual(now("They have $60,000 saved and put $60,000 down.", fact("They put $50,000 down.", "They put $60,000 down."), fact("They have $60,000 saved.")), LINE);
+  assert.deepEqual(now("The buyers put $10,000 in earnest money.", fact("The roof credit is $8,000.", "The roof credit is $10,000."), fact("The earnest money is $10,000."))[0], []);
+  assert.deepEqual(now("27 Tanner Street is listed at $540,000. Walter will ask the bank for the letter.", fact("Walter will ask the bank for the letter for $520,000.", "Walter will ask the bank for the letter for $540,000."), fact("27 Tanner Street is listed at $540,000."))[0], []);
+  // Alone in the conversation, or by its own kind, it is struck as before.
+  assert.deepEqual(now("The roof repair costs $5,000.", fact(...ROOF)), [["$5,000 > $6,000"], false]);
+  assert.deepEqual(now("They can spend up to $450K.", fact("Their top budget is $475,000.", "Their top budget is $450,000.")), [["$450K > $475,000"], false]);
+  assert.deepEqual(now("They will list at $540,000, and the bank approved $540,000.", fact("The list price is $560,000.", "The list price is $540,000."), fact("The bank approved them for $540,000.")), [["$540,000 > $560,000"], false]);
+  // The amount is a part of a longer one.
+  assert.deepEqual(now("The estate is worth $5,000,000. The roof repair costs $5,000.", fact(...ROOF)), [["$5,000 > $6,000"], false]);
+});
+
+test("ra-1: an older day or amount that stays plain in the summary has the line", () => {
+  assert.deepEqual(now("Otto wants two bedrooms under $400,000.", fact("Otto's budget is $425,000.", "Otto's budget is $400,000.")), LINE);
+  assert.deepEqual(now("The tour of 27 Tanner Street is on Saturday, January 2.", fact("Walter will show Hugo 27 Tanner Street on Sunday, January 3.", "Walter will show Hugo 27 Tanner Street on Saturday, January 2.")), LINE);
+  assert.deepEqual(now(`Nora Quill is under contract and closing is set for ${J6}.`, fact("Nora closes on Friday, January 8.", `Nora closes on ${J6}.`)), [[`${J6} > Friday, January 8`], false]);
+  // Another note gives it to the thing the summary names: nothing is out of date.
+  assert.deepEqual(now(`The home inspection is on ${J5}.`, fact("Judith will send the net sheet by Friday, January 8.", `Judith will send the net sheet by ${J5}.`), fact(`The home inspection is on ${J5} at 9 AM.`)), [[], false]);
+  assert.deepEqual(now(`The home inspection is on ${J5}.`, fact("Judith will send the net sheet by Friday, January 8.", `Judith will send the net sheet by ${J5}.`), fact(`The home inspection is on ${J5} at 9 AM.`, undefined, { verdict: "declined" })), LINE);
 });
 
 test("uaj-3, eu-F3: another note that still says the older day or amount is named", () => {

@@ -2,8 +2,9 @@
 import type { Fact } from "@/lib/types";
 import { otherThing, thingOf } from "@/lib/server/movedPromise";
 import { addresses, dayForm, longDay, samePlace } from "@/lib/server/work";
-import { amountParts, correctedAway, namesGone, stillThere, type AmountPart, type CorrectedAway } from "./amounts";
+import { amountParts, correctedAway, namesGone, stillThere, whereNamed, type AmountPart, type CorrectedAway } from "./amounts";
 import { rewordedSince, saidDays } from "./figures";
+import { thingsIn } from "./years";
 
 type Note = Pick<Fact, "statement" | "ai_statement"> & { section: string; verdict: string } & Partial<Pick<Fact, "follow_up_date" | "day_was">>;
 
@@ -55,29 +56,37 @@ function partAround(text: string, start: number, end: number): string {
   return `${front.slice(from ? from.index + from[0].length : 0)} ${behind.slice(0, behind.search(edge) < 0 ? undefined : behind.search(edge))}`;
 }
 
+/** In front of an amount or a day that the text itself calls the older one: "moved from January 5". */
+const WAS_BEFORE = /\b(?:from|instead of|not|off|was|were)\s+$/i;
+
 type Place = { start: number; end: number; about: "same" | "other" | "unsure" };
 /** Where a text says what a correction took out of a sentence, and whether it says it of the same thing there. */
 function placesOf(text: string, before: string, c: CorrectedAway, read: string): Place[] {
-  const found: Place[] = [];
   const by = (sentence: string, at: number) => /\b(?:by|due|until|no later than)\s+(?:on\s+)?$/i.test(sentence.slice(0, at));
   const homes = [before, text].map(addresses);
-  let left = text;
-  for (let is = stillThere(left, [c])[0]?.is; is; is = stillThere(left, [c])[0]?.is) {
-    const [start, end] = [left.indexOf(is), left.indexOf(is) + is.length];
-    left = left.slice(0, start) + "_".repeat(is.length) + left.slice(end);
-    const own = stillThere(before, [c])[0]?.is;
-    const at = own ? before.indexOf(own) : -1;
-    if (homes[0].length && homes[1].length && !homes[0].some((a) => homes[1].some((b) => samePlace(a, b)))) found.push({ start, end, about: "other" });
-    else if (typeof c.was === "string") {
-      const [mine, theirs] = [thingOf(before, c.was, read), thingOf(text, c.was, read)];
-      const known = !!mine?.word && !!theirs?.word;
-      found.push({ start, end, about: known && otherThing(mine, theirs) ? "other" : known && by(before, at) === by(text, start) ? "same" : "unsure" });
-    } else {
-      const [mine, theirs] = [kindsIn(partAround(before, at, at + (own?.length ?? 0))), kindsIn(partAround(text, start, end))];
-      found.push({ start, end, about: mine.length && theirs.length && !mine.some((k) => theirs.includes(k)) ? "other" : "same" });
+  const elsewhere = homes[0].length > 0 && homes[1].length > 0 && !homes[0].some((a) => homes[1].some((b) => samePlace(a, b)));
+  const own = whereNamed(before, c)[0];
+  const about = (p: { start: number; end: number; another: boolean }): Place["about"] => {
+    if (elsewhere || p.another) return "other";
+    if (typeof c.was === "string") {
+      const thing = (words: string) => thingOf(words.replace(/\bclos(?:es?|ed)\b/gi, "closing"), c.was as string, read);
+      const [mine, theirs] = [thing(before), thing(text)];
+      if (!mine?.word || !theirs?.word) return "unsure";
+      // Of a sentence with several parts the one the day stands in says whose it is: "After the inspection, Colleen will send the net sheet on".
+      const from = [...text.slice(0, p.start).matchAll(/[,;]\s|\b(?:and|but|while)\s/g)].at(-1);
+      const near = from && thing(text.slice(from.index + from[0].length));
+      if (otherThing(mine, theirs) || (near?.words.length && otherThing(mine, near))) return "other";
+      if (own && by(before, own.start) === by(text, p.start)) return "same";
+      // "The condo inspection on" and "the condo net sheet by": one is due by a day, the other is on it, and only the condo is in both.
+      return mine.word.replace(/s$/, "") === theirs.word.replace(/s$/, "") ? "unsure" : "other";
     }
-  }
-  return found;
+    const [mine, theirs] = [own ? partAround(before, own.start, own.end) : "", partAround(text, p.start, p.end)];
+    const [kinds, others] = [mine, theirs].map(kindsIn);
+    if (kinds.length && others.length) return kinds.some((k) => others.includes(k)) ? "same" : "other";
+    // Words that name no kind leave open what the amount is of. Without a word in common it is another one: "They have $60,000 saved" beside "They put $60,000 down".
+    return kinds.length || others.length || thingsIn(mine).some((w) => thingsIn(theirs).includes(w)) ? "unsure" : "other";
+  };
+  return whereNamed(text, c).map((p) => ({ start: p.start, end: p.end, about: about(p) }));
 }
 
 type Reworded = Pick<Fact, "id" | "event_id" | "statement" | "verdict" | "corrected_from" | "summary_newer">;
@@ -97,13 +106,25 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
     const away = correctedAway(before, n.statement, read);
     if (withoutGone(before, away) !== withoutGone(n.statement, correctedAway(n.statement, before, read))) older = true;
     for (const c of away) {
-      const places = placesOf(summary, before, c, read).filter((p) => p.about !== "other" && !/\b(?:from|instead of|not|off|was|were)\s+$/i.test(summary.slice(0, p.start)));
+      const named = placesOf(summary, before, c, read);
       const holdsNew = c.now !== null && stillThere(summary, correctedAway(n.statement, before, read)).length > 0;
-      // Nobody else in the conversation has this day, so a sentence that does not say what it is of can only mean this one.
-      const alone = !notes.some((x) => x !== n && x.verdict !== "declined" && namesGone(x.statement, [c]) && placesOf(x.statement, before, c, read).some((p) => p.about !== "same"));
-      const sure = (p: Place) => p.about === "same" || alone;
-      if (places.length ? c.now === null || holdsNew || !places.every(sure) : !namesGone(summary, [c]) && (typeof c.was === "number" ? numbers(summary).some((x) => same((c.was as number) / 100, x)) : mayMean(summary, c.was, read))) older = true;
-      else for (const p of places) if (!marks.some((m) => m.start < p.end && p.start < m.end)) marks.push({ start: p.start, end: p.end, now: c.now as string });
+      // The other notes that had this day or amount when the summary was written, by where the summary says it of them.
+      const others = notes.filter((x) => x !== n && x.verdict !== "declined").flatMap((x) => {
+        const words = rewordedSince(x) ? (x.corrected_from as string) : x.statement;
+        if (!namesGone(words, [c])) return [];
+        const moved = rewordedSince(x) ? correctedAway(words, x.statement, read).find((o) => o.was === c.was) : undefined;
+        const theirs = placesOf(words, before, c, read);
+        // One that was given the same new one, or that speaks of the same thing, changes nothing here.
+        if (moved ? moved.now === c.now : theirs.length && theirs.every((p) => p.about === "same")) return [];
+        return [placesOf(summary, words, c, read).filter((p) => p.about === "same").map((p) => p.start)];
+      });
+      const ofAnother = (p: Place) => others.some((o) => o.includes(p.start));
+      // Nobody else in the conversation has it, so one sentence that does not say what it is of can only mean this one.
+      const sure = (p: Place) => c.now !== null && !holdsNew && (p.about === "same" ? !ofAnother(p) : p.about === "unsure" && !others.length && named.length === 1);
+      // What the summary itself calls the older one is right as it stands, and so is what it surely says of another note.
+      const places = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start)) && !(p.about === "other" && ofAnother(p)));
+      if (places.length ? !places.every(sure) : !named.length && (typeof c.was === "number" ? numbers(summary).some((x) => same((c.was as number) / 100, x)) : mayMean(summary, c.was, read))) older = true;
+      for (const p of places.filter(sure)) if (!marks.some((m) => m.start < p.end && p.start < m.end)) marks.push({ start: p.start, end: p.end, now: c.now as string });
     }
   }
   const parts: AmountPart[] = [];
@@ -121,8 +142,8 @@ export function stillSays(note: Reworded, notes: Reworded[], read: string): stri
   for (const n of notes) {
     if (n.id === note.id || n.event_id !== note.event_id || n.verdict === "declined" || !n.corrected_from || n.corrected_from === n.statement) continue;
     for (const c of correctedAway(n.corrected_from, n.statement, read)) {
-      const place = placesOf(note.statement, n.corrected_from, c, read).find((p) => p.about === "same");
-      if (place && !/\b(?:from|instead of|not|off|was|were)\s+$/i.test(note.statement.slice(0, place.start))) return note.statement.slice(place.start, place.end);
+      const place = placesOf(note.statement, n.corrected_from, c, read).find((p) => p.about === "same" || (p.about === "unsure" && typeof c.was === "number"));
+      if (place && !WAS_BEFORE.test(note.statement.slice(0, place.start))) return note.statement.slice(place.start, place.end);
     }
   }
   return null;
