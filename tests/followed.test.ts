@@ -6132,6 +6132,31 @@ stillDay("rf3-2: a checked day stays on home while only an unchecked question pu
   assert.deepEqual(await coming(), []);
 });
 
+stillDay("rf3-2: the checked day also stays, on home and on Today, while a question about it waits for the User", async () => {
+  clean();
+  tables.notifications = [];
+  const closing: Row = { section: "timeline", tag: "Milestone", statement: "The closing is on Wednesday, December 30.", follow_up_date: "2026-12-30" };
+  const asks = "Does the closing move to Thursday, December 31?";
+  const coming = async () => (await herCard()).coming.map((c: Row) => c.text);
+  const today = async () => (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => i.title);
+  const first = await add(user, "First call", "text_upload", [closing]);
+  await submit(first);
+  const old = factOf(first);
+  const second = await add(user, "Second call", "text_upload", [{ section: "questions", tag: "Open", statement: asks, supersedes_id: old.id, change_type: "changed" }], [old.id]);
+  const question = tables.facts.find((f) => f.statement === asks) as Row;
+  await va("setVerdict", { fact_id: question.id, verdict: "insufficient" });
+  await va("submitEvent", { event_id: second, checks: CHECKS });
+  assert.deepEqual([await coming(), await today()], [[closing.statement], [closing.statement]]);
+  // Answered in the User's own words, the older day is not said any more. Taken back, it is.
+  await user("answerFact", { fact_id: question.id, answer: "answer", words: "Yes, it does.", asked: null });
+  assert.deepEqual([await coming(), await today()], [[], ["Yes, it does."]]);
+  await user("answerFact", { fact_id: question.id, answer: "undo" });
+  assert.deepEqual([await coming(), await today()], [[closing.statement], [closing.statement]]);
+  // The answer that it is not so leaves the day.
+  await user("answerFact", { fact_id: question.id, answer: "no" });
+  assert.deepEqual([await coming(), (await today()).includes(closing.statement)], [[closing.statement], true]);
+});
+
 stillDay("re-6: a day set by hand back to the one in the words is right again everywhere, and only a newer note takes it", async () => {
   const [A, B, C] = ["Tuesday, January 5 at 9 AM", "Friday, January 8 at 2 PM", "Saturday, January 9 at 1 PM"];
   const thing: Row = { section: "timeline", tag: "Milestone", statement: `The home inspection is on ${A}.` };

@@ -57,12 +57,14 @@ export async function comingUp(
   const guessed = (n: Pick<Row, "section" | "verified_by" | "events" | "said_at">) => n.section === "questions" && !n.said_at && n.verified_by !== user.id && (Array.isArray(n.events) ? n.events[0] : n.events)?.status !== "submitted";
   // It stands whatever it is: also a day that only such a question puts in doubt.
   const ids = rows.map((r) => r.id);
-  const later = await everyOf<Pick<Row, "section" | "verified_by" | "events"> & { id: string; event_id: string; supersedes_id: string }>(ids, (part) => db().from("facts").select("id,event_id,supersedes_id,section,verified_by,events!inner(status)").in("supersedes_id", part).neq("verdict", "declined").order("id"), fail);
+  const later = await everyOf<Pick<Row, "section" | "verdict" | "verified_by" | "events"> & { id: string; event_id: string; supersedes_id: string; resolved_at: string | null }>(ids, (part) => db().from("facts").select("id,event_id,supersedes_id,section,verdict,resolved_at,verified_by,events!inner(status)").in("supersedes_id", part).neq("verdict", "declined").order("id"), fail);
+  // One the VA left for the User replaces nothing until the User answers, as on the client's page.
+  const waits = (n: (typeof later)[number]) => guessed(n) || (n.section === "questions" && n.verdict === "insufficient" && !n.resolved_at);
   // Once that one is answered itself, nothing waits for it any more.
   const over = await replaced(later.map((n) => n.id));
   // The read calls what such a question replaces settled as well. Another conversation that settled it did.
   const settledElse = (id: string) => (settled.get(id) ?? []).some((e) => !later.some((n) => n.supersedes_id === id && n.event_id === e));
-  const stands = new Set(ids.filter((id) => later.some((n) => n.supersedes_id === id) && !settledElse(id) && later.every((n) => n.supersedes_id !== id || (guessed(n) && !over.has(n.id) && !settled.has(n.id)))));
+  const stands = new Set(ids.filter((id) => later.some((n) => n.supersedes_id === id) && !settledElse(id) && later.every((n) => n.supersedes_id !== id || (waits(n) && !over.has(n.id) && !settled.has(n.id)))));
   const [old, days, said] = await Promise.all([replaced(rows.map((r) => r.id)), daysOn(rows.map(idea).filter(Boolean)), promisesNow(rows)]);
   const notes = rows.flatMap((r) => {
     const heard = Array.isArray(r.events) ? r.events[0] : r.events;

@@ -1378,12 +1378,12 @@ async function earlierNotes(notes: { id?: string; supersedes_id: string | null }
   return [...found];
 }
 
-type LaterNote = { id: string; section: string; verdict: string; event_id: string; supersedes_id: string };
+type LaterNote = { id: string; section: string; verdict: string; resolved_at: string | null; event_id: string; supersedes_id: string };
 /** The notes that replaced these in later conversations, however many came one after another, by the note they began with. */
 async function laterNotes(ids: string[]): Promise<Map<string, LaterNote[]>> {
   const found = new Map<string, LaterNote[]>(ids.map((id) => [id, []]));
   for (let next = new Map(ids.map((id) => [id, [id]])); next.size; ) {
-    const rows = await inParts([...next.keys()], 100, async (part) => q(await db().from("facts").select("id,section,verdict,event_id,supersedes_id").in("supersedes_id", part)) as LaterNote[]);
+    const rows = await inParts([...next.keys()], 100, async (part) => q(await db().from("facts").select("id,section,verdict,resolved_at,event_id,supersedes_id").in("supersedes_id", part)) as LaterNote[]);
     const after = new Map<string, string[]>();
     for (const r of rows) {
       const roots = (next.get(r.supersedes_id) ?? []).filter((root) => !found.get(root)?.some((x) => x.id === r.id));
@@ -1412,10 +1412,10 @@ async function ticketedNotes(notes: Pick<Fact, "id" | "section" | "supersedes_id
   return notes.filter((n) => had.has(n.id) || later.has(n.id) || held.some((h) => h.notes.has(n.id) || (!!n.supersedes_id && h.task.status !== "delivered" && h.notes.has(n.supersedes_id)))).map((n) => n.id);
 }
 
-/** Which of these notes a newer one that stands has replaced, for the lists. Also one that waits for its check or for the User's answer. */
-async function replacedNotes(ids: string[]): Promise<Set<string>> {
+/** Which of these notes a newer one that stands has replaced, for the lists. Also one that waits for its check or for the User's answer. answered: a question left for the User counts only once the User has answered it. */
+async function replacedNotes(ids: string[], answered = false): Promise<Set<string>> {
   const later = await inParts(ids, 100, async (part) => [...(await laterNotes(part))]);
-  return new Set(later.filter(([, notes]) => notes.some((x) => x.verdict !== "declined")).map(([id]) => id));
+  return new Set(later.filter(([, notes]) => notes.some((x) => x.verdict !== "declined" && !(answered && x.section === "questions" && x.verdict === "insufficient" && !x.resolved_at))).map(([id]) => id));
 }
 
 /** The later notes of these promises that count already: accepted, in a conversation that was submitted. */

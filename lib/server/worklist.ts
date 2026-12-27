@@ -915,7 +915,7 @@ export function monthsBetween(from: number, to: number): string[] {
 }
 
 /** Which of these notes a newer note that stands has replaced, also one in a conversation that still waits for its check. */
-export type Replaced = (ids: string[]) => Promise<Set<string>>;
+export type Replaced = (ids: string[], answered?: boolean) => Promise<Set<string>>;
 /** The sentences of the promises among these notes that name an older amount, with the one that stands now, by note. */
 export type PromisesNow = (notes: { id: string; section: string; statement: string; verdict: string }[]) => Promise<Map<string, string>>;
 
@@ -1137,7 +1137,8 @@ export function worklistHandlers(kit: ServerKit, changesOn: (tasks: ChangeTask[]
         changesOn(ticketRows).then((changes) => marksOn(ticketRows, changes, p, failed)),
         struck([...ticketRows, ...written.values(), ...(forAdmin?.finished ?? [])]),
         doubtsOn(ticketRows.map((t) => t.id)),
-        replacedNotes(noteRows.map((n) => n.id)),
+        // The day stands until the User has answered the question that puts it in doubt, as on home.
+        replacedNotes(noteRows.map((n) => n.id), true),
         daysSet(noteRows.map((n) => suggested(n.tasks)).filter(Boolean), failed),
         emails.length ? inParts(emails, 40, async (part) => (((await db().from("client_contacts").select("agent_id,project_id,value").eq("kind", "email").in("value", part)).data ?? []) as { agent_id: string; project_id: string; value: string }[])) : null,
         leadAnswers(rows<ConversationIn>(conversationRes).filter((e) => e.status === "in_review").map((e) => e.id), failed),
