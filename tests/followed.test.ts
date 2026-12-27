@@ -1540,6 +1540,26 @@ test("hm3-1: a middle promise read last gets the request when the last one falls
   assert.deepEqual((await requests()).map((r: Row) => r.slice(0, 3)), [["received", "Diane will send Connie the sales by Wednesday, December 30.", "2026-12-30"]]);
 });
 
+test("hm3-1: an older promise that is tied to a later next step without work keeps its request, and both stand", async () => {
+  for (const [later, tag] of [["Diane will call Connie about the sales on Monday, December 28.", "User"], ["Connie will look at the sales on Monday, December 28.", "Client"]]) {
+    for (const k of ["events", "facts", "tasks", "task_messages", "audit_log"]) tables[k] = [];
+    const newer = await add(user, "Saturday", "text_upload", [{ section: "next_steps", tag, statement: later }], [], TALK, DEC26);
+    const older = await add(user, "Monday", "text_upload", [sales(...WED, { supersedes_id: factOf(newer).id, change_type: "changed" })], [], TALK, DEC21);
+    assert.deepEqual([factOf(newer).supersedes_id ?? null, factOf(older).supersedes_id, factOf(older).change_type], [null, null, "new"]);
+    await submit(older);
+    await submit(newer);
+    assert.deepEqual(new Set(await readsNow()), new Set([later, "Diane will send Connie the sales by Wednesday, December 30."]));
+    assert.deepEqual((await requests()).map((r: Row) => r.slice(0, 3)), [["received", "Diane will send Connie the sales by Wednesday, December 30.", "2026-12-30"]]);
+  }
+});
+
+test("hm3-1: an older meeting does not come up beside the later day it was moved to, also with a task to prepare for it", async () => {
+  const newer = await add(user, "Saturday", "text_upload", [{ section: "next_steps", tag: "User", statement: "Diane will meet Connie at the house on Friday, January 8." }], [], TALK, DEC26);
+  const older = await add(user, "Monday", "text_upload", [{ section: "next_steps", tag: "User", statement: "Diane will meet Connie at the house on Tuesday, January 5.", suggested_task: SALES, supersedes_id: factOf(newer).id, change_type: "changed" }], [], TALK, DEC21);
+  assert.equal(factOf(newer).supersedes_id, factOf(older).id);
+  assert.deepEqual([await readsNow(), tables.tasks], [["Diane will meet Connie at the house on Friday, January 8."], []]);
+});
+
 test("hm3-1: moved to a client whose newer conversation says otherwise, the older one stays behind it", async () => {
   const other = randomUUID();
   tables.projects.push({ ...tables.projects[0], id: other, client_name: "Dana Whitfield" });

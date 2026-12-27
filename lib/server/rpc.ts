@@ -1109,13 +1109,13 @@ async function runExtraction(eventId: string) {
 
   // Earlier conversations count whether or not the VA has checked them yet, so a second upload does not repeat the first.
   const earlier = (await everyRow((from, to) => db().from("events").select("id,occurred_at").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"]).neq("id", eventId).order("id").range(from, to))) as { id: string; occurred_at: string }[];
-  let prior: { id: string; event_id: string; section: string; statement: string; supersedes_id?: string | null }[] = [];
+  let prior: { id: string; event_id: string; section: string; tag: string | null; statement: string; suggested_task: SuggestedTask | null; supersedes_id?: string | null }[] = [];
   let corrections: { now: string; before: string }[] = [];
   if (earlier.length) {
     prior = await newestIn<(typeof prior)[number] & { created_at: string }>(earlier.map((e) => e.id), 1000, (part) =>
       db()
         .from("facts")
-        .select("id,event_id,section,statement,supersedes_id,created_at")
+        .select("id,event_id,section,tag,statement,suggested_task,supersedes_id,created_at")
         .eq("project_id", project.id)
         .in("event_id", part)
         // One that waits for the User's answer stands too, and a newer conversation can replace it.
@@ -1167,17 +1167,20 @@ async function runExtraction(eventId: string) {
   const zone = agentRow?.timezone ?? "America/Los_Angeles";
   const said = userDay(event.occurred_at, zone);
   const newer = new Set(earlier.filter((e) => userDay(e.occurred_at, zone) > said).map((e) => e.id));
-  const later = new Map(prior.filter((f) => newer.has(f.event_id)).map((f) => [f.id, f.section]));
+  const later = new Map(prior.filter((f) => newer.has(f.event_id)).map((f) => [f.id, f]));
   result.settles = result.settles.filter((id) => !later.has(id));
   const apart = await tieAnew(event, project, agentRow?.name ?? null, sorted.map((f, i) => ({ f, heard: heard[i], speakers: f.lineIdx.map((n) => ({ speaker: lines[n].speaker })) })), prior, result.settles);
   const settles = result.settles.filter((id) => !apart.has(id));
   // Where the model ties a note to a later one, the tie is turned round: by position, the later note that replaces it.
   const turned = new Map<number, string>();
   sorted.forEach((f, position) => {
-    const section = later.get(f.supersedes_id ?? "");
-    if (!section) return;
+    const over = later.get(f.supersedes_id ?? "");
+    if (!over) return;
+    const section = over.section;
+    // Behind a later note without work a promise would never get its request. Then both stand.
+    const lost = f.section === "next_steps" && isWork(f.tag) && !!f.suggested_task && (f.tag === "Request" || !attends(f.statement)) && !(isWork(over.tag) && over.suggested_task);
     // A later question or promise does not take the place of what was only said about it, nor the other way round.
-    if (section === f.section || ![section, f.section].some((s) => OPEN_SECTIONS.includes(s as Section))) turned.set(position, f.supersedes_id as string);
+    if (!lost && (section === f.section || ![section, f.section].some((s) => OPEN_SECTIONS.includes(s as Section)))) turned.set(position, f.supersedes_id as string);
     Object.assign(f, { supersedes_id: null, change_type: "new", changed_from: null });
   });
   // The day of the photos or the closing is no day of the promise, also when the model took it for one.
