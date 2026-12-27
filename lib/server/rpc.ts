@@ -2101,7 +2101,7 @@ async function finishedFor(tasks: Task[], standing: Set<string>): Promise<Map<st
   return found;
 }
 
-/** The notes among these conversations, typed since a client was last spoken to, that only name a person: the client's page of the User passes over them for its latest conversation. One that is still being read says nothing yet. */
+/** The notes among these conversations, typed since a client was last spoken to, that only name a person: the client's page of the User passes over them for its latest conversation. One that is still being read says nothing yet, and a checked one without notes says nothing. */
 async function onlyPeople(events: { id: string; project_id: string; source: string; status: string; occurred_at: string }[]): Promise<Set<string>> {
   const talks = new Map<string, string>();
   for (const e of events) if (e.source !== "note" && e.occurred_at > (talks.get(e.project_id) ?? "")) talks.set(e.project_id, e.occurred_at);
@@ -2109,7 +2109,7 @@ async function onlyPeople(events: { id: string; project_id: string; source: stri
   const facts = await everyOf<{ event_id: string; section: string; verdict: string }>(typed.map((e) => e.id), (part) => db().from("facts").select("event_id,section,verdict").in("event_id", part).neq("verdict", "declined").order("id"), unread);
   // A question that nobody has checked is not on that page.
   const said = facts.filter((f) => f.section !== "questions" || f.verdict !== "pending");
-  return new Set(typed.filter((e) => ["processing", "extracting"].includes(e.status) || (said.some((f) => f.event_id === e.id) && said.every((f) => f.event_id !== e.id || f.section === "people"))).map((e) => e.id));
+  return new Set(typed.filter((e) => ["processing", "extracting"].includes(e.status) || (e.status === "submitted" && !facts.some((f) => f.event_id === e.id)) || (said.some((f) => f.event_id === e.id) && said.every((f) => f.event_id !== e.id || f.section === "people"))).map((e) => e.id));
 }
 
 /** Every client, the past ones too: the lists set those apart by archived_at. forHer: the User reads it herself, so it also says what waits on her, what comes up and what was finished. */

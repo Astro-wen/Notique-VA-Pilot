@@ -2272,6 +2272,12 @@ test("uc2j-7: a note with only a person and a number is not the last conversatio
   tables.facts.pop();
   Object.assign(tables.events.find((e) => e.id === typed) as Row, { source: "text_upload" });
   assert.equal(await last(), "2026-12-26T18:00:00Z");
+  // Nothing came out of it: until the VA has checked it the page says so, and then it passes over it.
+  const thanks = await add(user, "Thanks", "note", []);
+  at(thanks, "2026-12-27T18:00:00Z");
+  assert.equal(await last(), "2026-12-27T18:00:00Z");
+  await submit(thanks);
+  assert.equal(await last(), "2026-12-26T18:00:00Z");
 });
 
 test("vp-1: Ruth has the new day for the letter, and the letter keeps January 4", async () => {
