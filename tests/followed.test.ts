@@ -5502,6 +5502,27 @@ stillDay("ed2-3: one day for one inspection, also where the newer note names the
   assert.deepEqual(await struckNotes(), ["Diane will let the photographer in at 62 Quarry Lane on ~Wednesday, December 30 at 11 AM~Saturday, January 2 at 11 AM."]);
 });
 
+stillDay("ed2-2 re-7 re-1: an hour with its minutes is one hour, and 9 AM is not 9 PM", async () => {
+  const D = "Tuesday, January 5";
+  // Only the hour changed: a draft with the older one is never without a line.
+  for (const [was, now, draft] of [["9 AM", "2 PM", "9:00 AM"], ["9:00 AM", "2:00 PM", "9 AM"], ["9:00 AM", "9:30 AM", "9:00 AM"], ["9 AM", "9 PM", "9 AM"], ["noon", "2 PM", "12 PM"]]) {
+    const check: Row = { ...CHECKUP, statement: `The home inspection is on ${D} at ${was}.` };
+    const next = `The home inspection is on ${D} at ${now}.`;
+    await movedIn([check], [[check, next]]);
+    const row = tables.task_drafts.find((d) => d.task_id === tables.tasks[0].id) as Row;
+    const over = async (hour: string) => { row.body = `The home inspection is on ${D} at ${hour}.`; return ((await va("getTask", { task_id: tables.tasks[0].id })).draft.changed ?? []).map((c: Row) => c.statement); };
+    assert.deepEqual([await over(draft), await over(now)], [[next], []], `${was} ${now}`);
+  }
+  // Another hour of that day is another visit, also on the shared page.
+  const check: Row = { ...CHECKUP, statement: `The home inspection is on ${D} at 9:00 AM.` };
+  const others = ["at 1:00 PM", "at 9:30 AM", "at 9 PM"].map((hour) => visitor(`Luis Ortega will inspect the house on ${D} ${hour}.`));
+  await movedIn([check, ...others, visitor(`Dale Voss will inspect the house on ${D} at 9 AM.`)], [[check, "The home inspection is on Friday, January 8 at 2:00 PM."]]);
+  assert.deepEqual(await struckNotes(), [`Dale Voss will inspect the house on ~${D} at 9 AM~Friday, January 8 at 2:00 PM.`]);
+  const { token } = await va("createShareLink", { project_id: PROJECT });
+  const shared = ((await va("shareView", { token })) as Row).facts.map((f: Row) => f.statement);
+  for (const n of others) assert.ok(shared.includes(n.statement), n.statement);
+});
+
 stillDay("also-p6: what comes up leaves out a note about a person whose day moved, and a promise names the new day of another thing", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };
   const RULE: Row = { section: "people", tag: "Vendor", statement: "Dale Voss will do the home inspection on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };

@@ -7,7 +7,7 @@ import { carrier, correctedAway, sameThing, withoutPlaces, type AmountPart } fro
 import { saidDays } from "@/lib/client/figures";
 import { ownThings, thingsIn } from "@/lib/client/years";
 import type { ChangedSince } from "@/lib/types";
-import { hours, withoutLeftDay } from "./changes";
+import { hours, sameHour, withoutLeftDay } from "./changes";
 import { CLOCK, NOT_HERS, WHICH_ONES, dayKind, sentenceStart, timeBehind } from "./daykind";
 import { addresses, dayForm, longDay, samePlace } from "./work";
 
@@ -130,11 +130,11 @@ export function anotherOne(sentence: string, thing: DayThing | null, day: { star
   const kind = thing?.word && new RegExp(`(\\p{Ll}{4,})\\s+${thing.word}(?!\\p{L})`, "u").exec(sentence)?.[1];
   const [here, there] = [addresses(sentence), addresses(words)];
   const lacks = (which: string[], text: string) => which.some((w) => !text.toLowerCase().includes(w));
-  const [mine, theirs] = [hours(sentence), hours(before)].map((all) => all.map((h) => h.replace(/[ap]m$/, "")));
+  const [mine, theirs] = [hours(sentence), hours(before)];
   return (!!kind && ownThings(kind).some((w) => !ownThings(words).includes(w)))
     || (here.length > 0 && there.length > 0 && !here.some((x) => there.some((y) => samePlace(x, y))))
     || lacks(whichOne(sentence, day?.start), words) || lacks([before, now].flatMap((x) => whichOne(x)), sentence)
-    || (mine.length > 0 && theirs.length > 0 && !mine.some((h) => theirs.includes(h)));
+    || (mine.length > 0 && theirs.length > 0 && !mine.some((h) => theirs.some((x) => sameHour(x, h))));
 }
 
 /** What a day is called by when it says nothing of its own: "the inspection visit" can be the inspection. */

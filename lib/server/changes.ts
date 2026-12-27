@@ -388,10 +388,13 @@ function saysSame(n: ChangeNote, before: string): boolean {
 
 /* ---------- What a change took away ---------- */
 
-const CLOCK = /\b(\d{1,2})(?::(\d{2}))?\s?([ap])\.?m\b|\b(noon|midnight)\b|\bat\s+(\d{1,2})(?::(\d{2}))?\b(?!\s+(?:[NSEW]\.?\s+)?[A-Z\d])/gi;
+const CLOCK = /\b(\d{1,2})(?::(\d{2}))?\s?([ap])\.?m\b|\b(noon|midnight)\b|\bat\s+(\d{1,2})(?::(\d{2}))?\b(?!:\d|\s?[ap]\.?m\b|\s+(?:[NSEW]\.?\s+)?[A-Z\d])/gi;
 const WEEKDAYS = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/gi;
 /** The hours a sentence gives: "10am", "10" when it says no more, "noon". */
 export const hours = (text: string) => [...text.matchAll(CLOCK)].map((m) => (m[4] ? m[4].toLowerCase() : `${m[1] ?? m[5]}${(m[2] ?? m[6] ?? "00") === "00" ? "" : `:${m[2] ?? m[6]}`}${m[3] ? `${m[3].toLowerCase()}m` : ""}`));
+const inFigures = (h: string) => (h === "noon" ? "12pm" : h === "midnight" ? "12am" : h);
+/** Whether two hours can be the same one: "9" and "9am", "noon" and "12pm". "9am" and "9pm" are not. */
+export const sameHour = (a: string, b: string) => { const [x, y] = [inFigures(a), inFigures(b)]; return x === y || x === y.replace(/[ap]m$/, "") || y === x.replace(/[ap]m$/, ""); };
 const weekdaysIn = (text: string) => (text.match(WEEKDAYS) ?? []).map((d) => d.toLowerCase());
 const readOn = (n: ChangeNote) => n.created_at.slice(0, 10);
 
@@ -405,7 +408,7 @@ function otherDay(before: string, n: ChangeNote): boolean {
 /** Whether the newer sentence gives another day, hour or amount than the older one. A promise in other words is no change. */
 function movedFigure(before: string, n: ChangeNote): boolean {
   const now = hours(n.statement);
-  return otherDay(before, n) || amounts(before).some((a) => !amounts(n.statement).includes(a)) || hours(before).some((h) => !now.some((x) => x === h || x.replace(/[ap]m$/, "") === h || h.replace(/[ap]m$/, "") === x));
+  return otherDay(before, n) || amounts(before).some((a) => !amounts(n.statement).includes(a)) || hours(before).some((h) => !now.some((x) => sameHour(x, h)));
 }
 
 /** What another promise was due by is no day this work rests on: "Ruth will send the comps by Monday". */
@@ -613,7 +616,7 @@ export function untold(body: string, c: ChangedSince, told: CorrectedAway[]): bo
   const gone = [...older.flatMap((x) => correctedAway(x, now, c.at.slice(0, 10))), ...(c.away ?? [])];
   if (gone.some((g) => namesGone(body, [g]) && !told.some((t) => t.was === g.was && (t.now === g.now || !g.now)))) return true;
   // The day stands, and only its hour is another.
-  return !gone.length && older.flatMap(hours).some((h) => !hours(now).includes(h) && hours(body).includes(h));
+  return !gone.length && older.flatMap(hours).some((h) => !hours(now).some((x) => sameHour(x, h)) && hours(body).some((x) => sameHour(x, h)));
 }
 
 /** The older deadline of another promise, and the note that gives it a new one. */
@@ -809,13 +812,12 @@ function holdsTrace(text: string, c: Found, names: string[], written: string): b
   const turned = over || TURNS.test(now) !== TURNS.test(then) || NOT.test(now) !== NOT.test(then);
   const gone = said.flatMap((x) => correctedAway(x, now, readOn(c.note)));
   if (gone.some((x) => mayHold(text, x.was, now, written))) return true;
-  const bare = (h: string) => h.replace(/[ap]m$/, "");
-  const past = said.flatMap(hours).map(bare).filter((h) => !hours(now).map(bare).includes(h));
+  const past = said.flatMap(hours).filter((h) => !hours(now).some((x) => sameHour(x, h)));
   // The hour of another day is that of another thing: "the photo visit on Monday, January 4 at 10 AM".
   const days = said.flatMap((x) => (saidDays(x, readOn(c.note)) ?? []).map((d) => d.day));
   const others = days.length ? (saidDays(text, readOn(c.note)) ?? []).filter((d) => !days.includes(d.day)) : [];
   const left = others.reduceRight((all, d) => all.slice(0, d.start) + all.slice(d.end), text);
-  if (past.length && (HOUR_IN_WORDS.test(left) || hours(left).some((h) => past.includes(bare(h))))) return true;
+  if (past.length && (HOUR_IN_WORDS.test(left) || hours(left).some((h) => past.some((x) => sameHour(x, h))))) return true;
   const [has, stays] = [numbersIn(text), numbersIn(now)];
   if (said.flatMap(numbersIn).some((x) => !stays.includes(x) && has.includes(x))) return true;
   // Another place.
