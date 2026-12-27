@@ -310,7 +310,7 @@ export function onlyThey(lines: string[], own: string): (text: string) => boolea
 /** A summary without the last clause of a sentence, or the sentence, that doubt is true for. It never ends up empty. */
 export function withoutClause(summary: string, doubt: (text: string) => boolean): string {
   const kept = summary.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|St|Ct|Ave|Rd|Ln|Dr|Pl|Blvd)\.)\s+/).flatMap((sentence) => {
-    const cut = /^(.+),\s+(?:and|but|while)\s+(.+)$/su.exec(sentence);
+    const cut = /^([\s\S]+),\s+(?:and|but|while)\s+([\s\S]+)$/u.exec(sentence);
     if (cut) return doubt(cut[2]) && !doubt(cut[1]) ? [`${cut[1]}.`] : [sentence];
     return doubt(sentence) ? [] : [sentence];
   });
