@@ -5646,6 +5646,16 @@ stillDay("re3-4: a promise to meet the roofer keeps its day when the home inspec
   assert.deepEqual(await struckNotes(), [day(meets)]);
 });
 
+stillDay("re3-4: a trade that is only named beside the inspection does not keep the older day in a promise about the inspection itself", async () => {
+  const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
+  const W = (statement: string): Row => ({ section: "next_steps", tag: "User", statement });
+  const day = (n: Row) => n.statement.replace("Tuesday, January 5", "~Tuesday, January 5~Friday, January 8 at 2 PM");
+  const moved = ["Diane will meet Connie and her contractor at the home inspection on Tuesday, January 5.", "Diane will let Connie know that the home inspection is on Tuesday, January 5, and that the contractor comes along.", "Diane will be home for the home inspection on Tuesday, January 5 and pay the contractor.", "Diane will meet Connie at the home inspection on Tuesday, January 5 and bring the contractor's bid.", "Diane will be there with the roofer's report for the home inspection on Tuesday, January 5.", "Diane will meet the contractor at the inspection on Tuesday, January 5.", "Diane will let the contractor know that the inspection is on Tuesday, January 5."].map(W);
+  const kept = ["Diane will meet the roofers for the inspection on Tuesday, January 5.", "Diane will let the handyman in for the inspection on Tuesday, January 5.", "Diane will be home for the plumber for the inspection on Tuesday, January 5."].map(W);
+  await movedIn([check, ...moved, ...kept], [[check, "The home inspection is on Friday, January 8 at 2 PM."]]);
+  assert.deepEqual((await struckNotes()).sort(), moved.map(day).sort());
+});
+
 stillDay("ed2-2 re-7: a draft that still names the older day is never without a line over it", async () => {
   const O: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const W = (statement: string): Row => ({ section: "next_steps", tag: "User", statement, follow_up_date: "2027-01-05" });
