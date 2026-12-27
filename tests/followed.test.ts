@@ -5603,7 +5603,7 @@ stillDay("g13: the words of finished work are those of its newest version, howev
 stillDay("g22: work that is sent back keeps the state its row in Files had, until the new version comes", async () => {
   const first = await add(user, "First call", "text_upload", [CEDAR_THURSDAY]);
   await submit(first);
-  // One names the day, one has nothing to do with it, and one was not used yet, so it is told everything.
+  // One names the day, and two have nothing to do with it, whether they were used or not (eu-F2).
   const named = deliveredTexts("See you at the inspection on Thursday at 9.");
   const apart = deliveredTexts("The drive takes 41 minutes at 6:15 PM.");
   const unopened = deliveredTexts("The drive takes 24 minutes at 6:15 PM.");
@@ -5612,7 +5612,7 @@ stillDay("g22: work that is sent back keeps the state its row in Files had, unti
   await user("setTaskFeedback", { task_id: early.task.id, feedback: "revision_requested" });
   await submit(await add(user, "Second call", "text_upload", [{ ...CEDAR_SATURDAY, supersedes_id: factOf(first).id }]));
   const marks = async () => (await Promise.all([named, apart, unopened, early].map(({ task }) => marksOnFiles(task)))).flat();
-  const before = [true, false, true, false];
+  const before = [true, false, false, false];
   assert.deepEqual(await marks(), before);
   for (const { task } of [named, apart, unopened]) await user("setTaskFeedback", { task_id: task.id, feedback: "revision_requested" });
   assert.deepEqual(await marks(), before);
@@ -5621,9 +5621,9 @@ stillDay("g22: work that is sent back keeps the state its row in Files had, unti
   assert.deepEqual(await marks(), before);
   // The new version has a state of its own, also when it is sent back again.
   named.send("The dues are $210.");
-  assert.deepEqual(await marks(), [false, false, true, false]);
+  assert.deepEqual(await marks(), [false, false, false, false]);
   await user("setTaskFeedback", { task_id: named.task.id, feedback: "revision_requested" });
-  assert.deepEqual(await marks(), [false, false, true, false]);
+  assert.deepEqual(await marks(), [false, false, false, false]);
 });
 
 stillDay("g24: a name like 41 Quail Ridge is a place where a checked note, the card or another request of the client says so", async () => {

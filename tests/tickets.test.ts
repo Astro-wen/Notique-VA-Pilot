@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedAfter, changedSince, placesIn, stillStands, type ChangeNote, type WordStep, wordSteps } from "@/lib/server/changes";
+import { changedAfter, changedAfterForUser, changedSince, placesIn, stillStands, type ChangeNote, type WordStep, wordSteps } from "@/lib/server/changes";
 import { doubtLine, doubtsIn, keepLine } from "@/lib/server/doubt";
 import { NEEDED_BY, actsIn, hangsOn, ticketDay, type Act, type ChainNote, type LogRow } from "@/lib/server/needed";
 import { amountParts } from "@/lib/client/amounts";
@@ -650,6 +650,22 @@ test("d84: finished text without any amount is not told that only an amount chan
   assert.equal(told("budget", "Their budget is $540,000.", "Their budget is $565,000 now."), false);
   // In other words it may be another figure, so it is told.
   assert.ok(told("budget", "Their budget is $540,000.", "The bank says they can go up to $565,000."));
+});
+
+test("eu-F2: the User is told of finished work only what its text may still say, and the VA all of it", () => {
+  const list = (notes: ChangeNote[], text: string | null, over: object = {}, who = changedAfterForUser) => who(task({ status: "delivered", delivered_at: at(20), title: "Write to the stager", description: "", text, ...over }), notes, new Map()).length;
+  const price = moves("decisions", "Dorothy wants to list 9 Elm Way at $815,000.", "Dorothy wants to list 9 Elm Way at $819,000.");
+  const stager = "Hi Nora, could you stage the living room? Call me at 206-555-0142. Your fee of $1,200 is fine.";
+  assert.deepEqual([list(price, stager), list(price, stager, {}, changedAfter)], [0, 1]);
+  // Its request may name the price. The work does not.
+  assert.equal(list(price, stager, { description: "The house lists at $815,000." }), 0);
+  for (const text of [null, "Listed at $815,000.", "Listed at 815K.", "Around 815 I think.", "About eight hundred thousand.", "In the low 800s."]) assert.equal(list(price, text), 1, String(text));
+  const day = moves("timeline", "The listing goes live on Tuesday, January 5 at 9 AM.", "The listing goes live on Friday, January 8 at 2 PM.");
+  for (const text of ["Bring the trust papers and the deed.", "The signing is on Monday, January 11."]) assert.equal(list(day, text), 0, text);
+  for (const text of ["See you Tuesday.", "Ready by Jan 5.", "It is on the 5th.", "I will be there at 9.", "It goes live next week.", "Ready on 1/5."]) assert.equal(list(day, text), 1, text);
+  // Without an older amount or day, and after a turn in the deal, it is told.
+  assert.equal(list(moves("decisions", "Nora wants a stager.", "Nora decided that no stager is needed."), stager), 1);
+  assert.equal(list(moves("timeline", "The inspection is on Tuesday, January 5.", "The inspection is called off."), stager), 1);
 });
 
 test("d66: what the User says is not true is told at once, and its figures go once the VA has removed it", () => {

@@ -724,6 +724,31 @@ const HOLIDAY = /\b(?:new\s+year|christmas|thanksgiving|hanukkah|kwanzaa|easter|
 /** Written large only, as "sun room" and "you may" are no days. */
 const SHORT_DAY = /\b(?:March|May|Mon|Tues?|Wed|Thu(?:rs)?|Fri|Sat|Sun)\b/;
 
+/** A day a text means without its date: "next week", "tomorrow at ten". The name of a month or an hour alone is none. */
+const LOOSE_DAY = /\b(?:today|tonight|tomorrow|yesterday|weekend|days?\s+(?:before|after))\b|\b(?:this|next|same|that)\s+(?:day|week|month)\b|\bin\s+(?:an?|\d+|one|two|three|four|five|six|ten|a\s+few|a\s+couple\s+of)\s+(?:days?|weeks?)\b|\bend\s+of\s+(?:the|this|next)\s+(?:week|month|year)\b/i;
+const HOUR_IN_WORDS = new RegExp(`\\b(?:at|half\\s+past)\\s+${NUMBER}\\b|\\b${NUMBER}\\s*(?:[ap]\\.?m\\b|o\\s?['\u2019]?\\s?clock\\b|sharp\\b)`, "i");
+const LOOSE_AMOUNT = /(?<!\d\s?)\b(?:hundred|thousand|million|grand)\b|\b\d+0s\b/i;
+/** Whether a finished text may hold this older amount or day, in any form: "815K", "eight hundred thousand", "the 5th", "on Tuesday". */
+function mayHold(text: string, was: number | string): boolean {
+  if (typeof was === "number") {
+    const forms = [was / 100, was / 1e5, was / 1e8].map(String).filter((x) => x.replace(".", "").length > 2);
+    return LOOSE_AMOUNT.test(text) || namesGone(text, [{ was, now: null, said: "" }]) || forms.some((x) => new RegExp(`(?<![\\d.,-])${x.replace(".", "\\.")}(?![-\\d]|[.,]\\d)`).test(text));
+  }
+  if (was.length === 4) return text.includes(was);
+  const [weekday, , date] = longDay(was).split(/,?\s+/);
+  return [LOOSE_DAY, HOLIDAY, new RegExp(`\\b(?:${weekday}s?|${date}(?:st|nd|rd|th)?)\\b`, "i"), new RegExp(`\\b${weekday.slice(0, 3)}(?:s|rs?|nes)?\\b`)].some((says) => says.test(text));
+}
+/** Whether finished work is certainly not touched: the change has an older amount or day, and the text holds no trace of it. A turn in the deal touches everything. */
+function noTrace(text: string, c: Found): boolean {
+  if (c.older_day && !c.old) return !mayHold(text, c.older_day);
+  const [now, was] = [c.note.statement, c.stood ?? c.before ?? ""];
+  if (c.gone || c.say || TURNS.test(now) !== TURNS.test(was) || NOT.test(withoutLeftDay(now)) !== NOT.test(was)) return false;
+  const said = [...new Set([...(c.old ?? []), ...(c.before ? [c.before] : [])])];
+  const gone = said.flatMap((x) => correctedAway(x, standing(c.note).statement, readOn(c.note)));
+  const over = said.flatMap(hours).filter((h) => !hours(now).includes(h)).map((h) => h.replace(/[ap]m$/, ""));
+  return gone.length > 0 && !gone.some((x) => mayHold(text, x.was)) && !(over.length && HOUR_IN_WORDS.test(text)) && !hours(text).some((h) => over.includes(h.replace(/[ap]m$/, "")));
+}
+
 /**
  * What changed after work was delivered, the newest first. While the User has not used it everything is told, also what may
  * not touch this work: a change that is left out sends her client a wrong day. Where the text that was delivered is known,
@@ -731,16 +756,20 @@ const SHORT_DAY = /\b(?:March|May|Mon|Tues?|Wed|Thu(?:rs)?|Fri|Sat|Sun)\b/;
  * day at all. Work that names the old day or the old amount anywhere is always told. Of work she has used only that is
  * told, and what touches it by the rule of an open ticket, where the address of the home alone is not enough.
  */
-export function changedAfter(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = [], places: string[] = []): ChangedSince[] {
+export const changedAfter: typeof changedSince = (...of) => afterDelivery(false, ...of);
+/** The same for the User, who reads it on the work itself. Where the delivered text is known, what it holds no trace of is left out. */
+export const changedAfterForUser: typeof changedSince = (...of) => afterDelivery(true, ...of);
+
+function afterDelivery(forUser: boolean, task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = [], places: string[] = []): ChangedSince[] {
   if (!task.delivered_at) return [];
   const from = Date.parse(task.delivered_at);
   const used = !!task.agent_feedback;
   const request = requestOf(task);
   const says = used ? `${ownWords(task)}\n${task.promise ?? ""}` : ownWords(task);
-  const apart = (c: Found) => !!task.text && ((!namesMoney(task.text) && onlyMoney(c)) || (!namesDay(task.text) && onlyDay(c)));
+  const apart = (c: Found) => !!task.text && ((!forUser && !namesMoney(task.text) && onlyMoney(c)) || (!namesDay(task.text) && onlyDay(c)));
   // Nobody here knows what a file says, so what the first check put right in an amount or a day may stand in it.
   const inFile = (c: Found) => !task.text && movedFigure(c.stood ?? c.before ?? "", c.note);
   const touches = (c: Found) => !used || (!elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names, places, true));
   const kept = changesIn(task, notes, steps, from, Infinity).filter((c) => (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || (!apart(c) && touches(c))));
-  return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]));
+  return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]).filter((c) => !(forUser && task.text && noTrace(task.text, c))));
 }

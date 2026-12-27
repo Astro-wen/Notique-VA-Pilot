@@ -52,7 +52,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser, type Kept } from "./doubt";
 import { mayMove, olderDay } from "@/lib/client/otherDay";
-import { WORDS, changedAfter, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
+import { WORDS, changedAfter, changedAfterForUser, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
 import { alsoOf, anotherOne, eachOfItsOwn, otherThing, personParts, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
@@ -517,14 +517,15 @@ async function withWaiting(known: Map<string, Omit<ChangeNote, "checked"> & { pr
  * What changed for the client of each ticket while it was open, by ticket, from the conversations that have been read.
  * The lists count what the ticket shows, so both come from here. Only notes that replaced another one or that the User
  * corrected can be a change, and only those are read, with the new ones that can give another day to a thing the work names.
- * With changedAfter: what changed since each was delivered.
+ * With changedAfter or changedAfterForUser: what changed since each was delivered.
  */
 async function changesOn(tasks: ChangeTask[], since: typeof changedSince = changedSince): Promise<Map<string, ChangedSince[]>> {
   if (tasks.length === 0) return new Map();
   const [projectIds, agentIds] = [Array.from(new Set(tasks.map((t) => t.project_id))), Array.from(new Set(tasks.map((t) => t.agent_id)))];
   type Row = Omit<ChangeNote, "checked"> & { project_id: string; event_id: string; waits?: true };
   // Only work that names the day of a thing such as the photos can be told that a new note gives it another one. Finished work can name it in its text alone.
-  const dated = since !== changedAfter ? tasks.filter((t) => mayMove(`${t.title}\n${t.description}`)) : tasks;
+  const delivered = since === changedAfter || since === changedAfterForUser;
+  const dated = !delivered ? tasks.filter((t) => mayMove(`${t.title}\n${t.description}`)) : tasks;
   const read = () => db().from("facts").select("id,project_id,event_id,section,tag,subject,statement,verdict,change_type,changed_from,supersedes_id,resolved_at,created_at");
   const [names, clients, corrected, replacing, byVa, anew, opened] = await Promise.all([
     nameMap(agentIds),
@@ -533,7 +534,7 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
     everyOf<{ object_id: string }>(agentIds, (ids) => db().from("audit_log").select("object_id").in("actor_id", ids).in("action", ["fact.correct", "fact.answer", "fact.not_true"]).order("id"), unread),
     everyOf<Row>(projectIds, (ids) => read().in("project_id", ids).not("supersedes_id", "is", null).order("id"), unread),
     everyOf<{ object_id: string }>(projectIds, (ids) => db().from("audit_log").select("object_id").eq("action", "fact.words").in("detail->>project_id", ids).order("id"), unread),
-    dated.length ? everyOf<Row>(Array.from(new Set(dated.map((t) => t.project_id))), (ids) => read().in("project_id", ids).is("supersedes_id", null).in("verdict", ["approved", "edited"]).is("resolved_at", null).gt("created_at", dated.map((t) => (since === changedAfter && t.delivered_at) || t.created_at).sort()[0]).order("id"), unread) : [],
+    dated.length ? everyOf<Row>(Array.from(new Set(dated.map((t) => t.project_id))), (ids) => read().in("project_id", ids).is("supersedes_id", null).in("verdict", ["approved", "edited"]).is("resolved_at", null).gt("created_at", dated.map((t) => (delivered && t.delivered_at) || t.created_at).sort()[0]).order("id"), unread) : [],
     openedOn(dated),
   ]);
   const fixed = Array.from(new Set([...corrected, ...byVa].map((r) => r.object_id)));
@@ -2101,7 +2102,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
     ticketDays(tasks.filter((t) => OPEN_WORK.includes(t.status))),
     doubtsOn(going.map((t) => t.id), forHer),
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
-    forHer ? changesOn(tasks.filter(unused), changedAfter) : null,
+    forHer ? changesOn(tasks.filter(unused), changedAfterForUser) : null,
     forHer ? comingFor(agentId, projects.filter((p) => !p.is_own && !p.archived_at).map((p) => p.id), settled) : [],
   ]);
   const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
@@ -3493,7 +3494,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     readOnNotes([...noteRows.filter((r) => r.verdict !== "declined"), ...uncheckedRows].map((r) => r.id), unread),
     forAgent ? seenBy(tasks) : new Map<string, string>(),
     // The finished work she has a file of says on that file what the opened request says.
-    forAgent ? changesOn(taskRows.filter((t) => t.status === "delivered" && files.some((f) => f.kind === "deliverable" && f.task_id === t.id)), changedAfter) : new Map<string, ChangedSince[]>(),
+    forAgent ? changesOn(taskRows.filter((t) => t.status === "delivered" && files.some((f) => f.kind === "deliverable" && f.task_id === t.id)), changedAfterForUser) : new Map<string, ChangedSince[]>(),
     forAgent ? markedBack(taskRows) : new Set<string>(),
   ]);
 
@@ -5446,7 +5447,7 @@ export const handlers: Record<string, Handler> = {
       }
     }
     const dues: DueMoved[] = [];
-    const [[shown], changed, after] = await Promise.all([decorateTasks([task], !works), changesOn([task], (...of) => { if (draft?.body) dues.push(...dueMoved(of[0], of[1], of[2])); return changedSince(...of); }), changesOn([task].filter((t) => t.status === "delivered"), changedAfter)]);
+    const [[shown], changed, after] = await Promise.all([decorateTasks([task], !works), changesOn([task], (...of) => { if (draft?.body) dues.push(...dueMoved(of[0], of[1], of[2])); return changedSince(...of); }), changesOn([task].filter((t) => t.status === "delivered"), works ? changedAfter : changedAfterForUser)]);
     const changed_since = changed.get(task.id) ?? [];
     // The instruction was written from the note the ticket was opened on, as it read then.
     const written = !!draft?.body && OPEN_WORK.includes(task.status);
@@ -5789,7 +5790,7 @@ export const handlers: Record<string, Handler> = {
       // That time was given for the work that came. For the changes nobody has given one yet. One still ahead stands when staff open it again: the work had not come.
       if (!isStaff(p) || isPast(task.eta)) patch.eta = null;
     }
-    const marked = feedback === "revision_requested" && !!(await changesOn([task], changedAfter)).get(task.id)?.length;
+    const marked = feedback === "revision_requested" && !!(await changesOn([task], changedAfterForUser)).get(task.id)?.length;
     // The User's screen says this when she copies, saves or sends the work. It never takes the place of "Edited it", which somebody chose.
     const took = p.role === "agent" && feedback === "used_as_is";
     const write = db().from("tasks").update(patch).eq("id", task.id).eq("status", "delivered");
