@@ -45,6 +45,7 @@ test("ub2j-4: the line under a question names the work that is expected", () => 
   // No thing to name, or a title with an amount or a day that may not hold any more.
   assert.equal(expectedWork("Find two plumbers", "Expected today at 2:00 PM"), "Finished work expected today at 2:00 PM");
   assert.equal(expectedWork("Prepare the net sheet at $695,000", "Expected today at 2:00 PM"), "Finished work expected today at 2:00 PM");
+  for (const title of ["Prepare the paperwork for the closing tomorrow", "Create a list of open houses this weekend"]) assert.equal(expectedWork(title, "Expected today at 2:00 PM"), "Finished work expected today at 2:00 PM");
   // The day of a promise says itself whose it is.
   for (const line of ["Promised for Thu, Dec 17", "Needed by Sun, Dec 27", "Now promised for Thu, Dec 17"]) assert.equal(expectedWork("Prepare the net sheet", line), line);
 });

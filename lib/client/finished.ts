@@ -30,11 +30,14 @@ export function asThing(title: string): string {
   return title[m[0].length].toUpperCase() + title.slice(m[0].length + 1);
 }
 
+/** A day that is another one tomorrow. */
+const PASSING = /\b(?:today|tonight|tomorrow|(?:this|next)\s+(?:morning|afternoon|evening|week|weekend|month))\b/i;
+
 /**
  * The line that says when work is there, under a question about it: "Expected Monday" alone reads as the time by which the
  * User must answer. A title with an amount or a day in it is not repeated: here nothing says whether that still holds.
  */
 export function expectedWork(title: string, line: string): string {
-  const thing = hasFigures(title) ? title : asThing(title);
+  const thing = hasFigures(title) || PASSING.test(title) ? title : asThing(title);
   return line.replace(/^(?:Was expected|Expected)\b/, (word) => `${thing === title ? "Finished work" : thing} ${word.toLowerCase()}`);
 }
