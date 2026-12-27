@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
-import { checksFor, isRecorded } from "@/lib/checks";
+import { CLEAR_FROM, checksFor, isRecorded } from "@/lib/checks";
 import { namesOldAmount, changedFrom } from "@/lib/client/figures";
 import { guessedIn, markedIn, nobodySaid, quoted } from "@/lib/client/guessed";
 import { inNoNote, staleIn, stillSays } from "@/lib/client/summary";
@@ -90,7 +90,7 @@ const inNone = (figure: string) => `The summary names ${figure}, which is in no 
 const Marked = ({ text, words }: { text: string; words: string[] }) => markedIn(text, words).map((p, i) => (p.guess ? <mark key={i} className="rounded-sm bg-warn-soft text-warn">{p.text}</mark> : p.text));
 
 /** The notes one press of the bulk button approves: undecided, prepared from the transcript, and clear. A promise with no day, or with a choice of days, is no part of it, or nobody would set the day. Nor is a note its quotes do not carry, or one that guesses he or she. */
-const isConfident = (f: Fact, context: NoteContext, said: string) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= 0.8 && !lacksDay(f) && otherDays(f, said).length === 0 && isCarried(f, context) && !Object.values(guessedOn(f, context)).flat().length;
+const isConfident = (f: Fact, context: NoteContext, said: string) => f.verdict === "pending" && f.origin === "ai" && f.confidence !== null && f.confidence >= CLEAR_FROM && !lacksDay(f) && otherDays(f, said).length === 0 && isCarried(f, context) && !Object.values(guessedOn(f, context)).flat().length;
 
 /** The User promised or asked for something by a day, and no ticket comes from it. What a client promised is not the VA's work. */
 const lacksTicket = (f: Fact, userFirst: string) => f.section === "next_steps" && !f.suggested_task && (isRequest(f) || (!attends(f.statement) && !!f.follow_up_date && (f.tag === "User" || (!!f.subject && firstName(f.subject) === userFirst)))) && ["pending", "approved", "edited"].includes(f.verdict);

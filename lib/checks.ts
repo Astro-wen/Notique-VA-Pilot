@@ -9,3 +9,6 @@ export const isRecorded = (source: EventSource | undefined) => source === "recor
 export function checksFor(source: EventSource | undefined): CheckKey[] {
   return CHECK_KEYS.filter((k) => k !== "consent" || isRecorded(source));
 }
+
+/** How sure the reading has to be of a note for one press to approve it with the others. Below this the VA reads it by itself. */
+export const CLEAR_FROM = 0.9;

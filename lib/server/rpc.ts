@@ -29,7 +29,7 @@ import {
 import { UUID, type ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { passwordProblem } from "@/lib/password";
-import { CHECK_KEYS, checksFor } from "@/lib/checks";
+import { CHECK_KEYS, CLEAR_FROM, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, UNREADABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { withoutWrongDays } from "./certain";
@@ -4779,7 +4779,7 @@ export const handlers: Record<string, Handler> = {
     const p = staff(ctx);
     const event = await loadEvent(p, args.event_id);
     if (!["ready", "in_review"].includes(event.status)) throw new RpcError("This conversation is not open for checking.", 409);
-    const clear = q(await db().from("facts").select("id,section,tag,statement,follow_up_date,follow_up_condition").eq("event_id", event.id).eq("verdict", "pending").eq("origin", "ai").gte("confidence", 0.8)) as Pick<Fact, "id" | "statement" | "section" | "tag" | "follow_up_date" | "follow_up_condition">[];
+    const clear = q(await db().from("facts").select("id,section,tag,statement,follow_up_date,follow_up_condition").eq("event_id", event.id).eq("verdict", "pending").eq("origin", "ai").gte("confidence", CLEAR_FROM)) as Pick<Fact, "id" | "statement" | "section" | "tag" | "follow_up_date" | "follow_up_condition">[];
     // What the User said is not true is decided by itself.
     const refused = await refusedByUser(clear, event.agent_id);
     const ids = clear.filter((f) => refused.get(f.id) !== f.statement && !(f.section === "next_steps" && (f.tag === "User" || f.tag === "Request") && !f.follow_up_date && !f.follow_up_condition)).map((f) => f.id);

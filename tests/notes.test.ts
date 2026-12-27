@@ -791,6 +791,8 @@ test("approving the clear notes in one step leaves out a promise or a request wi
     add("no tag", { tag: null }),
     add("another section", { section: "timeline", tag: null }),
     add("unsure", { tag: "Client", confidence: 0.7 }),
+    // R19: the reading gives 0.8 and 0.85 to a guess, so those are read one by one. From 0.9 on a note is clear.
+    add("nearly", { tag: "Client", confidence: 0.85 }),
     add("declined", { tag: "Client", verdict: "declined" }),
   ];
   const answer = await va("approveConfident", { event_id: EVENT });
