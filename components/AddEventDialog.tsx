@@ -173,6 +173,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const fileRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef<AbortController | null>(null);
+  const [retry, setRetry] = useState(false);
+  const backAt = useRef(0);
   // What already reached storage, so another try never sends it twice.
   const sent = useRef<{ pid: string; up: Map<File, Uploaded>; filed: Set<File>; /** Notes about several clients: the request, and the words that went as a file. */ task?: Task; words?: File }>({ pid: "", up: new Map(), filed: new Set() });
   // The same words and files sent again are the same conversation, however long the wait. Other words are another one.
@@ -393,6 +395,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     if (!kind || busy || phase !== "form") return;
     const fail = (where: Problem["where"], message: string) => setProblem({ where, message });
     const check = missing();
+    setRetry(problem?.where === "send");
     setProblem(check.problem);
     setTaken(null);
     if (check.problem) return;
@@ -581,6 +584,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       // Whatever was already saved leaves the selection. The rest stays for another try.
       if (sent.current.filed.size) setFiles((list) => list.filter((f) => !sent.current.filed.has(f)));
       setPhase("form");
+      if (user && going.length) backAt.current = Date.now();
       // Stopped by hand: back to the form with everything in place, and nothing to explain.
       if (stop.signal.aborted) {
         // With the answer to the last call missing, only the server knows what arrived. The mark of this try asks it.
@@ -934,6 +938,11 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       </div>
     ) : null;
 
+  // Sent once more, the button keeps its words and with them its width, or a second tap on its edge would meet Cancel.
+  const sendLabel = problem?.where === "send" || (phase === "sending" && retry) ? "Try again" : assistant ? `Send to ${assistant}` : "Send";
+  /** The form has only just come back, under a finger that still taps Cancel. Its first button stands there now, and drops the file. */
+  const justBack = () => Date.now() - backAt.current < 800;
+
   const footer =
     phase === "done" ? (
       <>
@@ -954,23 +963,31 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         </Button>
       </>
     ) : phase === "sending" ? (
-      // The last step cannot be stopped half way, unless it is only waiting for the connection.
-      <Button disabled={!!progress?.finishing && !progress.waiting} onClick={() => stopRef.current?.abort()}>
-        Cancel
-      </Button>
+      <>
+        {/* The last step cannot be stopped half way, unless it is only waiting for the connection. */}
+        <Button disabled={!!progress?.finishing && !progress.waiting} onClick={() => stopRef.current?.abort()}>
+          Cancel
+        </Button>
+        {/* A second tap on the same place lands here and stops nothing. The window of staff shrinks, so nothing is under it. */}
+        {user ? (
+          <Button variant="primary" busy>
+            {sendLabel}
+          </Button>
+        ) : null}
+      </>
     ) : user && !kind ? undefined : (
       <>
         {user && !again ? (
-          <Button onClick={() => choose(null)} disabled={busy}>
+          <Button onClick={() => !justBack() && choose(null)} disabled={busy}>
             Back
           </Button>
         ) : (
-          <Button onClick={leave} disabled={busy}>
+          <Button onClick={() => !justBack() && leave()} disabled={busy}>
             Cancel
           </Button>
         )}
         <Button variant="primary" onClick={submit} busy={busy}>
-          {user ? (problem?.where === "send" ? "Try again" : assistant ? `Send to ${assistant}` : "Send") : kind === "files" ? "Add to client" : "Add conversation"}
+          {user ? sendLabel : kind === "files" ? "Add to client" : "Add conversation"}
         </Button>
       </>
     );
