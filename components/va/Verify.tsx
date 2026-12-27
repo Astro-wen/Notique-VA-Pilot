@@ -477,8 +477,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       const note = facts.find(unsaved);
       if (note) startEdit(note);
       const [added, words] = [readForm<KeptNote>(typist, "add", detail.event.id), readForm<KeptSummary>(typist, "summary", detail.event.id)];
-      // One whose save arrived though its answer was lost is there already.
-      const wasAdded = !!added && detail.facts.some((f) => f.id === added.note.id);
+      // One whose save arrived though its answer was lost is there already, unless its words were changed after that.
+      const wasAdded = !!added && detail.facts.some((f) => f.id === added.note.id && f.section === added.note.section && f.statement === added.note.statement.trim());
       if (wasAdded) dropForm(typist, "add", detail.event.id);
       else if (added) {
         setAdding(added.note);
