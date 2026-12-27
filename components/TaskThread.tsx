@@ -402,7 +402,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
             </div>
           ) : (
             <>
-              <Textarea data-kept rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label={wording} onKeyDown={onKeyDown} />
+              <Textarea data-kept data-writing={body.trim() ? "" : undefined} rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label={wording} onKeyDown={onKeyDown} />
               <div className="mt-2 flex items-center justify-end gap-2">
                 {mode === "send" && canAsk ? (
                   <Button size="sm" onClick={() => send(true)} disabled={!body.trim()}>
