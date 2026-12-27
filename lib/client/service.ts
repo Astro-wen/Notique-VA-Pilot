@@ -19,7 +19,7 @@ function notWorking(failed: string[]): string {
 const dollars = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 
 /** The rows of the section Service. What is not known has no row. */
-export function serviceRows({ daily, notices_since, notices_failed_at, notices_unsent, reading, cost }: ServiceState, tz: string): { label: string; text: string; warn: boolean }[] {
+export function serviceRows({ daily, notices_since, notices_failed_at, notices_unsent, reading, recordings, cost }: ServiceState, tz: string): { label: string; text: string; warn: boolean }[] {
   const rows: { label: string; text: string; warn: boolean }[] = [];
   if (daily === null) rows.push({ label: "Daily check", text: "Has not run yet", warn: true });
   else if (daily?.late) rows.push({ label: "Daily check", text: `Has not run since ${inSentence(dateOnly(daily.ran_at, tz))}`, warn: true });
@@ -30,7 +30,8 @@ export function serviceRows({ daily, notices_since, notices_failed_at, notices_u
   if (notices_since) rows.push({ label: "Notices", text: `Have not gone out since ${inSentence(dateTime(notices_since, tz)).replace(/^today at /, "")}`, warn: true });
   else if (notices_failed_at) rows.push({ label: "Notices", text: `Did not go out ${inSentence(dateTime(notices_failed_at, tz))}`, warn: true });
   else if (notices_unsent) rows.push({ label: "Notices", text: `${notices_unsent} did not go out in the last 24 hours`, warn: true });
-  if (reading) rows.push({ label: "Reading", text: reading === "stopped" ? "Stopped. Check the accounts at OpenRouter and AssemblyAI." : "The last 3 conversations could not be read.", warn: true });
+  if (reading) rows.push({ label: "Reading", text: reading === "stopped" ? "Stopped. Check the account at OpenRouter." : "The last 3 conversations could not be read.", warn: true });
+  if (recordings) rows.push({ label: "Recordings", text: recordings === "stopped" ? "Stopped. Check the account at AssemblyAI." : "The last 3 recordings could not be read.", warn: true });
   if (cost) rows.push({ label: "Reading and drafts, this month", text: cost.left === null ? dollars(cost.month) : `${dollars(cost.month)}, ${dollars(cost.left)} left`, warn: cost.left !== null && cost.left < LOW });
   return rows;
 }

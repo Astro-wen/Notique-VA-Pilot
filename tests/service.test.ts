@@ -9,7 +9,10 @@ let jobs: { name: string; ran_at: string; failed: string[] }[] | null = [];
 let failedNotices: { id: string }[] | null = [];
 /** When a conversation was read last, and what failed, the newest first. */
 let lastRead: string | null = null;
-let failures: { error: string; status_changed_at: string }[] | null = [];
+let failures: { id?: string; error: string; status_changed_at: string; /** The place of the recording. */ audio_path?: string }[] | null = [];
+/** Recordings that have their lines, and when a recording was read last. */
+let written: string[] = [];
+let heard: string | null = null;
 let answer: (() => Response) | null = null;
 let asked: string[] = [];
 
@@ -26,11 +29,17 @@ globalThis.fetch = async (input) => {
     assert.equal(url.searchParams.get("status"), "eq.failed");
     return failedNotices ? Response.json(failedNotices) : missing();
   }
-  if (url.pathname === "/rest/v1/audit_log") return Response.json(lastRead ? [{ at: lastRead }] : []);
+  if (url.pathname === "/rest/v1/audit_log") {
+    const at = url.searchParams.has("object_id") ? heard : lastRead;
+    return Response.json(at ? [{ at }] : []);
+  }
+  if (url.pathname === "/rest/v1/transcript_lines") return Response.json(written.map((event_id) => ({ event_id })));
+  if (url.pathname === "/rest/v1/events" && url.searchParams.get("status") !== "eq.failed") return Response.json(heard ? [{ id: "read" }] : []);
   if (url.pathname === "/rest/v1/events") {
-    assert.equal(url.searchParams.get("status"), "eq.failed");
     const counted = url.searchParams.get("error") ?? "";
-    return failures ? Response.json(only(failures.filter((f) => counted.includes(f.error)), "status_changed_at").slice(0, 3)) : missing();
+    const spoken = url.searchParams.get("audio_path") === "not.is.null";
+    const found = failures?.filter((f) => counted.includes(f.error) && !!f.audio_path === spoken && f.status_changed_at > (url.searchParams.get("status_changed_at") ?? "").replace("gt.", ""));
+    return found ? Response.json(found.slice(0, Number(url.searchParams.get("limit")))) : missing();
   }
   asked.push(url.href);
   if (!answer) throw new TypeError("fetch failed");
@@ -49,6 +58,8 @@ beforeEach(() => {
   failedNotices = [];
   lastRead = null;
   failures = [];
+  written = [];
+  heard = null;
   answer = null;
   asked = [];
 });
@@ -112,13 +123,17 @@ test("the owner reads when reading fails for everybody, and it goes once one was
     failures = errors.map((error, i) => ({ error, status_changed_at: hoursAgo(1 + i) }));
     return (await rows()).join();
   };
-  const stopped = "! Reading: Stopped. Check the accounts at OpenRouter and AssemblyAI.";
+  const stopped = "! Reading: Stopped. Check the account at OpenRouter.";
   const failing = "! Reading: The last 3 conversations could not be read.";
   assert.equal(await row([]), "");
   assert.equal(await row([STOPPED]), stopped);
   assert.equal(await row([STOPPED, SLIP, SLIP]), stopped);
   assert.equal(await row([SLIP, SLIP]), "");
-  assert.equal(await row([SLIP, STOPPED, SLIP]), failing);
+  // An account that is turned down is said although something else went wrong after it.
+  assert.equal(await row([SLIP, STOPPED, SLIP]), stopped);
+  assert.equal(await row([SLIP, STOPPED]), stopped);
+  assert.equal(await row([SLIP, SLIP, SLIP]), failing);
+  assert.equal(await row(["This is not set up yet. Tell your admin."]), stopped);
   assert.equal(await row([BROKEN, BROKEN, BROKEN, BROKEN]), "");
   // One was read in between: only what failed after it counts.
   lastRead = hoursAgo(2.5);
@@ -127,6 +142,37 @@ test("the owner reads when reading fails for everybody, and it goes once one was
   assert.equal(await row([STOPPED, STOPPED, STOPPED]), "");
   failures = null;
   assert.deepEqual(await rows(), []);
+});
+
+test("hm2-4: recordings are judged by themselves, and a text that was read does not take their sign away", async () => {
+  jobs = null;
+  const [STOPPED, SLIP] = ["This is not working right now. Tell your admin.", "We could not read this conversation."];
+  const recording = (error: string, hours: number, id = String(hours)) => ({ id, error, status_changed_at: hoursAgo(hours), audio_path: "a/call.m4a" });
+  const stopped = "! Recordings: Stopped. Check the account at AssemblyAI.";
+  const reading = "! Reading: Stopped. Check the account at OpenRouter.";
+  failures = [recording(STOPPED, 3)];
+  assert.deepEqual(await rows(), [stopped]);
+  lastRead = hoursAgo(1);
+  assert.deepEqual(await rows(), [stopped]);
+  // A recording was read before it, and then after it.
+  heard = hoursAgo(4);
+  assert.deepEqual(await rows(), [stopped]);
+  heard = hoursAgo(2);
+  assert.deepEqual(await rows(), []);
+  heard = null;
+  // Written out, and then the reading was turned down: that is the other account, and a text that was read clears it.
+  written = ["3"];
+  assert.deepEqual(await rows(), []);
+  lastRead = hoursAgo(5);
+  assert.deepEqual(await rows(), [reading]);
+  // Both.
+  failures = [recording(STOPPED, 2), recording(STOPPED, 3)];
+  assert.deepEqual(await rows(), [reading, stopped]);
+  written = [];
+  failures = [recording(SLIP, 1), recording(SLIP, 2)];
+  assert.deepEqual(await rows(), []);
+  failures.push(recording(SLIP, 3));
+  assert.deepEqual(await rows(), ["! Recordings: The last 3 recordings could not be read."]);
 });
 
 test("the cost comes from the answer about the key, with what its limit leaves", async () => {

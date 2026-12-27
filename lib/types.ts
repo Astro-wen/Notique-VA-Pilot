@@ -958,6 +958,8 @@ export interface ServiceState {
   notices_unsent?: number;
   /** Set when reading fails for everybody: "stopped" by a service that turns the account down, or "failing" three times in a row. */
   reading?: "stopped" | "failing";
+  /** The same for recordings that could not be written out. That is another service with another account. */
+  recordings?: "stopped" | "failing";
   /** In dollars. `left` is null when the key has no limit. */
   cost: { month: number; left: number | null } | null;
 }
