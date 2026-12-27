@@ -232,6 +232,17 @@ test("hd2-1, ra-1: one day said for two things is struck for neither, and the li
   assert.equal(stillSays(both, [moved("inspection", J5), both], DAY), J4);
 });
 
+test("ra-2: two things with the same kind of amount are not both struck", () => {
+  const condo = fact("The condo is listed at $520,000.", "The condo is listed at $500,000.");
+  const TWO = "The condo is listed at $500,000 and the cabin is listed at $500,000.";
+  assert.deepEqual(now(TWO, condo, fact("The cabin is listed at $500,000.")), LINE);
+  assert.deepEqual(now(TWO, condo), LINE);
+  assert.deepEqual(now("Dana's budget is $500,000 and Marcus has a budget of $500,000.", fact("Dana's budget is $520,000.", "Dana's budget is $500,000."), fact("Marcus has a budget of $500,000.")), LINE);
+  assert.deepEqual(now("They are approved for $600,000 and want to spend up to $600,000.", fact("They want to spend up to $550,000.", "They want to spend up to $600,000."), fact("They are approved for $600,000.")), LINE);
+  // Said once, a promise that repeats it changes nothing.
+  assert.deepEqual(now("The condo is listed at $500,000.", condo, fact("Margaret will email the $500,000 list price.")), [["$500,000 > $520,000"], false]);
+});
+
 test("es2-1: what is struck in the note is not said any more", () => {
   const WAS = "27 Fernwood Lane is to be listed at $640,000.";
   const fixed = fact(WAS.replace("640", "645"), WAS);

@@ -149,7 +149,9 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
       });
       const ofAnother = (p: Place) => others.some((o) => o.includes(p.start));
       // Nobody else in the conversation has it, so one sentence that does not say what it is of can only mean this one.
-      const sure = (p: Place) => c.now !== null && !holdsNew && (p.about === "same" ? !ofAnother(p) : p.about === "unsure" && !others.length && named.length === 1);
+      // Of an amount that stands twice only the kind is known: "The condo is listed at $500,000 and the cabin is listed at $500,000."
+      const twice = typeof c.was === "number" && named.filter((p) => p.about !== "other").length > 1;
+      const sure = (p: Place) => c.now !== null && !holdsNew && !twice && (p.about === "same" ? !ofAnother(p) : p.about === "unsure" && !others.length && named.length === 1);
       // What the summary itself calls the older one is right as it stands, and so is what it surely says of another note.
       const places = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start)) && !(p.about === "other" && ofAnother(p)));
       if (places.length ? !places.every(sure) : !named.length && (typeof c.was === "number" ? numbers(summary).some((x) => same((c.was as number) / 100, x)) : mayMean(summary, c.was, read))) older = true;
