@@ -24,7 +24,6 @@ globalThis.fetch = async (input) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.pathname === "/rest/v1/job_runs") return jobs ? Response.json(jobs) : Response.json({ code: "PGRST205", message: "no table" }, { status: 404 });
   const missing = () => Response.json({ code: "PGRST205", message: "no table" }, { status: 404 });
-  const only = (rows: { [key: string]: string }[], column: string) => rows.filter((r) => r[column] > (url.searchParams.get(column) ?? "").replace(/^gte?\./, ""));
   if (url.pathname === "/rest/v1/notifications") {
     assert.equal(url.searchParams.get("status"), "eq.failed");
     return failedNotices ? Response.json(failedNotices) : missing();
