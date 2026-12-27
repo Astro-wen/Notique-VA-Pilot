@@ -5870,16 +5870,16 @@ export const handlers: Record<string, Handler> = {
   async setTaskFeedback(ctx, args): Promise<Task> {
     const p = me(ctx);
     const task = await loadTask(p, args.task_id);
+    // Read before anything changes, so words that are too long leave the work as it was.
+    const note = optLongText(args.note, "Your note", 20000);
     // Sent again after a lost answer: what she asked for stands as her last message already.
-    if (p.role === "agent" && args.feedback === "revision_requested" && OPEN_WORK.includes(task.status) && optStr(args.note, 2000)) {
+    if (p.role === "agent" && args.feedback === "revision_requested" && OPEN_WORK.includes(task.status) && note) {
       const [last] = q(await db().from("task_messages").select("body").eq("task_id", task.id).eq("sender_id", p.id).order("created_at", { ascending: false }).limit(1)) as { body: string }[];
-      if (last?.body === optStr(args.note, 2000)) return (await decorateTasks([task]))[0];
+      if (last?.body === note) return (await decorateTasks([task]))[0];
     }
     if (task.status !== "delivered") throw new RpcError(`This ${p.role === "agent" ? "request" : "ticket"} is not delivered yet.`);
     const feedback = str(args.feedback, "Feedback", 30);
     if (!["used_as_is", "edited", "not_used", "revision_requested"].includes(feedback)) throw new RpcError(DID_NOT_WORK);
-    // Read before anything changes, so words that are too long leave the work as it was.
-    const note = optLongText(args.note, "Your note", 20000);
     const patch: Record<string, unknown> = { agent_feedback: feedback };
     if (feedback === "revision_requested") {
       patch.status = "in_progress";

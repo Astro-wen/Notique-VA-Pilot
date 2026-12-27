@@ -2465,6 +2465,11 @@ test("hd-1: a long message and a long note for changes arrive whole, and one tha
   assert.deepEqual([task.status, threadOf(task).length], ["delivered", before]);
   await user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: long });
   assert.deepEqual([task.status, threadOf(task).at(-1)], ["in_progress", long]);
+  // Sent again after a lost answer, the same long note is the one that arrived.
+  const after = threadOf(task).length;
+  await user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: long });
+  assert.equal(threadOf(task).length, after);
+  await assert.rejects(user("setTaskFeedback", { task_id: id, feedback: "revision_requested", note: `${long} now` }), { message: "This request is not delivered yet." });
 });
 
 test("also-p5: a note for changes that is not stored is not passed over in silence", async () => {
