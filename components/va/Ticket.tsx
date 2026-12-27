@@ -406,6 +406,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const deliverables = listed.filter((f) => !hidden.includes(`file:${f.id}`));
   // What goes out with the next delivery. A file the User sent back for changes is not part of it.
   const ready = deliverables.filter((f) => f.status === "draft");
+  // A delivery that broke off: the ticket is closed and its files are not with the User. Deliver finishes it, and nothing says that it arrived.
+  const cut = task.status === "delivered" && ready.length > 0;
   // After a second delivery: what the User has now, and what the first one carried, as on her side.
   const rounds = task.status === "delivered" ? deliveryRounds(data, listed) : null;
   const stale = ready.find((f) => f.id === draftFile?.stale) ?? null;
@@ -790,7 +792,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           </div>
           <Failed fail={fail} keys={["eta", "day", "timer", "time"]} className="mt-3" />
         </div>
-      ) : task.delivered_at || task.status === "delivered" ? (
+      ) : !cut && (task.delivered_at || task.status === "delivered") ? (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] tabular-nums text-ink-2">
           {task.delivered_at ? (
             <span>
@@ -883,7 +885,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         </div>
       ) : null}
 
-      {task.status === "delivered" ? (
+      {task.status === "delivered" && !cut ? (
         <div>
           {several || byWords ? null : <h3 className={heading}>Did {first} use it?</h3>}
           <div className="mt-2 flex flex-wrap gap-2">
@@ -922,7 +924,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         </div>
       ) : null}
 
-      {open ? (
+      {open || cut ? (
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-white px-4 py-3">
           <span className={cx("min-w-0 flex-1 basis-40 text-[13px] tabular-nums", stale ? "text-warn" : "truncate text-ink-3")} aria-live="polite">
             {stale && draftFile?.problem ? <span className="text-bad">{draftFile.problem}</span> : stale ? (ready.length === 1 ? "The draft is newer than the file." : `The draft is newer than ${fileTitle(stale)}.`) : ready.length || noFile ? null : toSave ? (deliverables.length ? "Save the new version as finished work first." : "Save the draft as finished work first.") : deliverables.length ? "Add the new version first." : last === "asked" ? `${first} has not answered your question yet.` : own ? `Write to ${first} or add the finished work first.` : "Add the finished work first."}
