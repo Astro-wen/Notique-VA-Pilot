@@ -2296,7 +2296,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         footer={
           <>
             <Button onClick={() => setConfirm(false)}>Keep reviewing</Button>
-            <Button data-autofocus variant="primary" busy={busy || cancels === null} onClick={submit}>
+            {/* Until it is known what this cancels, the button waits in its own words. It turns only while it submits. */}
+            <Button data-autofocus variant="primary" busy={busy} aria-disabled={busy || cancels === null || undefined} className={cancels === null && !busy ? "cursor-default opacity-50" : undefined} onClick={cancels === null ? undefined : submit}>
               Submit to {first}
             </Button>
           </>
