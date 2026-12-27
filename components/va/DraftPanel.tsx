@@ -515,7 +515,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
         // Same height as the finished draft, so nothing below it jumps when it arrives.
         <div className="mt-2 flex min-h-[290px] items-start gap-2 rounded-md border border-dashed border-line-strong px-3 py-2.5 text-[13px] text-ink-3" role="status">
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden />
-          Writing the draft
+          Writing the draft. About half a minute.
         </div>
       ) : null}
       {!writing && byHand && !rewriteFailed ? (
@@ -549,7 +549,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
             {writing ? (
               <span className="flex items-center gap-1.5" role="status">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                Writing the draft
+                Writing the draft. About half a minute.
               </span>
             ) : null}
             {!writing && saveState === "saving" ? <span>Saving</span> : null}
