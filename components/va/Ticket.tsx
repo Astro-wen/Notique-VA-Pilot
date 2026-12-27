@@ -1054,7 +1054,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           confirm === "deliver" ? (
             <>
               <Button onClick={() => setConfirm(null)} disabled={busy === "deliver"}>
-                Not yet
+                Cancel
               </Button>
               <Button
                 variant={stale ? "outline" : "primary"}
@@ -1128,6 +1128,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               {/* Time is how the pilot measures the work, so a forgotten timer is worth one question. */}
               <label htmlFor={`${etaId}-min`} className="mb-1 block text-[13px] font-medium text-ink">
                 {longRun || back || (logged < 60 * 1000 && !minutesChanged) ? timeQuestion : "Time logged"}
+                {/* Only after a forgotten timer are they asked for. */}
+                {longRun ? null : " (optional)"}
               </label>
               <MinutesField id={`${etaId}-min`} value={typedMinutes === null && minutesText === "0" ? "" : minutesText} onChange={setTypedMinutes} onEnter={() => busy === null && !stale && void deliver()} />
             </div>
