@@ -156,6 +156,9 @@ const fillsMore = (d: Draft) => !!d.follow_up_date || !!d.follow_up_condition ||
 /** Said in the submit box while a tick or untick under earlier notes has not reached the server. */
 const TICKS_NOT_SAVED = "What you ticked under earlier notes was not saved. Submit again.";
 
+/** Said on a note whose edit was not saved while another one is open. */
+const WORDS_WAIT = "Press Edit to get your words back.";
+
 /** What the server says to a day it cannot keep. In the edit form it stands under the field. */
 const NO_DATE = "Choose a day.";
 
@@ -677,6 +680,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
   }, [editId, draft, detail?.facts, typist]);
 
+  // Once the note has other words, the typed ones are over, and the line that offers them goes.
+  useEffect(() => {
+    for (const f of detail?.facts ?? []) if (problems[f.id]?.endsWith(WORDS_WAIT) && !readEdit(typist, f)) say(f.id, null);
+  }, [detail?.facts, problems, typist, say]);
+
   // The same for a note that is being added, and for the summary. They go once they are saved or cancelled.
   useEffect(() => {
     if (!loadedId || !adding) return;
@@ -890,7 +898,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       keepEdit(typist, base ? { id: fact.id, statement: base.from_statement, follow_up_date: base.day } : fact, kept);
       // A note that was changed meanwhile says so instead. With another day only, the words still wait.
       const now = told.current[fact.id];
-      if (!now || now.from_statement === fact.statement) say(fact.id, ["Not saved.", now ? dayNow(now.from_follow_up_date) : "", "Press Edit to get your words back."].filter(Boolean).join(" "));
+      if (!now || now.from_statement === fact.statement) say(fact.id, ["Not saved.", now ? dayNow(now.from_follow_up_date) : "", WORDS_WAIT].filter(Boolean).join(" "));
       return;
     }
     // A failed save reopens the editor with what was typed, instead of throwing it away. One that is open again already goes on.
