@@ -263,7 +263,7 @@ test("changes that were asked for already are not refused, and other words are",
   const ask = (note: string) => as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note });
   await ask("Sign it Ruth.");
   const wrote = () => rows("task_messages").map((m) => m.body);
-  assert.deepEqual(wrote(), ["Ruth asked for changes.", "Sign it Ruth."]);
+  assert.deepEqual(wrote(), ["Sign it Ruth.", "Ruth asked for changes."]);
   assert.equal((await ask(" Sign it Ruth. ")).status, "in_progress");
   assert.equal(wrote().length, 2);
   await assert.rejects(ask("And shorter."), { message: "This request is not delivered yet." });
@@ -272,6 +272,61 @@ test("changes that were asked for already are not refused, and other words are",
   rows("tasks")[0].status = "delivered";
   await ask("Sign it Ruth.");
   assert.equal(wrote().filter((b) => b === "Sign it Ruth.").length, 2);
+});
+
+test("rb3-4: whatever call fails once while changes are asked for, the same press again brings the words, and only once", async () => {
+  const words = "Two bedrooms, not three.";
+  const ask = () => as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note: words });
+  const came = new Date(Date.now() - 3600000).toISOString();
+  // The words are new, or they stand already as a message on the finished work.
+  for (const before of [false, true]) {
+    let faults = 0;
+    for (const table of ["tasks", "task_messages", "audit_log", "facts", "projects", "files", "profiles"])
+      for (const method of ["GET", "POST", "PATCH"])
+        for (const done of method === "GET" ? [false] : [false, true])
+          for (let skip = 0; ; skip++) {
+            for (const t of ["task_messages", "audit_log"]) rows(t).length = 0;
+            Object.assign(rows("tasks")[0], { status: "delivered", delivered_at: came, agent_feedback: null, eta: null });
+            rows("audit_log").push({ id: randomUUID(), action: "task.deliver", object_type: "task", object_id: request, actor_id: grace.id, at: came, detail: { files: 1 } });
+            if (before) rows("task_messages").push({ id: randomUUID(), task_id: request, sender_id: ruth.id, sender_role: "agent", channel: "in_app", body: words, created_at: new Date(Date.now() - 60000).toISOString() });
+            broken = [{ table, method, done, skip }];
+            const first = await ask().then(() => "ok", () => "failed");
+            const hit = !broken.length;
+            broken = [];
+            if (!hit) break;
+            faults++;
+            const where = `${table} ${method} ${done} ${skip} ${before} ${first}`;
+            // Open without the words is a state that only the words can follow.
+            if (first === "failed") assert.equal((await ask()).status, "in_progress", where);
+            // Its last record alone was not stored: that says nothing on the screen, and nobody presses again.
+            if (table === "audit_log" && method === "POST") continue;
+            assert.equal((await ask()).status, "in_progress", where);
+            const said = rows("task_messages").map((m) => m.body);
+            assert.equal(said.filter((b) => b === words).length, 1, where);
+            // A line of the product that is not stored is missed by nobody.
+            if (table !== "task_messages") assert.deepEqual(said, [words, "Ruth asked for changes."], where);
+            await assert.rejects(as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note: "And shorter." }), undefined, where);
+          }
+    assert.ok(faults > 10, String(faults));
+  }
+});
+
+test("rb3-4: a request that is simply open takes no words as changes", async () => {
+  const ask = () => as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note: "Two bedrooms, not three." });
+  const deliver = { id: randomUUID(), action: "task.deliver", object_type: "task", object_id: request, actor_id: grace.id, at: "2026-12-21T10:00:00Z", detail: {} };
+  const back = { ...deliver, id: randomUUID(), action: "task.sent_back", at: "2026-12-21T11:00:00Z" };
+  for (const [over, log] of [
+    // Never delivered, sent back by a VA, not known when it came, and one the VA has asked about since.
+    [{ status: "in_progress", agent_feedback: null }, [deliver]],
+    [{ status: "in_progress", agent_feedback: "revision_requested" }, [deliver, back]],
+    [{ status: "in_progress", agent_feedback: "revision_requested" }, []],
+    [{ status: "waiting", agent_feedback: "revision_requested" }, [deliver]],
+  ] as [Row, Row[]][]) {
+    tables.set("audit_log", [...log]);
+    Object.assign(rows("tasks")[0], over);
+    await assert.rejects(ask(), { message: "This request is not delivered yet." });
+    assert.equal(rows("task_messages").length, 0);
+  }
 });
 
 test("R24: changes asked for in the words of a message on finished work are not written twice, while the VA has not dealt with it", async () => {
@@ -293,7 +348,7 @@ test("R24: changes asked for in the words of a message on finished work are not 
   await new Promise((r) => setTimeout(r, 5));
   rows("audit_log").push({ id: randomUUID(), action: "task.answered", object_type: "task", object_id: request, actor_id: grace.id, at: new Date().toISOString(), detail: {} });
   await ask();
-  assert.deepEqual(wrote(), [words, "Ruth asked for changes.", "Ruth asked for changes.", words]);
+  assert.deepEqual(wrote(), [words, "Ruth asked for changes.", words, "Ruth asked for changes."]);
   // A message from before the work came is about something else.
   Object.assign(rows("tasks")[0], { status: "delivered", delivered_at: new Date(Date.now() + 1000).toISOString() });
   await ask();
