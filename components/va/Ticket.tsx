@@ -410,6 +410,18 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     reply();
   }, [confirm]);
 
+  // The answer to Deliver was lost, or somebody else delivered it: the dialog has nothing left to send. One that broke off halfway still has its files, and minutes that were typed and not sent stay.
+  const delivering = useRef(false);
+  const overtaken = !!task && confirm === "deliver" && busy === null && !delivering.current && task.status === "delivered" && !data.files.some((f) => f.kind === "deliverable" && f.status === "draft") && (typedMinutes === null || fail?.key === "deliver");
+  useEffect(() => {
+    if (!overtaken) return;
+    setConfirm(null);
+    setFail(null);
+    setTypedMinutes(null);
+    toast("This ticket was already delivered.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overtaken]);
+
   const etaDirty = useRef(false);
   useEffect(() => {
     etaDirty.current = false;
@@ -566,6 +578,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
   async function deliver() {
     if (longRun && minutesText === "") return setFail({ key: "deliver", message: "Enter the minutes you worked." });
+    delivering.current = true;
     const done = await run("deliver", "deliverTask", { seen: seenAtOpen }, async () => {
       // A file that was removed must be gone before the rest is sent.
       await commitHeld("file:").catch(() => {
@@ -575,9 +588,12 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         await rpc("taskTimer", { task_id: taskId, action: "set", minutes: Number(minutesText) });
       }
     });
+    if (done) {
+      setTypedMinutes(null);
+      setConfirm(null);
+    }
+    delivering.current = false;
     if (!done) return;
-    setTypedMinutes(null);
-    setConfirm(null);
     toast(noFile ? "Done." : `${first} has "${task?.title}" in Notique now.`);
   }
 
