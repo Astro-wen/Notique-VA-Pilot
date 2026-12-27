@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
 import { workNames } from "@/lib/server/checkin";
-import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, workName, isOneThing, isOrder } from "@/components/va/words";
+import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, whyClosely, workName, isOneThing, isOrder } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -292,6 +292,31 @@ test("va12j-2 (R20): a next Friday with no date beside it is no clear note, and 
   for (const over of [{ verdict: "declined" }, { resolved_at: "2026-12-26T00:00:00Z" }, { section: "timeline" }, { statement: "Is it Tuesday, January 5 or Tuesday, January 12?" }]) assert.equal(passingIn(summary, [{ ...question, ...over } as Fact]), "next Friday");
   assert.equal(passingIn("Today they met.", [question]), "today");
   assert.equal(passingIn("They met.", []), null);
+});
+
+test("va12j-6 and rd-5 (R28): a note to look at closely says why wherever it can be told", () => {
+  const said = "2026-12-26";
+  const context = { own: ["Nora Vance", "Dana Whitfield"], lines: [{ speaker: "Dana", text: "I am moving from Tucson, my number is 206-555-0142." }, { speaker: "Nora", text: "Then Teri comes by." }] };
+  const why = (statement: string, quotes: string[], over: Partial<Fact> = {}, notes = [statement]) =>
+    whyClosely({ section: "people", subject: "Dana", statement, follow_up_date: null, suggested_task: null, ...over, evidence: quotes.map((quote) => ({ speaker: "Dana", quote })) }, context, said, notes);
+  const MOVING = "I am moving from Tucson, my number is 206-555-0142.";
+  assert.equal(why("Dana is moving from Tucson.", [MOVING]), "The phone number 206-555-0142 is in no note.");
+  // It stands in this note or in another one, however it is written.
+  assert.equal(why("Dana is moving from Tucson.", [MOVING], {}, ["Reach Dana at (206) 555-0142."]), null);
+  assert.equal(why("Dana is moving from Tucson.", ["I am moving from Tucson."]), null);
+  assert.equal(why("Dana is moving from Tucson.", [MOVING], { section: "timeline" }), null);
+  const other = (statement: string, quote: string, over: Partial<Fact> = {}) => why(statement, [quote], { section: "timeline", ...over });
+  assert.equal(other("The roofer comes on Thursday.", "He comes Thursday"), 'Write the date for "Thursday".');
+  assert.equal(other("The roofer comes on Thursday.", "He comes Thursday", { follow_up_date: "2026-12-31" }), null);
+  assert.equal(other("The roofer comes on Wednesday, December 31.", "He comes Wednesday the 31st"), "The weekday and the date do not match.");
+  assert.equal(other("Ida visits on Saturday, January 2.", "Ida visits next weekend"), 'The quote says "next weekend" and no date.');
+  assert.equal(other("The price is $489,000.", "The price is 498"), "The quote does not say $489,000.");
+  assert.equal(other("The walk through is at 3:30 PM.", "The walk through is at 2"), "The quote does not say 3:30 PM.");
+  assert.equal(other("The price is right, says Teri.", "The price is right"), "The quote does not name Teri.");
+  assert.equal(why("The price of the lake house by the marina is $489,000.", ["The price is 498", "The lake house by the marina"], { section: "budget" }), "The quotes do not say $489,000.");
+  assert.equal(other("They will list the home.", "We list it", { suggested_task: { title: "Book the photos", description: "For Thursday.", category: "Research", est_minutes: null } }), 'Write the date for "Thursday" on the ticket.');
+  assert.equal(other("They will list the home.", "We list it"), null);
+  assert.equal(other("Which Thursday does the roofer come?", "He comes Thursday", { section: "questions" }), null);
 });
 
 test("P5: after Submit the line says who really has the notes", () => {

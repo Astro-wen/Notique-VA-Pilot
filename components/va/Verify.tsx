@@ -19,7 +19,7 @@ import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
 import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
 import { conversationHandled } from "./Queue";
-import { dayMissing, daysNamed, isCarried, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, writeTheDay, type NoteContext } from "./words";
+import { dayMissing, daysNamed, isCarried, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, whyClosely, writeTheDay, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -1835,6 +1835,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const undated = !readOnly && f.verdict === "pending" && f.section !== "questions" ? dayMissing(f.statement) : null;
                       // The bulk button leaves this note out and no line of its own says why, so the eye is sent to it.
                       const closer = !unsure && !done && !readOnly && f.origin === "ai" && f.section !== "questions" && !isReworded(f) && !saidNotTrue(f) && !clear.includes(f.id) && !lacksDay(f) && otherDays(f, saidOn).length === 0 && !guesses.note.length && !guesses.ticket.length;
+                      const why = undated ? writeTheDay(undated) : unsure || closer ? whyClosely(f, context, saidOn, facts.filter((x) => x.verdict !== "declined").map((x) => x.statement)) : null;
                       // A source of one line stands beside the notes as it is.
                       const quotes = f.evidence.length && detail.lines.length > 1 ? (
                         <div className="space-y-1.5">
@@ -1995,7 +1996,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                                 <Marked text={f.statement} words={guesses.note} />
                               </p>
                               {guesses.note.length ? <p className="mt-1 text-[13px] text-warn">{nobodySaid(guesses.note)}</p> : null}
-                              {undated ? <p className="mt-1 text-[13px] text-warn">{writeTheDay(undated)}</p> : null}
+                              {why ? <p className="mt-1 text-[13px] tabular-nums text-warn">{why}</p> : null}
                               {f.verdict === "pending" && stillSays(f, facts, saidOn) ? <p className="mt-1 text-[13px] tabular-nums text-warn">Still says {stillSays(f, facts, saidOn)}.</p> : null}
                               {saidNotTrue(f) && f.verdict !== "declined" ? <p className="mt-1 text-[13px] text-ink-3">{first} said this is not true.</p> : null}
                               {byUser(f) && !done && !isReworded(f) ? <p className="mt-1 text-[13px] text-ink-3">Corrected by {first}.</p> : null}

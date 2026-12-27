@@ -2,6 +2,7 @@
    the title for a ticket, and which lines of a first draft are still to fill in. Pure functions. */
 export { titleFrom } from "@/lib/server/work";
 export { wantedText } from "@/lib/client/format";
+import { daysInDoubt, numbersLeftOut, phonesIn } from "@/lib/server/certain";
 import { saidDays, STREET_NEXT } from "@/lib/client/figures";
 import { NAME_MAX, namedAs } from "@/lib/client/finished";
 import { dayText, missesDay } from "@/lib/client/format";
@@ -240,17 +241,57 @@ export function passingIn(summary: string, notes: Pick<Fact, "section" | "verdic
  * Whether the quotes under a note carry it, as they are shown: every amount of money, every clock time and every person
  * or pet in it is found there, no word in it goes out of date ("tomorrow", a "next Friday" with no date), and no date in it was worked out from "next weekend". The speaker stands beside each quote, so that name is found as well.
  */
-export function isCarried(note: Pick<Fact, "statement"> & { evidence: { speaker: string; quote: string }[] }, context: NoteContext): boolean {
-  if (dayMissing(note.statement)) return false;
-  if (FULL_DATE.test(note.statement) && note.evidence.some((q) => WHICH_DAY.test(q.quote))) return false;
+export const isCarried = (note: Quoted, context: NoteContext): boolean => !dayMissing(note.statement) && notCarried(note, context) === null;
+
+type Quoted = Pick<Fact, "statement"> & { evidence: { speaker: string; quote: string }[] };
+
+/** The first thing of a note that its quotes do not carry, as Verify says it. */
+function notCarried(note: Quoted, context: NoteContext): string | null {
+  const which = FULL_DATE.test(note.statement) ? note.evidence.map((q) => q.quote.match(WHICH_DAY)?.[0]).find(Boolean) : null;
+  if (which) return `The quote says "${inside(which)}" and no date.`;
   const quotes = quotesFor(note.evidence, note.statement).map((q) => ({ ...q, quote: shownOf(q.quote, note.statement, context) }));
   const text = quotes.map((q) => q.quote).join("\n");
   const numbers = Array.from(text.matchAll(NUMBER)).map(worth);
-  if (Array.from(note.statement.matchAll(MONEY)).some((m) => !numbers.includes(worth(m)))) return false;
+  // One source of one line stands beside the notes, with no quote under them.
+  const [does, name] = quotes.length > 1 ? ["The quotes do not say", "The quotes do not name"] : context.lines.length === 1 ? ["The text does not say", "The text does not name"] : ["The quote does not say", "The quote does not name"];
+  const amount = Array.from(note.statement.matchAll(MONEY)).find((m) => !numbers.includes(worth(m)));
+  if (amount) return `${does} ${amount[0].trim()}.`;
   const times = quotes.flatMap((q) => clockTimes(q.quote));
-  if (noteTimes(note.statement).some((t) => !times.some((q) => sameTime(t, q)))) return false;
+  const time = noteTimes(note.statement).find((t) => !times.some((q) => sameTime(t, q)));
+  if (time) return `${does} ${time.hour}${time.minute || !time.half ? `:${String(time.minute).padStart(2, "0")}` : ""}${time.half ? ` ${time.half.toUpperCase()}M` : ""}.`;
   const found = `${text}\n${quotes.map((q) => q.speaker).join("\n")}\n${context.own.join("\n")}`;
-  return peopleIn(note.statement, namesOf(context)).every((words) => words.some((w) => holdsWord(found, w)));
+  const person = peopleIn(note.statement, namesOf(context)).find((words) => !words.some((w) => holdsWord(found, w)));
+  return person ? `${name} ${person.map((w) => note.statement.match(new RegExp(`(?<!\\p{L})${w}`, "iu"))?.[0] ?? w).join(" ")}.` : null;
+}
+
+const WEEKDAY = /(?<!\b(?:next|every|each|any|most|an?)\s)\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/;
+const LONG_DATE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d/;
+
+/** Why the VA has to look closely at a note that was prepared from the conversation, in one line. Null when nothing here can tell. */
+export function whyClosely(note: Quoted & Pick<Fact, "section" | "subject" | "follow_up_date" | "suggested_task">, context: NoteContext, said: string, notes: string[]): string | null {
+  // A question may ask for just that.
+  if (note.section === "questions") return null;
+  const day = (text: string, on: string) => {
+    if (!daysInDoubt(text, said, note.follow_up_date)) return null;
+    if (LONG_DATE.test(text)) return `The weekday and the date do not match${on}.`;
+    const [words, passing] = [text.match(WEEKDAY)?.[0], relativeDay(text)];
+    return words ? `Write the date for "${words}"${on}.` : passing ? `Write the day in place of "${inside(passing)}"${on}.` : null;
+  };
+  const task = note.suggested_task;
+  return (
+    day(note.statement, "") ??
+    (note.section === "people" && numbersLeftOut([{ subject: note.subject ?? null, statement: note.statement, lineIdx: note.evidence.map((_, i) => i) }], note.evidence.map((q) => ({ speaker: q.speaker, text: q.quote })), notes, context.own[0]).size ? leftOut(note.evidence.map((q) => q.quote), notes) : null) ??
+    notCarried(note, context) ??
+    (task ? day(`${task.title}. ${task.description}`, " on the ticket") : null)
+  );
+}
+
+/** The phone number of these quotes that stands in no note. */
+function leftOut(quotes: string[], notes: string[]): string | null {
+  const digits = (n: string) => n.replace(/\D/g, "").slice(-10);
+  const known = new Set(notes.flatMap((n) => phonesIn(n).map((p) => digits(p.number))));
+  const all = Array.from(new Map(quotes.flatMap(phonesIn).filter((p) => !known.has(digits(p.number))).map((p) => [digits(p.number), p.number.trim()])).values());
+  return all.length === 1 ? `The phone number ${all[0]} is in no note.` : all.length ? `The phone numbers ${all.slice(0, -1).join(", ")} and ${all[all.length - 1]} are in no note.` : null;
 }
 
 /* ---------- What a first draft still needs ---------- */
