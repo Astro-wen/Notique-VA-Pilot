@@ -185,6 +185,16 @@ test("ec3-1, va13s-1: a sentence behind the question does not hide it", () => {
   for (const more of ["Which Friday is meant by next Friday for the photographer? The price is also open.", "Which Friday is meant by next Friday for the photographer? Friday, January 1 is New Year's Day. Who pays?"]) assert.equal(later.answered(more, [0], told), false, more);
 });
 
+test("rd3-3: a number the talk takes back is not written into the note, the VA looks at it", () => {
+  const left = (...lines: string[]) => numbersLeftOut([{ subject: "Paul Reyes", statement: "Paul Reyes is the inspector.", lineIdx: [0] }], lines.map((text) => ({ speaker: "Nadia", text })), ["Paul Reyes is the inspector."], "Harold Quist").get(0);
+  const N = "Paul Reyes, 206-555-0190";
+  for (const lines of [
+    [`${N}. That is the old number, do not use it.`], [`${N}, no longer works.`], [`${N} (old number)`], [N, "Wrong number, sorry, it ends in 0191"], [N, "Sorry, that is Ken's number."], ["The new inspector sits next to Paul Reyes, 206-555-0190."],
+    [N, "Thanks.", "Oh wait, that number is wrong."], [`${N}. Don't call it.`], [`${N}. Old number though.`], [N, "That one is disconnected."], [N, "That's Ken's cell."], [`${N}. It doesn’t work.`], [N, "Paul has a new number now."],
+  ]) assert.equal(left(...lines), null, lines.join(" / "));
+  for (const lines of [["The inspector is Paul Reyes, 206-555-0190."], [N], [`${N}.`, "Thanks, I will call him on Monday."], [`${N}. He is very good.`, "Great.", "The house needs a new roof."], [`${N}, call him after five.`], ["Is that Ken's number?", "a"].reverse().map((l) => (l === "a" ? `${N}.` : "When can he come?"))]) assert.equal(left(...lines), "Phone 206-555-0190.", lines.join(" / "));
+});
+
 test("ec2-2: the later day stands in the sentence as a person writes it", () => {
   const { write } = laterDays(["Not this Friday, that's New Year's Day. Next Friday at one?"], "2026-12-26");
   for (const [text, want] of [
