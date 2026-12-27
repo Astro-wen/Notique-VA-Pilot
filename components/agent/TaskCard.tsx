@@ -132,9 +132,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
   function keepDraft() {
     writeRequestDraft(scope, { pid, title, description, needed, hour, tried: tried.current });
   }
-  /** Sent, cancelled or emptied: nothing of it is kept. */
+  /** Sent, cancelled or emptied: nothing of it is kept. What an edit leaves is not this, and the words of a new request stay. */
   function dropDraft() {
-    writeRequestDraft(scope, null);
+    if (!task) writeRequestDraft(scope, null);
   }
   const titleBox = useRef<HTMLDivElement>(null);
   useGrow(titleBox, title, 168, open);
