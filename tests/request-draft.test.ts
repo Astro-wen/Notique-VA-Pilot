@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { TITLE_MAX, dropSent, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
+import { TITLE_MAX, dropSent, readRequestDraft, splitRequest, tryOf, withRest, withoutRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { sameTry } from "@/lib/client/tries";
 
 const kept = new Map<string, string>();
@@ -127,4 +127,17 @@ test("hu3-07: an answer that comes late takes only the words it is about", () =>
   dropSent("u1:p1", tried);
   assert.equal(readRequestDraft("u1:p1")?.title, "Ask the city about the permit");
   dropSent("u2:", tried);
+});
+
+test("ua3j-1: Edit request saved again after a lost answer does not put the rest there twice", () => {
+  const put = { title: "Write to John Kim.", rest: "The price is firm." };
+  // It arrived, and the window has the request as it is now.
+  assert.equal(withoutRest("The price is firm.\n\nOne hour.", put.title, [put]), "One hour.");
+  assert.equal(withoutRest("The price is firm.", put.title, [put]), "");
+  // Sent with other words since: the first ones go all the same, whichever try has arrived.
+  assert.equal(withoutRest("The price is firm.\n\nOne hour.", put.title, [put, { title: "Call John Kim.", rest: "Ask him." }]), "One hour.");
+  // It did not arrive, or those are other words: nothing is taken away.
+  assert.equal(withoutRest("The price is firm.\n\nOne hour.", "Write to John", [put]), "The price is firm.\n\nOne hour.");
+  assert.equal(withoutRest("The price is firm. Tell him.", put.title, [put]), "The price is firm. Tell him.");
+  assert.equal(withoutRest("One hour.", put.title, [put, { title: put.title, rest: "" }]), "One hour.");
 });

@@ -6,7 +6,7 @@ import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, c
 import { backLine, dayGone, notStartedBack, whatComes, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
-import { DETAILS_MAX, dropSent, readRequestDraft, splitRequest, tryOf, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
+import { DETAILS_MAX, dropSent, readRequestDraft, splitRequest, tryOf, withRest, withoutRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { addToRequest, fileMark, filesLeft, notThrough, type FilesSent } from "@/lib/client/requestFiles";
 import { addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
 import { usedByOpening } from "@/lib/client/finished";
@@ -78,6 +78,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   useKeepOpen(open && busy && files.length > 0);
   // The same words sent again are the same request, however long she waited.
   const tried = useRef<Try | null>(null);
+  // What this window has sent as the name of a request that is there already, each with the rest that went into its details.
+  const puts = useRef<{ title: string; rest: string }[]>([]);
   // What was typed for a new request waits on the device until it is sent. An edit has its request to start from.
   // One that opens with words of its own has a place of its own, and one about a note is never another note's.
   const scope = `${me?.profile.id ?? ""}:${projectId}${start ? ":start" : ""}${startDetails ? `:${startDetails}` : ""}`;
@@ -99,6 +101,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     setMade(null);
     setRetry(false);
     sent.current = new Map();
+    puts.current = [];
     // With one client there is nothing to choose, and with none it is about no client.
     setPid(projectId || (clients.length === 1 ? clients[0].id : clients.length ? "" : NONE));
     const words = { title: task?.title ?? start ?? "", description: task ? correctionForUser(task.description, me?.profile.name) : startDetails };
@@ -215,11 +218,14 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     const next = task ? null : sameTry(tried.current, tryOf({ pid, title, description, needed, hour }));
     const again = !!next && next.id === tried.current?.id && needed >= today;
     // Details nobody touched here are the ones that stand on the request now.
-    const typed = !task ? description : description === began.description ? task.description : details();
+    const stands = !task ? description : description === began.description ? task.description : details();
     // What is longer than the name of a request goes on in its details, under the line that says what changed.
     const { title: name, rest } = splitRequest(title);
-    const under = task ? requestParts(typed) : { change: null, request: typed };
-    const text = rest ? [under.change, withRest(rest, under.request)].filter(Boolean).join("\n") : typed;
+    const under = task ? requestParts(stands) : { change: null, request: stands };
+    // After a lost answer the rest may stand there already.
+    const bare = task ? withoutRest(under.request, task.title, [...puts.current, { title: name, rest }]) : under.request;
+    const typed = bare === under.request ? stands : [under.change, bare].filter(Boolean).join("\n");
+    const text = rest ? [under.change, withRest(rest, bare)].filter(Boolean).join("\n") : typed;
     const fits = (words: string) => words.trim().length <= DETAILS_MAX;
     const gaps = {
       client: !task && !pid ? "Choose a client." : undefined,
@@ -243,6 +249,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     };
     setFailed(null);
     setBusy(true);
+    if (task) puts.current.push({ title: name, rest });
     if (next) {
       tried.current = next;
       keepDraft();
@@ -250,7 +257,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       if (files.length) keepFilesLeft(user, tried.current.id, filesLeft(files, sent.current));
     }
     try {
-      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, ...(title !== began.title ? { title: name } : {}), ...(!theirs && (rest || description !== began.description) ? { description: text } : {}), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await create();
+      const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, ...(title !== began.title ? { title: name } : {}), ...(!theirs && (rest || typed !== stands || description !== began.description) ? { description: text } : {}), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await create();
       // Sent again without the photo, nothing of it is missing any more.
       if (next && (next.id !== saved.id || !files.length)) keepFilesLeft(user, next.id, null);
       if (mine !== openings.current) return late(saved);

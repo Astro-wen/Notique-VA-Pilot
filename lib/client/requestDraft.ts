@@ -93,3 +93,12 @@ export function splitRequest(words: string): { title: string; rest: string } {
 
 /** The details with that rest above them. */
 export const withRest = (rest: string, details: string): string => [rest, details.trim()].filter(Boolean).join("\n\n");
+
+/**
+ * The details of a request without the rest of a name that an earlier try has put above them already. Its answer was lost,
+ * and the request has come again with both. `puts` are the names that were sent, each with its rest.
+ */
+export function withoutRest(details: string, title: string, puts: { title: string; rest: string }[]): string {
+  const there = puts.find((p) => p.rest && p.title === title && (details === p.rest || details.startsWith(`${p.rest}\n\n`)));
+  return there ? details.slice(there.rest.length).trim() : details;
+}
