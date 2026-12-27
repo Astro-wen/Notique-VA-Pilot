@@ -1566,6 +1566,8 @@ def her_requests(browser, session):
     tap()
     page.wait_for_timeout(500)
     check("hu4-01: Cancel stops it, and a second tap there does not drop the file", "porch.png" in page.inner_text("[data-modal]") and "Sending to VA1" not in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
+    for r in held:
+        r.abort()
     page.unroute("**/storage/v1/**", hold)
     page.wait_for_timeout(600)
     page.click("[data-modal] button:text-is('Back')")

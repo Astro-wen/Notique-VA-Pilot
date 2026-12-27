@@ -174,7 +174,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const formRef = useRef<HTMLDivElement>(null);
   const stopRef = useRef<AbortController | null>(null);
   const [retry, setRetry] = useState(false);
-  const backAt = useRef(0);
+  const backAt = useRef(-Infinity);
   // What already reached storage, so another try never sends it twice.
   const sent = useRef<{ pid: string; up: Map<File, Uploaded>; filed: Set<File>; /** Notes about several clients: the request, and the words that went as a file. */ task?: Task; words?: File }>({ pid: "", up: new Map(), filed: new Set() });
   // The same words and files sent again are the same conversation, however long the wait. Other words are another one.
@@ -584,7 +584,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       // Whatever was already saved leaves the selection. The rest stays for another try.
       if (sent.current.filed.size) setFiles((list) => list.filter((f) => !sent.current.filed.has(f)));
       setPhase("form");
-      if (user && going.length) backAt.current = Date.now();
+      if (user && going.length) backAt.current = performance.now();
       // Stopped by hand: back to the form with everything in place, and nothing to explain.
       if (stop.signal.aborted) {
         // With the answer to the last call missing, only the server knows what arrived. The mark of this try asks it.
@@ -941,7 +941,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   // Sent once more, the button keeps its words and with them its width, or a second tap on its edge would meet Cancel.
   const sendLabel = problem?.where === "send" || (phase === "sending" && retry) ? "Try again" : assistant ? `Send to ${assistant}` : "Send";
   /** The form has only just come back, under a finger that still taps Cancel. Its first button stands there now, and drops the file. */
-  const justBack = () => Date.now() - backAt.current < 800;
+  const justBack = () => performance.now() - backAt.current < 800;
 
   const footer =
     phase === "done" ? (
