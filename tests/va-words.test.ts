@@ -751,6 +751,8 @@ test("rc4-1 (R65): no line says an amount is missing where the quote writes it w
     ["The credit can be $5,000.", "The credit can be 5 grand, no more."],
     ["The credit can be $5,000.", "A 5-grand credit is fine."],
     ["Repairs cost $7,500.", "It was 7.5 grand."],
+    ["The roof cost $5,000.", "It was 5 grand total for the roof."],
+    ["The credit can be $5,000.", "I would give them 5 grand I think."],
     ["Ruth has $40,000 to put down.", "I have 40 grand to put down."],
     ["The range is $600,000 to $650,000.", "The range is $600-650k for the next one."],
     ["The range is $600,000 to $650,000.", "$600 to $650k"],
