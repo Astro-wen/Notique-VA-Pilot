@@ -256,6 +256,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const [text, setText] = useState("");
   // Nothing was typed yet.
   const blank = !text.trim() || text.trim() === start.trim();
+  // With words in the box the whole form is kept on the device, so the name and the title beside them are not lost either.
+  const keptToo = blank ? undefined : true;
   const [help, setHelp] = useState(false);
   const [restored, setRestored] = useState(false);
   const [phase, setPhase] = useState<"form" | "sending" | "done">("form");
@@ -703,7 +705,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       {projectId === "new" ? (
         <div data-where="name">
           <Field label="Client name" error={fieldError("name")}>
-            <Input value={newClient} onChange={(e) => {
+            <Input data-kept={keptToo} value={newClient} onChange={(e) => {
                 setNewClient(e.target.value);
                 setTaken(null);
                 fixed("name");
@@ -806,6 +808,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   const wordsBox = (label?: string) => (
     <Textarea
+      data-kept
       aria-label={label}
       rows={user && kind !== "note" ? 4 : 6}
       value={text}
@@ -905,7 +908,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         {clientFields}
         {kind === "files" ? (
           <Field label="Note (optional)">
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Saturday showing schedule" />
+            <Input data-kept={keptToo} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Saturday showing schedule" />
           </Field>
         ) : (
           <div data-where="when">
@@ -940,12 +943,12 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           {clientFields}
           {kind === "files" ? (
             <Field label="Note (optional)">
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Saturday showing schedule" />
+              <Input data-kept={keptToo} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Saturday showing schedule" />
             </Field>
           ) : (
             <>
               <Field label="Title (optional)">
-                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kind && ready ? titleFor(kind, clientName(), files, text, memo) : undefined} maxLength={120} />
+                <Input data-kept={keptToo} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kind && ready ? titleFor(kind, clientName(), files, text, memo) : undefined} maxLength={120} />
               </Field>
               <div data-where="when">
                 <Field label={tz ? `When it happened (${(userName ?? theirs?.name ?? "User").split(" ")[0]}'s time, ${tzAbbr(tz)})` : "When it happened"} error={fieldError("when")}>

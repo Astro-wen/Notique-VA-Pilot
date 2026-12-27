@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SEND_MS, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, openedLine, requestParts, taskState, toLocalInput } from "@/lib/client/format";
 import { backLine, notStarted, withBack } from "@/lib/client/back";
@@ -69,9 +69,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
   const scope = `${me?.profile.id ?? ""}:${projectId}`;
   const [restored, setRestored] = useState(false);
   const hasDraft = useRef(false);
-  // On the way in, the fields still hold what stood there the last time the dialog was open.
+  // On the way in, the fields still hold what stood there the last time the dialog was open. They are set before the dialog is drawn, so the old words never show.
   const opening = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     opening.current = true;
     setFiles([]);
@@ -296,6 +296,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
           <Field label="What do you need?" error={missing.title}>
             {/* It becomes the name of the request, so it wraps but holds no line breaks. */}
             <Textarea
+              data-kept={task ? undefined : true}
               rows={2}
               className="resize-none"
               value={title}
@@ -314,7 +315,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
         </div>
         {theirs ? null : (
           <Field label="Details (optional)" error={missing.details}>
-            <Textarea rows={4} value={description} onChange={(e) => {
+            <Textarea data-kept={task ? undefined : true} rows={4} value={description} onChange={(e) => {
                 setDescription(e.target.value);
                 setMissing((m) => ({ ...m, details: undefined }));
                 setRestored(false);
