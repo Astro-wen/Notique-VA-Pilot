@@ -2092,6 +2092,17 @@ async function seenBy(tasks: Task[]): Promise<Map<string, string>> {
   const [last, changes] = await Promise.all([lastChanged(looked.map((t) => t.id), unread), changesOn(looked)]);
   for (const t of looked) for (const c of changes.get(t.id) ?? []) last.set(t.id, Math.max(last.get(t.id) ?? 0, Date.parse(c.at)));
   const opened = await firstOpened(looked.map((t) => t.id), unread, serves, last);
+  // A day that staff set is the news then, and nothing of the User's was read. What the User wrote or changed since can be.
+  const read = [...opened.keys()];
+  const [acts, said] = await Promise.all([
+    logOf([NEEDED_BY, EDITED], read),
+    everyOf<{ task_id: string; created_at: string }>(read, (part) => db().from("task_messages").select("task_id,created_at").in("task_id", part).eq("sender_role", "agent").order("id"), unread),
+  ]);
+  for (const t of looked) {
+    const day = acts.findLast((a) => a.object_id === t.id && a.action === NEEDED_BY);
+    const since = [...acts.filter((a) => a.object_id === t.id && a.actor_id === t.agent_id).map((a) => a.at), ...said.filter((m) => m.task_id === t.id).map((m) => m.created_at)];
+    if (day?.detail?.needed_by && day.actor_id && day.actor_id !== t.agent_id && !since.some((at) => Date.parse(at) > Date.parse(day.at))) opened.delete(t.id);
+  }
   if (opened.size === 0) return new Map();
   const names = await nameMap([...opened.values()].map((o) => o.by));
   return new Map([...opened].flatMap(([id, o]) => { const name = firstName(names[o.by ?? ""]); return name ? [[id, name] as const] : []; }));

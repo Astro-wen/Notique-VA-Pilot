@@ -4416,6 +4416,37 @@ test("d73, d74: the User reads that a VA has seen a request only while nothing c
   assert.equal((await user("getTask", { task_id: logged.id })).va_read?.name, first);
 });
 
+test("va32-F6: a day that the VA changed is not answered with who has seen it, and what the User does after it is", async () => {
+  const { id } = (await user("createTask", { project_id: PROJECT, title: "Find the HOA rules", needed_by: "2027-01-07" })) as Row;
+  const first = VA.name.split(" ")[0];
+  const seen = async () => [(await user("listProjects", {}) as unknown as Row[])[0].with_assistant.find((t: Row) => t.id === id).seen_by, (await user("getTask", { task_id: id })).task.seen_by];
+  const pause = () => new Promise((r) => setTimeout(r, 3));
+  await va("getTask", { task_id: id });
+  assert.deepEqual(await seen(), [first, first]);
+  await pause();
+  await va("updateTask", { task_id: id, needed_by: "2027-01-08" });
+  await va("getTask", { task_id: id });
+  assert.deepEqual(await seen(), [undefined, undefined]);
+  // Words of the User, and a day of the User's own, are something that can have been seen.
+  await pause();
+  await user("sendTaskMessage", { task_id: id, body: "Thank you, that works." });
+  await pause();
+  await va("getTask", { task_id: id });
+  assert.deepEqual(await seen(), [first, first]);
+  await va("updateTask", { task_id: id, needed_by: "2027-01-11" });
+  await pause();
+  await user("updateTask", { task_id: id, needed_by: "2027-01-12" });
+  await pause();
+  await va("getTask", { task_id: id });
+  assert.deepEqual(await seen(), [first, first]);
+  // Without a day there is no new day to read.
+  await pause();
+  await va("updateTask", { task_id: id, needed_by: null });
+  await pause();
+  await va("getTask", { task_id: id });
+  assert.deepEqual(await seen(), [first, first]);
+});
+
 test("d5, d49, d6: work finished without a file says so in every list, and a cancelled request when that was", async () => {
   const many = (await user("createTask", { project_id: PROJECT, title: "Notes about several clients" })) as Row;
   const sign = (await user("createTask", { project_id: PROJECT, title: "Order the yard sign", needed_by: "2027-01-08" })) as Row;
