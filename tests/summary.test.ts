@@ -275,6 +275,11 @@ test("ed3-2, ra3-2 (R36): an amount or a day of another thing is not struck, and
     [`The inspection is on ${J4}.`, `The septic inspection is on ${J4}.`, J4, J6, `The home inspection is on ${J4}.`],
     [`The home and septic inspections are on ${J4}.`, `The septic inspection is on ${J4}.`, J4, J6, `The home inspection is on ${J4}.`],
     [`The second showing is on ${J4}.`, `The first showing is on ${J4}.`, J4, J6, `The second showing is on ${J4}.`],
+    [`The home inspection cannot be on ${J4}.`, `The home inspection is on ${J4}.`, J4, J6],
+    [`The report of the home inspection comes on ${J4}.`, `The home inspection is on ${J4}.`, J4, J6],
+    [`Walter will send the photos on ${J4}.`, `The photos are on ${J4}.`, J4, J6],
+    [`The list price is ${P}, down from ${Q}.`, `The list price is ${P}.`, P, Q],
+    ["They cut the list price by $20,000.", "The list price credit is $20,000.", "$20,000", "$25,000"],
     [`The tour of the condo is on ${J4}.`, `The tour of the cabin is on ${J4}.`, J4, J6],
   ]);
   // The other way: the same thing in other words, also beside a second note of it.

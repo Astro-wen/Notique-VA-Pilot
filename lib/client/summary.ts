@@ -70,6 +70,9 @@ const tellsOf = (words: string) => thingsIn(withoutPlaces(words)).filter((w) => 
 const OF_ANY_DAY = new Set("scheduled planned moved moving postponed pushed rescheduled booked confirmed confirm happens happening takes taking comes coming goes going starts begins held promised promises agreed plans available ready both either morning afternoon evening they their there would could should also gets give gives giving provide sends sending emails finish free".split(" "));
 const kindOfDay = (w: string) => (/^(?:photo|picture|shoot|session)/.test(w) ? "photo" : /^(?:inspect|apprais|clos|show|tour|sign)/.exec(w)?.[0] ?? w);
 const dayTellsOf = (words: string) => thingsIn(withoutPlaces(words)).filter((w) => !OF_ANY_DAY.has(w)).map(kindOfDay);
+/** What makes another matter of a day when only the summary says it: "cannot be on", "the report of the inspection", "will send the photos". In "the checklist before the photo visit on" the day is still that of the visit. */
+const STILL_ITS_DAY = "(?![^]*\\b(?:before|for|about|confirm\\p{L}*|that|when)\\b)";
+const ANOTHER_MATTER = [/\b(?:not|no|never|cannot|unless|if|until|instead)\b|n['\u2019]t\b/iu, new RegExp(`\\b(?:reports?|results?|invoices?|bills?|cop(?:y|ies)|ready|paid|pays?|costs?|fees?|contingency|deadline|sends?|sent|emails?|emailed|delivers?|delivered|uploads?|shares?|gets?|texts?|mails?)\\b${STILL_ITS_DAY}`, "iu")];
 const namesOf = (words: string) => namesIn(withoutPlaces(words)).flatMap((n) => n.split(/\s+/)).filter((n) => !NO_NAME.has(n));
 /** Whose it is: "Dana's budget", "Marcus has a budget". */
 const whose = (words: string) => [...words.matchAll(/(\p{Lu}[\p{L}-]+)(?=['\u2019]s\b|\s+has\b)/gu)].map((m) => m[1]);
@@ -161,8 +164,10 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
     const mine = own ? partAround(before, own.start, own.end) : "";
     if (typeof c.was === "string") {
       const [things, those] = [mine, part].map((x) => dayTellsOf(closing(x)));
-      return !(lacks(things, those) && lacks(those, things)) && !noneShared(whose(mine), whose(part)) && [said, closing(said)].some((x) => !anotherOne(x, thingOf(closing(text), c.was as string, read), undefined, before, c.said));
+      return !ANOTHER_MATTER.some((w) => w.test(part) && !w.test(before)) && !(lacks(things, those) && lacks(those, things)) && !noneShared(whose(mine), whose(part)) && [said, closing(said)].some((x) => !anotherOne(x, thingOf(closing(text), c.was as string, read), undefined, before, c.said));
     }
+    // "They cut the list price by $20,000" is no price.
+    if (/\bby\s+$/i.test(text.slice(0, p.start)) !== /\bby\s+$/i.test(before.slice(0, own?.start))) return false;
     return !lacks(kindsIn(mine).map(String), kindsIn(part).map(String)) && !lacks(kindsIn(part).map(String), kindsIn(mine).map(String)) && !noneShared(namesOf(before), namesOf(part));
   };
   return whereNamed(text, c).map((p) => ({ start: p.start, end: p.end, about: about(p) })).map((p) => ({ ...p, sure: p.about === "same" && certain(p) }));
@@ -220,7 +225,7 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
     let [had, has] = [before, n.statement];
     for (const c of away) {
       const named = placesOf(summary, before, c, read);
-      const holdsNew = c.now !== null && stillThere(summary, correctedAway(n.statement, before, read)).length > 0;
+      const holdsNew = c.now !== null && namesGone(summary, correctedAway(n.statement, before, read));
       // The other notes that had this day or amount when the summary was written, by where the summary says it of them.
       const others = notes.filter((x) => x !== n && x.verdict !== "declined").flatMap((x) => {
         const words = rewordedSince(x) ? (x.corrected_from as string) : x.statement;
