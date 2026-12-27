@@ -648,6 +648,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const everyNote = [...data.facts, ...(data.historyFacts ?? []), ...(data.needsInput ?? []), ...(data.userAnswered ?? [])];
   const withNotes = new Set(everyNote.map((f) => f.event_id));
   const tells = (e: EventRow) => withNotes.has(e.id) || e.status === "ready" || e.status === "in_review";
+  // They come with the later one first, and of two with the same time the one that was added later. The sort keeps that.
   const recent = data.events.filter((e) => e.summary || tells(e)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   // A note that only names a person, say an inspector and a number, does not take the place of the last real talk and its summary. The person stands under People and roles.
   const onlyPeople = (e: EventRow) => e.source === "note" && withNotes.has(e.id) && everyNote.every((f) => f.event_id !== e.id || f.section === "people");
@@ -662,7 +663,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   // One that gave no notes here is most often about somebody else, and its summary says so. The way to move it stands right there.
   const misfit = latest && !withNotes.has(latest.id) ? wrongClient(latest, "-mb-2 -ml-3 mt-1.5") : null;
   // Conversations that are with the lead are not on this page, so the one shown is not called the latest while a newer one is.
-  const newer = latest ? data.events.filter((e) => e.status === "escalated" && e.occurred_at > latest.occurred_at).length : 0;
+  const newer = latest ? data.events.filter((e) => e.status === "escalated" && (e.occurred_at > latest.occurred_at || (e.occurred_at === latest.occurred_at && e.created_at > latest.created_at))).length : 0;
   // Nothing is checked yet, and the newest conversation says so. Then the single notes need not say it.
   const mixed = !latest || latest.status === "submitted" || !withNotes.has(latest.id) || data.facts.some((f) => !f.unverified);
 

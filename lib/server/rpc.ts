@@ -3790,7 +3790,7 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
   const [agentRes, assistant, rawEvents, allTasks, allFiles, linkRes, watches] = await Promise.all([
     db().from("profiles").select("id,name,timezone").eq("id", project.agent_id).single(),
     herAssistant(project.agent_id),
-    everyRow((from, to) => db().from("events").select("*").eq("project_id", project.id).order("occurred_at", { ascending: false }).order("id").range(from, to)),
+    everyRow((from, to) => db().from("events").select("*").eq("project_id", project.id).order("occurred_at", { ascending: false }).order("created_at", { ascending: false }).order("id").range(from, to)),
     everyRow((from, to) => db().from("tasks").select("*").eq("project_id", project.id).order("created_at", { ascending: false }).order("id").range(from, to)),
     everyRow((from, to) => db().from("files").select("*").eq("project_id", project.id).order("created_at", { ascending: false }).order("id").range(from, to)),
     // She does not get the link.

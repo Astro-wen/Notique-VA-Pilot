@@ -97,8 +97,10 @@ function database(url: URL, init: RequestInit | undefined): Response {
       for (const f of tables.facts) if (gone.has(f.supersedes_id)) f.supersedes_id = null;
     }
   }
-  const [column, direction] = (url.searchParams.get("order") ?? "").split(/[.,]/);
-  if (column) out = [...out].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (direction === "desc" ? -1 : 1));
+  const [column, direction, second, way] = (url.searchParams.get("order") ?? "").split(/[.,]/);
+  const by = (a: Row, b: Row, c: string, to: string) => String(a[c]).localeCompare(String(b[c])) * (to === "desc" ? -1 : 1);
+  // Of a second one only the time a row was added: the ids here are random.
+  if (column) out = [...out].sort((a, b) => by(a, b, column, direction) || (second === "created_at" ? by(a, b, second, way) : 0));
   // The hosted database hands out at most 1000 rows, whatever was asked for.
   const from = Number(url.searchParams.get("offset") ?? 0);
   if (method === "GET") out = out.slice(from, from + Math.min(Number(url.searchParams.get("limit") ?? 1000), 1000));
@@ -1589,6 +1591,18 @@ async function readLast(at: string, facts: (later: string) => Row[], between: ()
 }
 // Two that were said "Yesterday" have the same hour, and an hour that was typed can be any.
 const SAME_DAY = [["earlier by the clock", "2026-12-26T09:00:00-07:00"], ["at the same hour", DEC26], ["later by the clock", "2026-12-26T18:00:00-07:00"]] as const;
+
+test("u4b-2: of two conversations with the same time the one that was added later comes first for the User, and a later time still comes before it", async () => {
+  const talk = (title: string, at: string) => add(user, title, "text_upload", [budget("$560,000")], [], TALK, at);
+  const titles = async (who = user) => (await who("getProject", { project_id: PROJECT })).events.map((e: Row) => e.title);
+  for (const title of ["One", "Two", "Three"]) await talk(title, DEC26);
+  assert.deepEqual([await titles(), await titles(va)], [["Three", "Two", "One"], ["Three", "Two", "One"]]);
+  // Added last, and said a minute earlier or later than those.
+  await talk("Before", new Date(Date.parse(DEC26) - 60000).toISOString());
+  await talk("After", new Date(Date.parse(DEC26) + 60000).toISOString());
+  await talk("Four", DEC26);
+  assert.deepEqual(await titles(), ["After", "Four", "Three", "Two", "One", "Before"]);
+});
 
 for (const [how, at] of SAME_DAY) for (const order of ["first", "last"]) {
   test(`hm4-1 ep4-1: of two talks of one day the one that was added later stands, ${how}, whose own is checked ${order}`, async () => {
