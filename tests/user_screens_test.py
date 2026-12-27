@@ -2022,6 +2022,10 @@ def one_client(browser, session):
     opened()
     figures = page.locator("main div:has(> div > h3:text-is('Numbers and dates'))").last
     check("eu3-F5: a note she only confirmed is not said to be corrected, and one without a figure does not stand there", "porch swing" not in figures.inner_text() and figures.inner_text().count("Corrected by you") == 1 and "$720,000" in figures.inner_text(), figures.inner_text())
+    # Corrected, and then put back to its first words
+    offer.update(statement=offer["corrected_from"])
+    opened()
+    check("eu3-F5: one she changed back to its first words still says that she corrected it", figures.inner_text().count("Corrected by you") == 1 and "$700,000" in figures.inner_text(), figures.inner_text())
     S["facts"] = [f for f in S["facts"] if f not in (swing, offer)]
 
     # Only a person in a note
@@ -2036,10 +2040,6 @@ def one_client(browser, session):
     S["facts"].pop()
     page_of["events"] = [lone, dict(event(EV2, "Texts: add Irvine to the list", "submitted"), summary=None), dict(event(EV1, "Office meeting", "submitted"), summary=None)]
     opened()
-    # Corrected, and then put back to its first words
-    offer.update(statement=offer["corrected_from"])
-    opened()
-    check("eu3-F5: one she changed back to its first words still says that she corrected it", figures.inner_text().count("Corrected by you") == 1 and "$700,000" in figures.inner_text(), figures.inner_text())
     check("ucj-5: without a summary behind it, the note stands on top", "The note names the inspector" in main(), main())
     del page_of["events"]
     S["facts"] = [f for f in S["facts"] if f["event_id"] != "e-lone"]
@@ -2076,6 +2076,12 @@ def one_client(browser, session):
     page.wait_for_selector("main button:text-is('Move to past clients')", state="detached")
     check("ucj-6: the menu under the name moves the client", last_call("updateProject") == {"project_id": PID, "archive": True})
     check("ucj-7: the page says how many requests go on", "VA1 keeps working on 3 open requests for this client." in main(), main())
+    first = next(t for t in S["tasks"] if t["status"] == "received")
+    first["status"] = "waiting"
+    opened()
+    check("uc3j-3: while one of them waits for her answer, nobody is said to work on it", "VA1 still has 3 open requests for this client." in main() and "keeps working" not in main(), main())
+    first["status"] = "received"
+    opened()
     page.click("main button:text-is('See')")
     check("ucj-7: See opens Requests, and a past client has no update to ask for", page.locator("[role=tab][aria-selected=true]").inner_text() == "Requests" and "update to send" not in main().replace(asked, ""), main())
     for t in S["tasks"]:
@@ -2090,12 +2096,6 @@ def one_client(browser, session):
     # The assistant submits while she fixes a note
     def fixing(statement, words):
         S["facts"] = fresh_state()["facts"] + [dict(fact(9, "budget", "Budget", None, "Dana can go up to $640,000.", True), id="price")]
-    first = next(t for t in S["tasks"] if t["status"] == "received")
-    first["status"] = "waiting"
-    opened()
-    check("uc3j-3: while one of them waits for her answer, nobody is said to work on it", "VA1 still has 3 open requests for this client." in main() and "keeps working" not in main(), main())
-    first["status"] = "received"
-    opened()
         page_of.pop("events", None)
         opened()
         page.locator(f"button[aria-label='Change: {statement}']").click()
