@@ -6,7 +6,7 @@ import type { ChangedSince } from "@/lib/types";
 import { correctedAway, namesGone, type CorrectedAway } from "@/lib/client/amounts";
 import { olderDay } from "@/lib/client/otherDay";
 import { saidDays } from "@/lib/client/figures";
-import { ownThings } from "@/lib/client/years";
+import { bareYears, ownThings } from "@/lib/client/years";
 import { addresses, longDay, samePlace, withoutCorrection } from "./work";
 
 /** The most that is sent with a ticket. */
@@ -734,24 +734,88 @@ const LOOSE_DAY = /\b(?:today|tonight|tomorrow|yesterday|weekend|days?\s+(?:befo
 const HOUR_IN_WORDS = new RegExp(`\\b(?:at|half\\s+past)\\s+${NUMBER}\\b|\\b${NUMBER}\\s*(?:[ap]\\.?m\\b|o\\s?['\u2019]?\\s?clock\\b|sharp\\b)`, "i");
 const LOOSE_AMOUNT = /(?<!\d\s?)\b(?:hundred|thousand|million|grand)\b|\b\d+0s\b/i;
 /** Whether a finished text may hold this older amount or day, in any form: "815K", "eight hundred thousand", "the 5th", "on Tuesday". */
-function mayHold(text: string, was: number | string): boolean {
+function mayHold(text: string, was: number | string, now = ""): boolean {
   if (typeof was === "number") {
     const forms = [was / 100, was / 1e5, was / 1e8].map(String).filter((x) => x.replace(".", "").length > 2);
     return LOOSE_AMOUNT.test(text) || namesGone(text, [{ was, now: null, said: "" }]) || forms.some((x) => new RegExp(`(?<![\\d.,-])${x.replace(".", "\\.")}(?![-\\d]|[.,]\\d)`).test(text));
   }
   if (was.length === 4) return text.includes(was);
-  const [weekday, , date] = longDay(was).split(/,?\s+/);
+  const [weekday, month, date] = longDay(was).split(/,?\s+/);
+  // "In late January", when it is in February now. The month of another date is none.
+  const spoken = month === "May" || month === "March" ? `\\b(?:in|of|by|early|mid|late|until|during)[\\s-]+${month}\\b` : `\\b${month}\\b`;
+  if (!now.includes(month) && new RegExp(`${spoken}(?!\\s+\\d)`).test(text)) return true;
   return [LOOSE_DAY, HOLIDAY, new RegExp(`\\b(?:${weekday}s?|${date}(?:st|nd|rd|th)?)\\b`, "i"), new RegExp(`\\b${weekday.slice(0, 3)}(?:s|rs?|nes)?\\b`)].some((says) => says.test(text));
 }
-/** Whether finished work is certainly not touched: the change has an older amount or day, and the text holds no trace of it. A turn in the deal touches everything. */
-function noTrace(text: string, c: Found): boolean {
-  if (c.older_day && !c.old) return !mayHold(text, c.older_day);
-  const [now, was] = [c.note.statement, c.stood ?? c.before ?? ""];
-  if (c.gone || c.say || TURNS.test(now) !== TURNS.test(was) || NOT.test(withoutLeftDay(now)) !== NOT.test(was)) return false;
+/** What has a day or is there on it. In other words, or with another day, nothing else was replaced. */
+const HAS_A_DAY = new Set("visit session appointment slot photo photographer picture shoot inspection inspector appraisal appraiser closing showing signing".split(" "));
+/** Words that say who said a thing, or how. */
+const SAYS_LITTLE = new Set("agreed agree decided decide confirmed confirm plan planned hope think like liked prefer prefers asks asking worry worries come comes coming goes going about until while between where whether which should would could must might near just again still soon later early late right good great well listed listing price amount cost morning afternoon evening named called careful long first last next".split(" "));
+/** What a sentence can begin with that is no name, and what stands in the name of a place. */
+const NO_NAME = new Set("The An Our Their His Her They She He It We You This That These There When If Before After On In At By For With Please Also Both No Not Now All Mr Mrs Ms Dr PM AM Budget Offer Offers List Price Photos Home House Open First Second New Title Company Street St Avenue Ave Court Ct Road Rd Drive Dr Lane Ln Place Pl Boulevard Blvd Way Terrace Ter Circle Cir Parkway Pkwy Highway Hwy January February March April May June July August September October November December Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split(" "));
+/** An address with its number. "Greg Lane" is a person. */
+const WITH_NUMBER = new RegExp(`\\b\\d{1,6}\\s+(?:[NSEW]{1,2}\\.?\\s+)?(?:(?:\\p{Lu}[\\p{L}'\u2019-]*|\\d+(?:st|nd|rd|th))\\s+){1,3}?(?:Street|St|Avenue|Ave|Court|Ct|Road|Rd|Drive|Dr|Lane|Ln|Place|Pl|Boulevard|Blvd|Way|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy)(?!\\p{L})`, "gu");
+/** The names in a sentence, "First Title", "Greg Lane". */
+const namesIn = (text: string) => (text.replace(WITH_NUMBER, " . ").replace(DATED, " . ").match(/(?<![\p{L}\d])\p{Lu}[\p{L}-]+(?:\s+\p{Lu}[\p{L}-]+)*/gu) ?? []);
+/** "Stager", "stage" and "staging" are one word. */
+const stemOf = (w: string) => { const bare = w.replace(/(?:ing|ers?|ed|es?|s)$/, ""); return bare.length > 3 ? bare : w.replace(/s$/, ""); };
+/** The older words behind "from" or "instead of" are no words of the newer sentence. */
+const OLDER_WORDS = /\b(?:instead\s+of|rather\s+than|in\s+place\s+of|no\s+longer(?:\s+(?:at|with))?|not\s+(?:at|with)|(?:moved|moves|changed|switched)\s+from)\s+(?:the\s+)?\p{Lu}[\p{L}'\u2019-]*(?:\s+\p{Lu}[\p{L}'\u2019-]*)*/gu;
+/** Other numbers with what they count: "6 percent", "30 day", and a phone number. */
+const COUNTED = /(?<![\d$.,/-])(\d+(?:\.\d+)?)[\s-]?(%|\p{Ll}{3,})/gu;
+const NUMBER_WORDS = ["zero", ...NUMBER.slice(3, -1).split("|")];
+const PHONE = /(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/g;
+function numbersIn(text: string): string[] {
+  const bare = text.replace(WITH_NUMBER, " ").replace(DATED, " ").replace(CLOCK, " ");
+  const said = bare.replace(new RegExp(`\\b${NUMBER}(?=[\\s-](?:percent|days?|weeks?|months?|years?)\\b)`, "gi"), (w) => String(NUMBER_WORDS.indexOf(w.toLowerCase())));
+  return [...[...said.matchAll(COUNTED)].map((m) => `${m[1]} ${m[2] === "%" ? "percent" : m[2].replace(/s$/, "")}`), ...bareYears(bare).map((y) => y.year), ...(text.match(PHONE) ?? []).map((x) => x.replace(/\D/g, ""))];
+}
+
+/**
+ * Whether finished work holds a trace of what a change replaced: the older day, hour, amount, year or number, or a word of the
+ * older sentence in whose place the newer one has another: a place, a person, a colour. What the newer sentence only leaves out
+ * was not replaced. After a turn in the deal, and for what is no longer true, all that the older sentence spoke of counts.
+ * names: the client and the User, who stand in every work.
+ */
+function holdsTrace(text: string, c: Found, names: string[]): boolean {
+  if (c.older_day && mayHold(text, c.older_day)) return true;
+  if (!c.old && !c.before) return false;
   const said = [...new Set([...(c.old ?? []), ...(c.before ? [c.before] : [])])];
-  const gone = said.flatMap((x) => correctedAway(x, standing(c.note).statement, readOn(c.note)));
-  const over = said.flatMap(hours).filter((h) => !hours(now).includes(h)).map((h) => h.replace(/[ap]m$/, ""));
-  return gone.length > 0 && !gone.some((x) => mayHold(text, x.was)) && !(over.length && HOUR_IN_WORDS.test(text)) && !hours(text).some((h) => over.includes(h.replace(/[ap]m$/, "")));
+  const over = !!(c.gone || c.say);
+  const now = over ? "" : standing(c.note).statement.replace(OLDER_WORDS, " ");
+  const then = c.stood ?? c.before ?? "";
+  const turned = over || TURNS.test(now) !== TURNS.test(then) || NOT.test(now) !== NOT.test(then);
+  const gone = said.flatMap((x) => correctedAway(x, now, readOn(c.note)));
+  if (gone.some((x) => mayHold(text, x.was, now))) return true;
+  const bare = (h: string) => h.replace(/[ap]m$/, "");
+  const past = said.flatMap(hours).map(bare).filter((h) => !hours(now).map(bare).includes(h));
+  // The hour of another day is that of another thing: "the photo visit on Monday, January 4 at 10 AM".
+  const days = said.flatMap((x) => (saidDays(x, readOn(c.note)) ?? []).map((d) => d.day));
+  const others = days.length ? (saidDays(text, readOn(c.note)) ?? []).filter((d) => !days.includes(d.day)) : [];
+  const left = others.reduceRight((all, d) => all.slice(0, d.start) + all.slice(d.end), text);
+  if (past.length && (HOUR_IN_WORDS.test(left) || hours(left).some((h) => past.includes(bare(h))))) return true;
+  const [has, stays] = [numbersIn(text), numbersIn(now)];
+  if (said.flatMap(numbersIn).some((x) => !stays.includes(x) && has.includes(x))) return true;
+  // Another place.
+  const [were, are, here] = [said.flatMap(addresses), addresses(now), addresses(text)];
+  if (were.some((x) => are.length > 0 && !are.some((y) => samePlace(x, y)) && here.some((y) => samePlace(x, y)))) return true;
+  // Another person or thing.
+  const known = new Set(names.flatMap((n) => n.split(/[^\p{L}-]+/u)).flatMap((w) => [w, `${w}s`]));
+  const people = (words: string) => namesIn(words).map((run) => run.split(/\s+/)).filter((run) => run.some((w) => !known.has(w)));
+  const things = (words: string) => ownThings(words.replace(WITH_NUMBER, " ").replace(DATED, " ")).filter((w) => !SAYS_LITTLE.has(w) && (turned || !HAS_A_DAY.has(w)));
+  const [people_now, things_now] = [people(now), things(now)];
+  const kept = new Set([...people_now.flat().map((w) => w.toLowerCase()), ...(now.toLowerCase().match(/\p{L}{3,}/gu) ?? [])].map(stemOf));
+  const things_then = said.flatMap(things);
+  // Who a turn speaks of counts only where it names no thing.
+  const lost = { people: turned && things_then.length ? [] : said.flatMap(people), things: things_then };
+  const had = new Set(said.flatMap((x) => (x.toLowerCase().match(/\p{L}{3,}/gu) ?? []).map(stemOf)));
+  const other = [...people_now.flat().filter((w) => !NO_NAME.has(w) && !known.has(w)), ...things_now].some((w) => !had.has(stemOf(w.toLowerCase())));
+  if (!turned && !other) return false;
+  const names_text = (w: string) => new RegExp(`(?<![\\p{L}-])${w}(?![\\p{L}-])`, "u").test(text);
+  const wordsOfText = new Set((text.toLowerCase().match(/\p{L}{3,}/gu) ?? []).map(stemOf));
+  return lost.people.some((run) => (turned || run.some((w) => !kept.has(stemOf(w.toLowerCase())))) && (run.some((w) => (turned || !kept.has(stemOf(w.toLowerCase()))) && !NO_NAME.has(w) && !known.has(w) && names_text(w)) || (run.length > 1 && names_text(run.join(" ")))))
+    || lost.things.some((w) => (turned || !kept.has(stemOf(w))) && wordsOfText.has(stemOf(w)))
+    // "Ruled out after the tour" is said of the home itself.
+    || (turned && (c.note.section === "properties" || !(lost.people.length + lost.things.length)) && [...were, ...addresses(c.note.subject ?? "")].some((x) => here.some((y) => samePlace(x, y))));
 }
 
 /**
@@ -762,7 +826,7 @@ function noTrace(text: string, c: Found): boolean {
  * told, and what touches it by the rule of an open ticket, where the address of the home alone is not enough.
  */
 export const changedAfter: typeof changedSince = (...of) => afterDelivery(false, ...of);
-/** The same for the User, who reads it on the work itself. Where the delivered text is known, what it holds no trace of is left out. */
+/** The same for the User, who reads it on the work itself. Where the delivered text is known, only what it holds a trace of is told. */
 export const changedAfterForUser: typeof changedSince = (...of) => afterDelivery(true, ...of);
 
 function afterDelivery(forUser: boolean, task: AnyTask, notes: ChangeNote[], steps: Map<string, WordStep[]>, names: string[] = [], places: string[] = []): ChangedSince[] {
@@ -776,5 +840,5 @@ function afterDelivery(forUser: boolean, task: AnyTask, notes: ChangeNote[], ste
   const inFile = (c: Found) => !task.text && movedFigure(c.stood ?? c.before ?? "", c.note);
   const touches = (c: Found) => !used || (!elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names, places, true));
   const kept = changesIn(task, notes, steps, from, Infinity).filter((c) => (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || (!apart(c) && touches(c))));
-  return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]).filter((c) => !(forUser && task.text && noTrace(task.text, c))));
+  return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]).filter((c) => !forUser || !task.text || holdsTrace(task.text, c, names)));
 }

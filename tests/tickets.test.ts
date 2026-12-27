@@ -663,9 +663,61 @@ test("eu-F2: the User is told of finished work only what its text may still say,
   const day = moves("timeline", "The listing goes live on Tuesday, January 5 at 9 AM.", "The listing goes live on Friday, January 8 at 2 PM.");
   for (const text of ["Bring the trust papers and the deed.", "The signing is on Monday, January 11."]) assert.equal(list(day, text), 0, text);
   for (const text of ["See you Tuesday.", "Ready by Jan 5.", "It is on the 5th.", "I will be there at 9.", "It goes live next week.", "Ready on 1/5."]) assert.equal(list(day, text), 1, text);
-  // Without an older amount or day, and after a turn in the deal, it is told.
+  // After a turn in the deal it is told where the text speaks of what turned.
   assert.equal(list(moves("decisions", "Nora wants a stager.", "Nora decided that no stager is needed."), stager), 1);
-  assert.equal(list(moves("timeline", "The inspection is on Tuesday, January 5.", "The inspection is called off."), stager), 1);
+  const off = moves("timeline", "The inspection is on Tuesday, January 5.", "The inspection is called off.");
+  assert.deepEqual([list(off, "Please clear the attic for the inspection."), list(off, stager), list(off, stager, {}, changedAfter)], [1, 0, 1]);
+});
+
+test("R26 re-3 ev2-2 ed2-6: finished work is marked for the User when it holds a trace of what was replaced, and only then", () => {
+  type Said = readonly [section: string, before: string, now: string];
+  const list = ([section, before, now]: Said, text: string, who = changedAfterForUser) => who(task({ status: "delivered", delivered_at: at(20), title: "Write the email", description: "", text }), moves(section, before, now), new Map(), ["Helen and Bob Marsh", "Joyce Park"]).length;
+  const day = ["timeline", "The signing is on Tuesday, January 5 at 1 PM at First Title.", "The signing is on Friday, January 8 at 1 PM at First Title."] as const;
+  const hour = ["next_steps", "Joyce will show Helen and Bob two more homes on Sunday, January 3 at 1 PM.", "Joyce will show Helen and Bob two more homes on Sunday, January 3 at 2 PM, and Peter will come along."] as const;
+  const price = ["decisions", "List 9 Elm Way at $815,000 with a 6 percent commission.", "List 9 Elm Way at $819,000 with a 5 percent commission."] as const;
+  const year = ["properties", "The furnace at 9 Elm Way was replaced in 2016.", "The furnace at 9 Elm Way was replaced in 2019."] as const;
+  const place = ["timeline", "The signing is on Tuesday, January 5 at First Title.", "The signing is on Friday, January 8 at Chicago Title."] as const;
+  const street = ["timeline", "The walkthrough is on Monday, January 4 at 12 Oak Street.", "The walkthrough is on Thursday, January 7 at 40 Pine Street."] as const;
+  const person = ["timeline", "The appraisal is on Monday, January 4 with Greg Lane.", "The appraisal is on Thursday, January 7 with Ann Pope."] as const;
+  const month = ["timeline", "The closing is on Friday, January 29.", "The closing is on Friday, February 12."] as const;
+  const door = ["decisions", "The front door will be painted blue.", "The front door will be painted green."] as const;
+  const moved = ["timeline", "The signing is on Tuesday, January 5 at First Title.", "The signing moved from First Title to Chicago Title."] as const;
+  const less = ["timeline", "The inspection at 9 Elm Way with Greg Lane is on Tuesday, January 5.", "The inspection is on Friday, January 8."] as const;
+  const stager = ["decisions", "Nora wants a stager.", "Nora decided that no stager is needed."] as const;
+  const off = ["timeline", "The inspection at 9 Elm Way is on Tuesday, January 5.", "The inspection at 9 Elm Way is called off."] as const;
+  for (const [note, text] of [
+    [day, "The signing is on January 5."], [day, "See you Tuesday."],
+    [hour, "I will pick you up at 1 PM."], [hour, "I will pick you up at one."],
+    [price, "We list at $815,000."], [price, "Our commission is 6 percent of the final price."], [price, "Our commission is 6% of the final price."],
+    [year, "The house has a furnace from 2016."],
+    [place, "Please bring your license to First Title for the signing."], [moved, "Please bring your license to First Title."], [street, "Please meet me at 12 Oak Street."], [street, "Please meet me at the Oak Street house."],
+    [person, "Greg Lane will do the appraisal. Please let Greg in."], [["timeline", "The appraisal is on Monday, January 4 with Walt Dyer.", "The appraisal is on Monday, January 4 with Ann Pope."], "Please leave the key for Mr. Dyer."],
+    [["decisions", "The offer is $815,000 with a 30 day close.", "The offer is $819,000 with a 45 day close."], "They propose a 30-day close."],
+    [month, "We expect to close in late January."], [month, "We close at the end of January."], [month, "We close in January, so plan for it."],
+    [door, "The blue door sets the tone."],
+    // A turn takes the whole sentence with it.
+    [stager, "Hi Nora, could you stage the living room?"], [off, "Please clear the attic before the inspection."],
+    [["budget", "Budget is $600,000 with the furniture.", "Budget is $620,000 without the furniture."], "The furniture is included."],
+  ] as [Said, string][]) assert.equal(list(note, text), 1, `${note[1]} | ${text}`);
+  const thanks = "Dear Helen and Bob, thank you for your time at 9 Elm Way. Joyce";
+  for (const note of [day, hour, price, year, place, street, person, month, door, moved, less, stager, off]) assert.equal(list(note, thanks), 0, note[1]);
+  for (const [note, text] of [
+    [hour, "Pre-sale checklist for the Fremont house. Fix the porch light by Sunday, January 3."],
+    [day, "Please bring your license to First Title for the signing."], [["timeline", "The signing is on Tuesday, January 5 at 1 PM.", "The signing is on Friday, January 8 at 2 PM."], "Clear the kitchen before the photo visit on Monday, January 11 at 1 PM."],
+    [price, "Our commission is paid at closing. You have 6 months."],
+    [year, "The roof is from 2012."],
+    [month, "The signing is on January 11."], [["timeline", "The closing is on Tuesday, January 12.", "The closing is on Friday, January 15."], "We close in January."],
+    [door, "The front door gets a new lock."],
+    // What the newer note only leaves out was not replaced.
+    [less, "Greg Lane will do the inspection at 9 Elm Way."],
+    [["properties", "The photographer likes the kitchen.", "The kitchen is bright."], "The photographer needs a key."],
+    [place, "First, thank you for the lovely title search."],
+  ] as [Said, string][]) assert.equal(list(note, text), 0, `${note[1]} | ${text}`);
+  // The VA is still told of every change that may touch it, and a file that nobody can read keeps its mark.
+  assert.deepEqual([list(door, thanks, changedAfter), list(hour, thanks, changedAfter)], [1, 1]);
+  assert.equal(changedAfterForUser(task({ status: "delivered", delivered_at: at(20), title: "Net sheet", description: "", text: null }), moves(price[0], price[1], price[2]), new Map()).length, 1);
+  // A note that replaces nothing marks no finished work.
+  assert.equal(changedAfterForUser(task({ status: "delivered", delivered_at: at(20), title: "Write the email", description: "", text: "The blue door sets the tone." }), [note({ section: "decisions", statement: door[2], created_at: at(21) })], new Map()).length, 0);
 });
 
 test("d66: what the User says is not true is told at once, and its figures go once the VA has removed it", () => {
