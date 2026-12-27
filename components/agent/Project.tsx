@@ -7,6 +7,7 @@ import { MAYBE_DROPPED, SOURCE_LABEL, dateOnly, dateTime, dueOrder, expectedOpen
 import { notStarted, withBack } from "@/lib/client/back";
 import { namedAs } from "@/lib/client/finished";
 import { firstName, offers, sendTo, sentTo, whoActed } from "@/lib/client/who";
+import { OPEN_WORK } from "@/lib/tickets";
 import type { EventRow, Fact, FileRow, Project, ProjectDetail, Task } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { RowTitle } from "../Amounts";
@@ -22,6 +23,7 @@ import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, SectionTitle, Spinner, Tabs, cx, useBackCloses, useLoad, useToast } from "../ui";
 import { WrongClientDialog } from "../WrongClient";
 import { StillNeeded, type Doubt } from "./StillNeeded";
+import { FilesNotThrough } from "./RequestFiles";
 import { TaskCard, TaskFormDialog, openedFromFiles } from "./TaskCard";
 
 type Tab = "status" | "timeline" | "tasks" | "files";
@@ -53,6 +55,7 @@ function TaskRow({ task, tz, vaName, onOpen }: { task: Task; tz: string; vaName:
         {task.wrote !== undefined ? <span className="mt-0.5 block text-[13px] font-medium pointer-coarse:text-sm">{whoActed(task.wrote, vaName)} wrote</span> : null}
         {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums pointer-coarse:text-sm", time.late ? "text-warn" : "text-ink-2")}>{time.text}</span> : null}
         {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
+        {OPEN_WORK.includes(task.status) ? <FilesNotThrough taskId={task.id} /> : null}
       </span>
       <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
     </button>

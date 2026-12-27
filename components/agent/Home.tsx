@@ -13,6 +13,7 @@ import { ComingUp } from "./ComingUp";
 import { Finished } from "./Finished";
 import { NewAssistantCard } from "./NewAssistant";
 import { NoticesCard } from "./Notices";
+import { FilesNotThrough } from "./RequestFiles";
 import { StillNeeded, type Doubt } from "./StillNeeded";
 import { Waiting, waitingClients } from "./Waiting";
 import { ZoneCard } from "./ZoneCard";
@@ -137,6 +138,7 @@ export function Home({
                             ) : null}
                             <span className={cx("block first-letter:uppercase", t.client && acts && "sm:inline", when?.late && "text-warn")}>{when ? withBack(when.text[0].toLowerCase() + when.text.slice(1), { ...t, eta: t.eta, status: t.status as Task["status"] }, va, tz) : t.status === "in_progress" ? "in progress" : t.seen_by ? notStarted(t) : "not started yet"}</span>
                           </span>
+                          <FilesNotThrough taskId={t.id} />
                         </span>
                         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
                       </button>

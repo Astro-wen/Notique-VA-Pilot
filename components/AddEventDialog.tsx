@@ -1,14 +1,15 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Trash2, Upload } from "lucide-react";
-import { ApiError, MAX_UPLOAD_MB, SEND_MS, rpc, supabase, tooBig, uploadProblem, uploadRefused } from "@/lib/client/api";
+import { ApiError, MAX_UPLOAD_MB, SEND_MS, rpc, uploadProblem } from "@/lib/client/api";
 import { byWhen, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
-import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/config";
 import { NONE } from "@/lib/ownCard";
 import { longDay } from "@/lib/server/work";
 import { fileMark } from "@/lib/client/requestFiles";
 import { sameTry, type Try } from "@/lib/client/tries";
+import { Dropped, sendFile, stopped, type Uploaded } from "@/lib/client/upload";
+import { useKeepOpen } from "@/lib/client/keepOpen";
 import { SEVERAL, SEVERAL_TITLE, severalWords } from "@/lib/several";
 import type { EventRow, EventSource, Project, Task } from "@/lib/types";
 import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
@@ -53,65 +54,6 @@ interface Props {
   onSeveral?: () => void;
   /** On the VA side: the answer of the User to an open question. The form starts at pasted messages with the question and the User's first name, so whoever reads them knows what is answered. */
   answer?: { name: string; question: string };
-}
-
-interface Uploaded {
-  path: string;
-  name: string;
-  size: number;
-  mime: string;
-}
-
-/** The connection gave out before storage answered. Worth another try. */
-class Dropped extends Error {}
-const stopped = () => new DOMException("Stopped", "AbortError");
-
-/**
- * Uploads one file straight to storage: the same request the storage client makes for a signed upload,
- * sent in a way that reports how much has gone and can be stopped.
- */
-async function sendFile(projectId: string, file: File, onSent: (bytes: number) => void, signal: AbortSignal): Promise<Uploaded> {
-  const problem = uploadProblem(file);
-  if (problem) throw new ApiError(problem, file.size === 0 ? 400 : 413);
-  const done: Uploaded = { path: "", name: file.name, size: file.size, mime: file.type };
-  let token = "";
-  try {
-    const made = await rpc<{ path: string; token: string }>("createUpload", { project_id: projectId, name: file.name });
-    done.path = made.path;
-    token = made.token;
-  } catch (err) {
-    throw (err as ApiError).status === 0 ? new Dropped() : err;
-  }
-  if (signal.aborted) throw stopped();
-  const session = (await supabase().auth.getSession()).data.session;
-  const url = new URL(`${SUPABASE_URL.replace(/\/$/, "")}/storage/v1/object/upload/sign/files/${done.path}`);
-  url.searchParams.set("token", token);
-  const body = new FormData();
-  body.append("cacheControl", "3600");
-  body.append("", file);
-  const answer = await new Promise<{ status: number; text: string }>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url.toString());
-    xhr.setRequestHeader("apikey", SUPABASE_PUBLISHABLE_KEY);
-    xhr.setRequestHeader("authorization", `Bearer ${session?.access_token ?? SUPABASE_PUBLISHABLE_KEY}`);
-    xhr.setRequestHeader("x-upsert", "false");
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && e.total > 0) onSent(Math.round((e.loaded / e.total) * file.size));
-    };
-    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
-    xhr.onerror = () => reject(new Dropped());
-    xhr.ontimeout = () => reject(new Dropped());
-    xhr.onabort = () => reject(stopped());
-    signal.addEventListener("abort", () => xhr.abort(), { once: true });
-    xhr.send(body);
-  });
-  if (answer.status >= 200 && answer.status < 300) return done;
-  if (answer.status === 413 || /exceed|too large|maximum allowed size/i.test(answer.text)) throw new ApiError(tooBig(file), 413);
-  if (answer.status >= 500 || answer.status === 429) throw new Dropped();
-  // Refused for another reason: let the storage client send it its own way before giving up.
-  const res = await supabase().storage.from("files").uploadToSignedUrl(done.path, token, file, { contentType: file.type || undefined });
-  if (res.error) throw uploadRefused(file, res.error);
-  return done;
 }
 
 /** Waits until the phone is online and this page is on screen again, then a moment more. */
@@ -366,33 +308,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openings]);
 
-  // While a file is on its way the screen stays on, and closing the page asks first.
-  useEffect(() => {
-    if (phase !== "sending") return;
-    let live = true;
-    let lock: WakeLockSentinel | null = null;
-    const hold = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const next = await navigator.wakeLock?.request("screen");
-        if (!next) return;
-        if (live) lock = next;
-        else next.release().catch(() => {});
-      } catch {
-        /* The phone may refuse, for example on low battery. The upload goes on either way. */
-      }
-    };
-    hold();
-    document.addEventListener("visibilitychange", hold);
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => {
-      live = false;
-      document.removeEventListener("visibilitychange", hold);
-      window.removeEventListener("beforeunload", warn);
-      lock?.release().catch(() => {});
-    };
-  }, [phase]);
+  useKeepOpen(phase === "sending");
 
   useEffect(() => {
     // The keyboard and screen readers land on the way out.

@@ -1,12 +1,15 @@
 "use client";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { SEND_MS, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, openedLine, requestParts, taskState, toLocalInput } from "@/lib/client/format";
 import { backLine, notStarted, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
 import { readRequestDraft, writeRequestDraft } from "@/lib/client/requestDraft";
-import { addToRequest, fileMark, notThrough, type FilesSent } from "@/lib/client/requestFiles";
+import { addToRequest, fileMark, filesLeft, notThrough, type FilesSent } from "@/lib/client/requestFiles";
+import { didNotGo, filesGoing, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
+import { useKeepOpen } from "@/lib/client/keepOpen";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
 import type { Correction } from "@/lib/client/amounts";
@@ -63,6 +66,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
   const [made, setMade] = useState<Task | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const sent = useRef<FilesSent>(new Map());
+  const stop = useRef<AbortController | null>(null);
+  useKeepOpen(open && !!made && busy);
   // The same words sent again are the same request, however long she waited.
   const tried = useRef<Try | null>(null);
   // What was typed for a new request waits on the device until it is sent. An edit has its request to start from.
@@ -142,14 +147,40 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
     onSaved(saved);
     onClose();
   }
+  const user = me?.profile.id ?? "";
+  /** Closed with the request sent. A file still on its way stops, and the request says that it did not go through. */
+  function leave() {
+    if (!made) return;
+    stop.current?.abort();
+    filesGoing(user, made.id, false);
+    setSending(null);
+    setBusy(false);
+    finish(made);
+  }
   async function sendFiles(to: Task) {
+    const going = new AbortController();
+    stop.current = going;
+    const have = sent.current;
+    const keep = () => keepFilesLeft(user, to.id, filesLeft(files, have));
+    setMade(to);
     setBusy(true);
     setFailed(null);
-    const missing = await addToRequest(to, files, sent.current, (f) => setSending(f.name));
+    keep();
+    filesGoing(user, to.id, true);
+    const left = new Promise<null>((resolve) => going.signal.addEventListener("abort", () => resolve(null), { once: true }));
+    const missing = await Promise.race([
+      addToRequest(to, files, have, (f) => {
+        keep();
+        if (!going.signal.aborted) setSending(f.name);
+      }, undefined, going.signal),
+      left,
+    ]);
+    // Closed in the meantime: what the page shows now is not about this any more.
+    if (!missing) return;
+    filesGoing(user, to.id, false);
     setSending(null);
     setBusy(false);
     if (missing.length === 0) return finish(to);
-    setMade(to);
     setFiles(missing.map((m) => m.file));
     setFailed(notThrough(missing, assistant));
   }
@@ -168,11 +199,16 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
     if (!task) {
       tried.current = sameTry(tried.current, { pid, title, description, marks, needed, hour });
       keepDraft();
+      // The page can go away before the answer is here, with the request made all the same.
+      if (files.length) keepFilesLeft(user, tried.current.id, filesLeft(files, sent.current));
     }
     try {
       const saved = task ? await rpc<Task>("updateTask", { task_id: task.id, title, ...(theirs ? {} : { description: details() }), ...(dayMoved ? { needed_by: needed || null, ...(hour || wasHour ? { needed_time: hour || null } : {}) } : {}) }) : await rpc<Task>("createTask", { id: tried.current?.id, project_id: pid, title, description, ...(files.length ? { files: marks } : {}), ...(needed ? { needed_by: needed, ...(hour ? { needed_time: hour } : {}) } : {}) }, { limitMs: SEND_MS });
       dropDraft();
-      if (!task && files.length) return await sendFiles(saved);
+      if (!task && files.length) {
+        if (tried.current && tried.current.id !== saved.id) keepFilesLeft(user, tried.current.id, null);
+        return await sendFiles(saved);
+      }
       finish(saved);
     } catch (err) {
       // Someone else moved the request on while this was open. Keep what was typed and offer the next best path.
@@ -213,22 +249,40 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
     return (
       <Modal
         open={open}
-        onClose={busy ? () => {} : () => finish(made)}
+        onClose={leave}
         title="New request"
         footer={
           <>
-            <Button disabled={busy} onClick={() => finish(made)}>
-              Close
-            </Button>
-            <Button variant="primary" busy={busy} onClick={() => void sendFiles(made)}>
-              Try again
-            </Button>
+            <Button onClick={leave}>Close</Button>
+            {busy ? null : (
+              <Button variant="primary" onClick={() => void sendFiles(made)}>
+                Try again
+              </Button>
+            )}
           </>
         }
       >
         <div className="space-y-4">
           {failed ? <ErrorNote message={failed} /> : <p className="text-sm text-ink-2">Your request was sent.</p>}
-          <RequestFiles files={files} assistant={assistant} busy={busy} onChange={(left) => (left.length ? setFiles(left) : finish(made))} />
+          {busy ? (
+            <div>
+              <p role="status" className="flex items-center gap-2 text-sm text-ink">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-3" aria-hidden />
+                <span className="truncate">Sending {sending ?? files[0]?.name}</span>
+              </p>
+              <p className="mt-1 text-[13px] text-ink-3 pointer-coarse:text-sm">Keep this screen open until it finishes.</p>
+            </div>
+          ) : (
+            <RequestFiles
+              files={files}
+              assistant={assistant}
+              onChange={(left) => {
+                keepFilesLeft(user, made.id, filesLeft(left, sent.current));
+                if (left.length) setFiles(left);
+                else finish(made);
+              }}
+            />
+          )}
         </div>
       </Modal>
     );
@@ -373,9 +427,6 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, onSaved,
             Add a day you need it by
           </Button>
         )}
-        <p role="status" className={sending ? "truncate text-[13px] text-ink-2" : "sr-only"}>
-          {sending ? `Sending ${sending}` : null}
-        </p>
         {failed ? <ErrorNote message={failed} /> : null}
       </div>
     </Modal>
@@ -430,6 +481,7 @@ function clientFirst(name: string): string {
  */
 export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, onClose, onChanged, onSettled }: { taskId: string | null; row?: Task | null; /** The note it came from, when the User corrected it. */ corrected?: Correction[]; /** Her assistant's first name. */ vaName: string | null; tz: string; preview?: boolean; /** The name of the User whose request it is. */ user: string; onClose: () => void; onChanged: () => void; onSettled?: (id: string, text: string, undo?: () => Promise<unknown>) => void }) {
   const toast = useToast();
+  const { me } = useSession();
   const { data: loaded, error, loading, reload } = useLoad(() => (taskId ? rpc<TaskDetail>("getTask", { task_id: taskId, ...(preview ? { as_agent: true } : {}) }) : Promise.resolve(null)), [taskId], { refreshMs: taskId ? 15000 : undefined });
   const [edit, setEdit] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -512,6 +564,18 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
   const canEdit = !preview && !!task && ["suggested", "received"].includes(task.status);
   const canCancel = !preview && !!task && OPEN_WORK.includes(task.status);
   const canAttach = !preview && !!task && !CLOSED.includes(task.status);
+  // A photo that was to go with it and never arrived. The page went away, or the form was closed.
+  const reader = me?.profile.id ?? "";
+  const kept = !preview && data && OPEN_WORK.includes(data.task.status) ? readFilesLeft(reader, data.task.id) : null;
+  const left = kept ? stillLeft(kept, attachments) : [];
+  useEffect(() => {
+    if (kept && data && (!left.length || !kept.told)) {
+      keepFilesLeft(reader, data.task.id, left.length ? { ...kept, told: true } : null);
+      onChanged();
+    }
+    // Once for each time this was loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
   const suggested = task?.status === "suggested";
   const delivered = task?.status === "delivered";
   // Notes about several clients come back without a file: that each part is with its client is all there is to read. What
@@ -760,6 +824,11 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
                     ))}
                   </div>
                 </div>
+              ) : null}
+              {left.length ? (
+                <p role="alert" className="text-sm text-warn [overflow-wrap:anywhere]">
+                  {didNotGo(left)}
+                </p>
               ) : null}
               {canAttach || canCancel || (canEdit && !suggested) ? (
                 <div className="flex flex-wrap items-start gap-x-2 gap-y-3">
