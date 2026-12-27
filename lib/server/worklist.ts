@@ -10,6 +10,7 @@ import { doubtsOn } from "./doubt";
 import { MOST, dayKinds, daysSet, inParts, logRows, noteKinds, ofUsers, ticketDay } from "./needed";
 import { olderEtas } from "./ticketBasis";
 import { logDetail } from "./log";
+import { otherThing, thingOf } from "./movedPromise";
 import type { ChangeTask } from "./changes";
 import { keepOpened, marksOn, newsFrom, type News } from "./news";
 import { asNew, newMessagesOn } from "./unread";
@@ -348,6 +349,32 @@ function twoDays(text: string, said: { year: number; month: number; day: number 
   return days.length === 2 ? days : null;
 }
 
+const WRITTEN = WRITTEN_DATE.source.replace(/\((?!\?)/g, "(?:");
+const HOUR = "(?:noon|midnight|\\d{1,2}(?::\\d{2})?(?:\\s*[AaPp]\\.?[Mm]\\b\\.?)?)";
+const WITH_HOUR = `(?:${HOUR}\\s+on\\s+)?((?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\\s+)?${WRITTEN})(?:,?\\s+(?:at\\s+)?${HOUR})?`;
+/** What moves, where the sentence says who moved it: "moved the home inspection from". "Moved the boxes from" is no other day of a thing. */
+const MOVED_THING = "(?:\\s+(?:the|their|her|his)\\s+(?:[a-z-]+\\s+){0,2}(?:closing|inspection|appraisal|walk-?through|showing|open house|photos|photo session|shoot|tour|meeting|appointment|signing|deadline|visit|call))?";
+/** "Moved from December 29 to December 31", "on December 31 instead of December 29". The first says the older day first. */
+const MOVED_TO = new RegExp(`(\\b(?:moved|rescheduled|pushed|changed)${MOVED_THING}(?:\\s+(?:back|up|out))?)\\s+from\\s+${WITH_HOUR},?(?=\\s+to\\s+${WITH_HOUR}(?![\\w/:]))`);
+const IN_PLACE_OF = new RegExp(`(\\bon\\s+${WITH_HOUR}),?\\s+instead\\s+of\\s+(?:on\\s+)?${WITH_HOUR}(?![\\w/:])`);
+/** Somebody only wants, asks or passes on the other day, it may not hold, or it is taken back. */
+const NOT_SETTLED = /[?]|\b(?:not|never|cannot|can|could|would|should|might|may|maybe|perhaps|possibl[ey]|probably|likely|if|whether|unless|until|once|or|nor|wants?|wanted|needs?|asks?|asked|asking|prefers?|preferred|propos\w+|suggest\w*|requests|requested|offered|hop(?:es?|ed|ing)|plan(?:s|ned) to|tr(?:y|ies|ied|ying) to|thinks?|thought|believes?|guess\w*|sure|seems?|tentativ\w*|pending|subject to|await\w*|wait\w*|still|to be|tell|let|remind|inform|notify|confirm|check|then|again|back to|back on|wrong|mistake|nobody|no one|neither|without|unclear|unknown|in case|refus\w*|declin\w*|reject\w*|consider\w*|discuss\w*|talk(?:s|ed|ing)? about)\b|n['\u2019]t\b/i;
+
+/** The sentence without the day it left, where it says for certain that a thing moved from one day to another and names no third. Null for any other. */
+export function withoutDayLeft(text: string): string | null {
+  const [moved, other] = [MOVED_TO.exec(text), IN_PLACE_OF.exec(text)];
+  const [m, day] = moved ? [moved, moved[2]] : [other, other?.[3]];
+  if (!m || !day || (moved && other)) return null;
+  const key = (d: RegExpMatchArray) => `${d[1].slice(0, 3)} ${Number(d[2])}`;
+  // Why it moved may name the day it left once more, or say who could not come.
+  const [front, behind] = [text.slice(0, m.index), text.slice(m.index + m[0].length).replace(/,?\s+because\s(?:[^.;,]|(?<=day),(?=\s+[A-Z][a-z]+\.?\s+\d))*/, "")];
+  const said = `${front}${m[1]}${behind}`;
+  const [left] = [...day.matchAll(WRITTEN_DATE)].map(key);
+  const [all, now] = [text, said].map((t) => new Set([...t.matchAll(WRITTEN_DATE)].map(key)));
+  if (all.size !== 2 || now.size !== 1 || now.has(left) || namesMore(said) || namesMore(day) || NOT_SETTLED.test(`${front} ${behind}`.replace(WRITTEN_DATE, " "))) return null;
+  return said;
+}
+
 /* ------------------------------------------------------------------ */
 /* The rules                                                           */
 /* ------------------------------------------------------------------ */
@@ -576,9 +603,9 @@ export function placeCheckin(count: number, last: Date | null, now: Date, tz: st
  * What the User typed over a checked note is read as the Day field beside it reads it (oneDay), from the day it was typed.
  * A promise that names a day another note moved since is read as it stands now, also where the older day was its follow-up date.
  * One that names no one day then comes up under the day that took the place of its follow-up date.
- * Where that was its only day and somebody is only there with the thing, it does not come up: the note that moved the thing does.
+ * Where that was its only day and somebody is only there with the thing, it does not come up: the note that moved the thing does. When none does, it stays under the new day (daysUp).
  */
-export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
+export function noteDay(n: NoteIn, now: Date, tz: string, stays = false): number | null {
   if (n.tickets.some((s) => OPEN_WORK.includes(s) || s === "delivered")) return null;
   const today = localDay(now, tz);
   const near = (day: number) => day >= today && day - today <= SOON_DAYS;
@@ -591,7 +618,7 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
   if (!DAY_SECTIONS.includes(n.section) || (n.section === "next_steps" && n.day_off)) return null;
   const said = new Date(n.said_at);
   if (Number.isNaN(said.getTime())) return null;
-  if (statement !== n.statement && !namesMore(n.statement) && onlyThere(n.statement) && (over || datesInText(n.statement, localParts(said, tz)).some(left))) return null;
+  if (!stays && statement !== n.statement && !namesMore(n.statement) && onlyThere(n.statement) && (over || datesInText(n.statement, localParts(said, tz)).some(left))) return null;
   /** The day that took the place of its follow-up date, where the words name no one day. The work must not leave the list without a word. */
   const moved = () => {
     if (!over) return null;
@@ -604,13 +631,29 @@ export function noteDay(n: NoteIn, now: Date, tz: string): number | null {
     const day = saidDay(n, tz);
     return day !== null && near(day) ? day : null;
   }
-  const words = n.typed ? writtenDates(statement, OF_A_DAY.includes(n.section)) : statement;
-  // "The closing moved from December 28 to January 15" names two days, and which one counts is not for us to guess.
+  const typed = n.typed ? writtenDates(statement, OF_A_DAY.includes(n.section)) : statement;
+  // "The closing moved from December 28 to January 15" is on January 15. In every other sentence with an older day, which one counts is not for us to guess.
+  const words = withoutDayLeft(typed) ?? typed;
   if ([...NO_ONE_DAY, ...(n.section === "timeline" ? [] : NOT_AHEAD)].some((not) => not.test(words))) return moved();
   // Two things on two days: the nearest one that is not over.
   const days = namesMore(words) ? (twoDays(words, localParts(said, tz)) ?? []) : datesInText(words, localParts(said, tz)).slice(0, 1);
   const day = Math.min(...days.filter((d) => d >= today));
   return near(day) ? day : days.length ? null : moved();
+}
+
+/**
+ * The day each of these notes comes up, by note. An appointment whose day moved gives way only to another note of its
+ * client that comes up on the new day and is not certainly about another thing.
+ */
+export function daysUp(notes: NoteIn[], now: Date, tzOf: (userId: string) => string): Map<string, number> {
+  const sure = new Map(notes.flatMap((n) => { const day = noteDay(n, now, tzOf(n.agent_id)); return day === null ? [] : [[n.id, day] as const]; }));
+  const thing = (n: NoteIn, day: number) => Number.isNaN(Date.parse(n.said_at)) ? null : thingOf(withoutDayLeft(n.as_now ?? n.statement) ?? n.as_now ?? n.statement, new Date(day * DAY_MS).toISOString().slice(0, 10), new Date(localDay(new Date(n.said_at), tzOf(n.agent_id)) * DAY_MS).toISOString().slice(0, 10));
+  const kept = notes.flatMap((n) => {
+    const day = sure.has(n.id) ? null : noteDay(n, now, tzOf(n.agent_id), true);
+    if (day === null || notes.some((x) => x.project_id === n.project_id && sure.get(x.id) === day && !otherThing(thing(n, day), thing(x, day)))) return [];
+    return [[n.id, day] as const];
+  });
+  return new Map([...sure, ...kept]);
 }
 
 /** Whether somebody only is at the thing the sentence names: "Diane will meet Dale for the inspection", "Connie will be home for it". No work is lost without it. */
@@ -753,14 +796,15 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
   }
 
   const past = new Set(input.clients.filter((c) => c.archived_at).map((c) => c.id));
+  const up = daysUp(input.notes, now, tzOf);
   for (const n of input.notes) {
     const user = users.get(n.agent_id);
     if (!user || past.has(n.project_id)) continue;
     const today = localDay(now, user.timezone);
     // Until a VA has opened it, it stands under New messages.
     if (dayUnread(n, user.timezone) && !input.news?.some((x) => x.id === n.id)) add({ group: "dates", rank: 0, day: today, at: 0, reason: "Not settled yet", tone: "plain", when: null }, { key: `note:${n.id}`, kind: "note", ...whose(n.agent_id, n.project_id), title: `${user.name.split(" ")[0] || "the User"} said: ${n.statement}`, open: { to: "client", project_id: n.project_id, note: n.id } });
-    const day = noteDay(n, now, user.timezone);
-    if (day === null) continue;
+    const day = up.get(n.id);
+    if (day === undefined) continue;
     const start = new Date(day * DAY_MS);
     add(
       { group: "dates", rank: 0, day, at: zonedInstant(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), 0, 0, user.timezone).getTime(), ...dayReason(day, today), when: dayText(day, today) },

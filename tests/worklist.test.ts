@@ -24,6 +24,7 @@ import { checkBy,
   quietDays,
   placeCheckin,
   promisedDay,
+  daysUp,
 } from "@/lib/server/worklist";
 import { afterPromise, byDue, openDue } from "@/components/va/due";
 import { laterThanPromised } from "@/components/va/promisedHour";
@@ -395,7 +396,6 @@ test("ubs-1: a note that names two days, one and the other, comes up for the nea
   assert.equal(on("The appraisal is Tuesday, January 5, 2027, and the closing is Thursday, January 7, 2027.", jan(6)), SEVENTH);
   assert.equal(on("The appraisal is Jan. 5, 10 AM, and the closing is Jan. 7.", jan(4)), FIFTH);
   for (const statement of [
-    "The closing moved from January 5 to January 7.",
     "The closing was January 5 and is January 7 now.",
     "The closing is January 5 and the seller wants January 7 instead.",
     "The inspection is January 5 or January 7, and Ruth will pick.",
@@ -411,6 +411,52 @@ test("ubs-1: a note that names two days, one and the other, comes up for the nea
     "The photos are January 5. Ruth lists the home on January 7.",
     "The seller agreed on December 14 and the closing is January 5.",
   ]) assert.equal(on(statement, jan(4)), null, statement);
+});
+
+test("rf3-1: a note that says a thing moved from one day to another, or is on one instead of another, comes up under the new day", () => {
+  const on = (statement: string, over: Partial<NoteIn> = {}) => noteDay(note({ section: "timeline", statement, said_at: la(23).toISOString(), ...over }), la(26), LA);
+  const [NEW_YEAR, SECOND] = [dayOf("2026-12-31"), dayOf("2027-01-02")];
+  for (const statement of [
+    "The closing moved from December 29 to December 31.",
+    "The home inspection at 31 Alder Lane was moved from Tuesday, December 29 at 10 AM to Thursday, December 31 at 2 PM.",
+    "The closing was pushed back from 10 AM on Tuesday, December 29, to 2 PM on Thursday, December 31.",
+    "The photos were rescheduled from December 29 to December 31 because Dale cannot make Tuesday, December 29.",
+    "Ruth changed the inspection from December 29, 2026 to December 31, 2026.",
+    "The home inspection is on Thursday, December 31 at 2 PM instead of Tuesday, December 29.",
+  ]) for (const section of ["timeline", "decisions"]) assert.equal(on(statement, { section }), NEW_YEAR, statement);
+  assert.equal(on("the closing moved from december 29 to january 2", { typed: true }), SECOND);
+  // The day it left never counts, also when the new one is too far ahead.
+  assert.equal(on("The closing moved from December 29 to January 15."), null);
+  // Only wanted, in doubt, taken back, a stretch of days, or more than two days.
+  for (const statement of [
+    "The closing may be moved from December 29 to December 31.",
+    "The closing has not moved from December 29 to December 31.",
+    "Dale asked for the closing on December 31 instead of December 29.",
+    "Should the closing be on December 31 instead of December 29?",
+    "The closing moved from December 29 to December 31, then back to December 29.",
+    "The closing moved from December 29 to December 31 and was cancelled.",
+    "The closing moved from December 29 to December 31, and the photos stay on December 29.",
+    "The closing moved from December 29 to December 31, and the photos are December 30.",
+    "The closing moved from December 29 to December 31 or January 1.",
+    "The closing moved from December 29 to the week of December 31.",
+    "Connie moved out, and the painters work from December 29 to December 31.",
+    "Connie moved from Dallas on December 29 to look at homes on December 31.",
+    "The closing is December 31 instead of December 29.",
+  ]) assert.equal(on(statement), null, statement);
+});
+
+test("rf3-1: an appointment whose day moved gives way only to a note about the same thing on the new day", () => {
+  const moved = note({ id: "meets", section: "next_steps", statement: "Warren will meet Dale for the home inspection on Tuesday, December 29 at 10 AM.", as_now: "Warren will meet Dale for the home inspection on Thursday, December 31 at 2 PM.", follow_up_date: "2026-12-29", said_at: la(23).toISOString() });
+  const other = (statement: string, over: Partial<NoteIn> = {}) => note({ id: "other", section: "timeline", statement, said_at: la(23).toISOString(), ...over });
+  const up = (...notes: NoteIn[]) => [...daysUp([moved, ...notes], la(26), () => LA)].map(([id, day]) => `${id} ${day - dayOf("2026-12-31")!}`).sort();
+  assert.deepEqual(up(), ["meets 0"]);
+  assert.deepEqual(up(other("The home inspection is no longer on December 29. Dale comes December 31.")), ["meets 0"]);
+  assert.deepEqual(up(other("The home inspection moved from Tuesday, December 29 to Thursday, December 31 at 2 PM.")), ["other 0"]);
+  // The same thing of another client, and another thing of this one on that day, say nothing of the appointment.
+  assert.deepEqual(up(other("The home inspection is on Thursday, December 31.", { project_id: "card-other" })), ["meets 0", "other 0"]);
+  assert.deepEqual(up(other("The photo session is on Thursday, December 31 at 9 AM.")), ["meets 0", "other 0"]);
+  // Too far ahead for the list, it is on it under no day.
+  assert.deepEqual([...daysUp([{ ...moved, as_now: moved.as_now!.replace("Thursday, December 31", "Friday, January 15") }], la(26), () => LA)], []);
 });
 
 test("U33: words are read for the homes, the decisions and the money too, and never for who somebody is, why they move or a question", () => {

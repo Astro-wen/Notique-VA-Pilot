@@ -2,7 +2,7 @@ import type { ComingUp } from "@/lib/types";
 import { correctedNotes } from "./correctedNotes";
 import { everyOf } from "./needed";
 import { db } from "./supabase";
-import { SOON_DAYS, comingFilter, localDay, noteDay, type PromisesNow, type Replaced } from "./worklist";
+import { SOON_DAYS, comingFilter, daysUp, localDay, type PromisesNow, type Replaced } from "./worklist";
 
 const DAY_MS = 86400000;
 
@@ -23,7 +23,7 @@ interface Row {
 
 /**
  * The days that come up for a User, today and the next seven in her time zone, the soonest first. A note counts by the
- * rules of the VA's Coming up (noteDay). Hers also has the notes nobody has checked yet and the ones the VA asks her about, and says so,
+ * rules of the VA's Coming up (daysUp). Hers also has the notes nobody has checked yet and the ones the VA asks her about, and says so,
  * and one she corrected or answered with her own words, until the assistant has settled it.
  * settled: the notes a conversation that waits for its check has settled, which her page does not show any more.
  */
@@ -61,13 +61,17 @@ export async function comingUp(
   const over = await replaced(later.map((n) => n.id));
   const stands = new Set(asked.filter((id) => later.some((n) => n.supersedes_id === id) && later.every((n) => n.supersedes_id !== id || (guessed(n) && !over.has(n.id) && !settled.has(n.id)))));
   const [old, days, said] = await Promise.all([replaced(rows.map((r) => r.id)), daysOn(rows.map(idea).filter(Boolean)), promisesNow(rows)]);
-  return rows
-    .flatMap((r) => {
-      const heard = Array.isArray(r.events) ? r.events[0] : r.events;
-      if (!heard || guessed(r) || (!stands.has(r.id) && (old.has(r.id) || settled.has(r.id))) || said.get(r.id) === "") return [];
-      const typed = !!r.said_at || r.verdict === "edited" || r.verified_by === user.id;
-      const day = noteDay({ ...r, said: !!r.said_at, agent_id: user.id, follow_up_date: days.has(idea(r)) ? (days.get(idea(r)) ?? null) : r.follow_up_date, day_off: days.has(idea(r)) && !days.get(idea(r)), day_set: days.has(idea(r)), as_now: said.get(r.id), typed, said_at: r.said_at ?? heard.occurred_at, tickets: (r.tasks ?? []).map((t) => t.status) }, now, user.timezone);
-      return day === null ? [] : [{ id: r.id, project_id: r.project_id, day: ymd(day), text: said.get(r.id) ?? r.statement, ...(r.said_at ? { said: true } : {}), unverified: !!r.said_at || (r.verdict === "insufficient" || (heard.status !== "submitted" && r.verified_by !== user.id)) }];
+  const notes = rows.flatMap((r) => {
+    const heard = Array.isArray(r.events) ? r.events[0] : r.events;
+    if (!heard || guessed(r) || (!stands.has(r.id) && (old.has(r.id) || settled.has(r.id))) || said.get(r.id) === "") return [];
+    const typed = !!r.said_at || r.verdict === "edited" || r.verified_by === user.id;
+    return [{ r, heard, note: { ...r, said: !!r.said_at, agent_id: user.id, follow_up_date: days.has(idea(r)) ? (days.get(idea(r)) ?? null) : r.follow_up_date, day_off: days.has(idea(r)) && !days.get(idea(r)), day_set: days.has(idea(r)), as_now: said.get(r.id), typed, said_at: r.said_at ?? heard.occurred_at, tickets: (r.tasks ?? []).map((t) => t.status) } }];
+  });
+  const up = daysUp(notes.map((n) => n.note), now, () => user.timezone);
+  return notes
+    .flatMap(({ r, heard }) => {
+      const day = up.get(r.id);
+      return day === undefined ? [] : [{ id: r.id, project_id: r.project_id, day: ymd(day), text: said.get(r.id) ?? r.statement, ...(r.said_at ? { said: true } : {}), unverified: !!r.said_at || (r.verdict === "insufficient" || (heard.status !== "submitted" && r.verified_by !== user.id)) }];
     })
     .sort((a, b) => a.day.localeCompare(b.day));
 }

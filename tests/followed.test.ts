@@ -5956,6 +5956,19 @@ stillDay("re-5: an appointment leaves the list with the day of its thing, whatev
   assert.deepEqual((await comesUp({ ...MONDAYS, statement: `The septic inspection is on ${A}.` }, `The septic inspection is on ${B}.`, "2026-12-31", { ...HER_WORD, statement: meets, follow_up_date: "2026-12-28" }, suggest("Prepare the seller disclosure packet")))[0], [`2026-12-28 ${meets}`]);
 });
 
+stillDay("rf3-1: an inspection that moved within the week stands under its new day on home and on Today, also when its note names both days", async () => {
+  const [A, B] = ["Monday, December 28", "Thursday, December 31 at 2 PM"];
+  for (const now of [`The home inspection moved from ${A} to ${B}.`, `The home inspection is on ${B} instead of ${A}.`, `The home inspection is no longer on ${A}, it is on ${B}.`]) {
+    for (const promise of ["Diane will meet Dale for the home inspection on Monday, December 28 at 10 AM.", "Diane will be home for the home inspection on Monday, December 28 at 10 AM."]) {
+      await movedIn([MONDAYS, { ...HER_WORD, statement: promise, follow_up_date: "2026-12-28" }], [[MONDAYS, now]]);
+      const hers = (await herCard()).coming.map((c: Row) => `${c.day} ${c.text}`);
+      const vas = (await va("vaWorklist", {})).groups.flatMap((g: Row) => g.items).filter((i: Row) => i.kind === "note").map((i: Row) => `${i.when} ${i.title}`);
+      if (/no longer/.test(now)) assert.equal(hers.length, 1, now);
+      else assert.deepEqual([hers, vas], [[`2026-12-31 ${now}`], [`Thu, Dec 31 ${now}`]], now);
+    }
+  }
+});
+
 stillDay("re-6: a day set by hand after another note moved it is the day Deal status, the User's page, the shared page and the lists give", async () => {
   const thing: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
   const promise: Row = { ...HER_WORD, statement: "Diane will meet Dale for the home inspection on Tuesday, January 5 at 9 AM.", follow_up_date: "2027-01-05", suggested_task: { title: "Prepare the questions for Dale", description: "For the inspection.", category: "Research" } };
