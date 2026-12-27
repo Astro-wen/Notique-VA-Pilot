@@ -408,6 +408,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const ready = deliverables.filter((f) => f.status === "draft");
   // A delivery that broke off: the ticket is closed and its files are not with the User. Deliver finishes it, and nothing says that it arrived.
   const cut = task.status === "delivered" && ready.length > 0;
+  // It was delivered before and came back: the time that is logged holds the first round too.
+  const back = open && task.agent_feedback === "revision_requested";
   // After a second delivery: what the User has now, and what the first one carried, as on her side.
   const rounds = task.status === "delivered" ? deliveryRounds(data, listed) : null;
   const stale = ready.find((f) => f.id === draftFile?.stale) ?? null;
@@ -1028,7 +1030,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             <div>
               {/* Time is how the pilot measures the work, so a forgotten timer is worth one question. */}
               <label htmlFor={`${etaId}-min`} className="mb-1 block text-[13px] font-medium text-ink">
-                {longRun || (logged < 60 * 1000 && !minutesChanged) ? timeQuestion : "Time logged"}
+                {longRun || back || (logged < 60 * 1000 && !minutesChanged) ? timeQuestion : "Time logged"}
               </label>
               <MinutesField id={`${etaId}-min`} value={typedMinutes === null && minutesText === "0" ? "" : minutesText} onChange={setTypedMinutes} onEnter={() => busy === null && !stale && void deliver()} />
             </div>
