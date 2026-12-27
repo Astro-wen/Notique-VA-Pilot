@@ -156,7 +156,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
   function leave() {
     if (!made) return;
     stop.current?.abort();
-    filesGoing(user, made.id, false);
+    // One that is uploaded may be arriving at this moment. Until its answer is here nothing is called missing.
+    if (!filesLeft(files, sent.current).left.some((l) => l.path)) filesGoing(user, made.id, false);
     setSending(null);
     setBusy(false);
     finish(made);
@@ -172,16 +173,14 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
     keep();
     filesGoing(user, to.id, true);
     const left = new Promise<null>((resolve) => going.signal.addEventListener("abort", () => resolve(null), { once: true }));
-    const missing = await Promise.race([
-      addToRequest(to, files, have, (f) => {
-        keep();
-        if (!going.signal.aborted) setSending(f.name);
-      }, undefined, going.signal),
-      left,
-    ]);
+    const all = addToRequest(to, files, have, (f) => {
+      keep();
+      if (!going.signal.aborted) setSending(f.name);
+    }, undefined, going.signal);
+    void all.then(() => filesGoing(user, to.id, false));
+    const missing = await Promise.race([all, left]);
     // Closed in the meantime: what the page shows now is not about this any more.
     if (!missing) return;
-    filesGoing(user, to.id, false);
     setSending(null);
     setBusy(false);
     if (missing.length === 0) return finish(to);

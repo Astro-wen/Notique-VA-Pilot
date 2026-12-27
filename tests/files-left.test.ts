@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { didNotGo, filesGoing, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
+import { didNotGo, filesGoing, keepFilesLeft, readFilesLeft, stillLeft, untold } from "@/lib/client/filesLeft";
 import { addToRequest, filesLeft, type FilesSent } from "@/lib/client/requestFiles";
 import { Dropped, sendFileOnce, type Uploaded } from "@/lib/client/upload";
 
@@ -59,6 +59,17 @@ test("hu2-01: what stands on the request after all is not called missing", () =>
   // Of two, one was added under another name: nobody can say which.
   const two = stillLeft({ left: [{ name: "a.jpg" }, { name: "b.jpg" }], here: [] }, [row("IMG_4.jpg", "x/9")]);
   assert.deepEqual([didNotGo(two), didNotGo(["a.jpg"]), didNotGo(["a.jpg", "b.jpg"])], ["1 file did not go through.", '"a.jpg" did not go through.', "2 files did not go through."]);
+});
+
+test("hu2-01: the row says it until the request was opened, and nothing of a file that is uploaded and may be there", () => {
+  assert.deepEqual(untold("u", "t"), []);
+  keepFilesLeft("u", "t", { left: [{ name: "a.jpg", path: "x/a" }, { name: "b.jpg" }], here: [] });
+  assert.deepEqual([untold("u", "t"), untold("v", "t")], [["b.jpg"], []]);
+  filesGoing("u", "t", true);
+  assert.deepEqual(untold("u", "t"), []);
+  filesGoing("u", "t", false);
+  keepFilesLeft("u", "t", { left: [{ name: "b.jpg" }], here: [], told: true });
+  assert.deepEqual(untold("u", "t"), []);
 });
 
 test("hu2-04: closed on the way, no other file is begun", async () => {

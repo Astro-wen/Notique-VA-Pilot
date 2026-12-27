@@ -49,6 +49,12 @@ export function keepFilesLeft(user: string, task: string, files: FilesLeft | nul
   }
 }
 
+/** What the row of a request says until the User opens it. Of one that was uploaded already only the request itself knows. */
+export function untold(user: string, task: string): string[] {
+  const kept = readFilesLeft(user, task);
+  return kept && !kept.told ? kept.left.filter((l) => !l.path).map((l) => l.name) : [];
+}
+
 /** Which of them are still missing, held against what stands on the request. Whatever the User added since takes the place of one. */
 export function stillLeft({ left, here }: FilesLeft, files: Pick<FileRow, "name" | "path" | "uploaded_role">[]): string[] {
   const since = files.filter((f) => f.uploaded_role === "agent" && f.path && !here.includes(f.path));

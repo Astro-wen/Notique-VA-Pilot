@@ -1,6 +1,6 @@
 "use client";
 import { useRef } from "react";
-import { didNotGo, readFilesLeft } from "@/lib/client/filesLeft";
+import { didNotGo, untold } from "@/lib/client/filesLeft";
 import { withChosen } from "@/lib/client/requestFiles";
 import { useSession } from "../Session";
 import { Button } from "../ui";
@@ -8,9 +8,7 @@ import { Button } from "../ui";
 /** On the row of a request, until the User opens it: a file that was to go with it never arrived. */
 export function FilesNotThrough({ taskId }: { taskId: string }) {
   const { me } = useSession();
-  const kept = readFilesLeft(me?.profile.id ?? "", taskId);
-  // Of one that was uploaded already only the request itself knows.
-  const names = kept && !kept.told ? kept.left.filter((l) => !l.path).map((l) => l.name) : [];
+  const names = untold(me?.profile.id ?? "", taskId);
   return names.length ? <span className="mt-0.5 block text-[13px] text-warn pointer-coarse:text-sm [overflow-wrap:anywhere]">{didNotGo(names)}</span> : null;
 }
 

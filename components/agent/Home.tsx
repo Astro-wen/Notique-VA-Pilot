@@ -2,11 +2,13 @@
 import { useState } from "react";
 import { ChevronRight, Plus } from "lucide-react";
 import { notStarted, withBack } from "@/lib/client/back";
+import { untold } from "@/lib/client/filesLeft";
 import { dueOrder, expected } from "@/lib/client/format";
 import { OWN_CARD, clientsOnly } from "@/lib/ownCard";
 import type { ProjectListItem, Task } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { useAnswered } from "../InPlace";
+import { useSession } from "../Session";
 import { Button, Card, Fold, SectionTitle, cx } from "../ui";
 import { Clients } from "./Clients";
 import { ComingUp } from "./ComingUp";
@@ -25,6 +27,7 @@ const row = "btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-pag
 
 /** What home shows of these clients. The page holds it, so what was answered or opened there stays so after a look at a client. */
 export function useHome(projects: ProjectListItem[] | null, tz: string | undefined, /** Requests sent on this visit, newest first. */ sent: string[] = []) {
+  const { me } = useSession();
   const [allWith, setAllWith] = useState(false);
   const waiting = waitingClients(projects ?? []);
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
@@ -35,7 +38,8 @@ export function useHome(projects: ProjectListItem[] | null, tz: string | undefin
   const doubts = useAnswered<Doubt>(requests.filter((t) => t.maybe_dropped).map(({ id, title, status, maybe_dropped, client, project_id }) => ({ id, title, status, after: maybe_dropped, client, project_id })));
   const asked = new Set(doubts.open.map((d) => d.id));
   const withVa = requests.filter((t) => !asked.has(t.id) && !news.has(t.id));
-  const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.slice(0, WITH_SHOWN);
+  // One whose file did not go is never behind "Show all".
+  const withShown = allWith || withVa.length <= WITH_SHOWN + 1 ? withVa : withVa.filter((t, i) => i < WITH_SHOWN || untold(me?.profile.id ?? "", t.id).length);
   return { waiting, doubts, withVa, withShown, showAll: () => setAllWith(true) };
 }
 
