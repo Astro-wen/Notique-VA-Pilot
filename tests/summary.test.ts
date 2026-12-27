@@ -367,6 +367,18 @@ test("d1g 3 (R36): an older gift or deposit that another note tells in other wor
   assert.deepEqual(seen(["The earnest money is $10,000.", "The earnest money is $10,000.", "$10,000", "$12,000"])[0], [["$10,000 > $12,000"], false]);
 });
 
+test("d1g beside 1: a promise made at the corrected price still says the older one", () => {
+  const LIST = `Astrid and Paul will list 318 Yarrow St at ${P}.`;
+  const says = (other: string, before = LIST) => seen(["Astrid sells.", before, P, Q, other])[1];
+  for (const other of [`Walter will send Astrid a net sheet at the ${P} list price by Friday, January 8.`, `Walter will send Astrid comparable sales for 318 Yarrow St at the ${P} list price by Friday, January 8.`, `Walter will send Astrid a comps sheet for a ${P} list price.`, `Walter will write the listing description for 318 Yarrow St at ${P}.`]) {
+    assert.deepEqual(says(other), [P], other);
+    assert.deepEqual(says(other, `Astrid decided to list 318 Yarrow St at ${P}.`), [P], other);
+  }
+  // The other way: what is left for the seller, and what other homes sell for.
+  for (const other of [`Astrid wants to net ${P}.`, `The comps are listed at ${P}.`, `Walter will send Astrid comps listed at ${P}.`, `Walter will send Astrid comparable sales that sold for ${P}.`]) assert.deepEqual(says(other), [null], other);
+  for (const said of [`The comps are listed at ${P}.`, `Walter will send comps listed at ${P}.`, `Astrid wants to net ${P}.`]) assert.deepEqual(seen([said, `The list price is ${P}.`, P, Q])[0], LINE, said);
+});
+
 test("ed3-3 (R36): a day and its hour are struck together, or nothing is", () => {
   const IS = "The home inspection is on";
   const moved = (from: string, to: string) => fact(`${IS} ${to}.`, `${IS} ${from}.`);

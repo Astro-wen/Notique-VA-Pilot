@@ -62,9 +62,11 @@ function partAround(text: string, start: number, end: number): string {
 const WHICH = [/\b(?:first|1st|initial)\b|^\s*First\s+(?=\p{Ll})/u, /\b(?:second|2nd)\b|^\s*Second\s+(?=\p{Ll})/u, /\b(?:third|3rd)\b/, /\b(?:other|another|neighbou?r(?:s|ing|['\u2019]s)?|comps?|comparables?|similar|nearby|next\s+door|across\s+the\s+street|down\s+the\s+(?:street|road)|back-?up|rentals?|re-?inspections?)\b/i, /\bcounter[- ]?offer/i, /\b(?:old|current|former)\s+(?:house|home|place|condo)\b/i, /\bnew\s+(?:house|home|place|condo)\b/i];
 /** What the bank approved is no budget, a counter is no offer, and what is left for the seller is no price. */
 const WHICH_AMOUNT = [...WHICH, /approv/i, /\bcounter/i, /\bnet(?:s|ted|ting)?\b/i];
+/** A paper made at a price is no other price: "Walter will send a net sheet at the $489,000 list price". Comps that sold or are listed at one are. */
+const PAPERS = /\bnet\s+sheets?\b|(?<=\b(?:sends?|sending|emails?|emailing|texts?|brings?|shares?|gives?|gets?|makes?|builds?|runs?|pulls?|prepares?|preparing|puts?|finish(?:es)?|updates?|reviews?)\s[^,;.]*)\b(?:comps?(?:\s+sheets?)?|comparable\s+sales|comparables)\b(?!\s+(?:(?:that|which)\s+)?(?:are|is|were|was|have|sold|sell|selling|list(?:ed)?|priced|going|went|came|under|over|around|near|between|up|below|above|for\s+\$|at\s+\$)(?!\p{L}))/giu;
 const differs = (a: string, b: string, which: RegExp[]) => which.some((w) => w.test(a) !== w.test(b));
 /** Said of any amount. What is left tells which one it is: the roof, the condo. */
-const OF_ANY_AMOUNT = new Set("list listed listing price priced asking budget ceiling floor maximum minimum lowest under below least most more than less approved approval preapproved offer offered offering counter countered cost costing total amount agreed ready willing spend afford paying pays going goes takes worth roughly nearly start starting buying selling sells sell both they their would only currently".split(" "));
+const OF_ANY_AMOUNT = new Set("list listed listing price priced asking budget ceiling floor maximum minimum lowest under below least most more than less approved approval preapproved offer offered offering counter countered cost costing total amount agreed ready willing spend afford paying pays going goes takes worth roughly nearly start starting buying selling sells sell both they their would only currently write writes prepare prepares send sends email emails confirm confirms description text letter summary sheet decided wants".split(" "));
 const tellsOf = (words: string) => thingsIn(withoutPlaces(words)).filter((w) => !OF_ANY_AMOUNT.has(w));
 /** Said of any day, and of any promise with one. */
 const OF_ANY_DAY = new Set("scheduled planned moved moving postponed pushed rescheduled booked confirmed confirm happens happening takes taking comes coming goes going starts begins held promised promises agreed plans available ready both either morning afternoon evening they their there would could should also gets give gives giving provide sends sending emails finish free".split(" "));
@@ -155,7 +157,7 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
     const [things, those] = [mine, theirs].map(tellsOf);
     if (kinds.length && others.length ? !kinds.some((k) => others.includes(k)) : !kinds.length && !others.length && !thingsIn(mine).some((w) => thingsIn(theirs).includes(w))) return "other";
     if (forTwo(text.slice(0, p.start), before)) return "shared";
-    if (differs(mine, theirs, WHICH_AMOUNT) || (lacks(things, those) && lacks(those, things)) || noneShared(whose(mine), whose(theirs))) return "apart";
+    if (differs(mine.replace(PAPERS, " "), theirs.replace(PAPERS, " "), WHICH_AMOUNT) || (lacks(things, those) && lacks(those, things)) || noneShared(whose(mine), whose(theirs))) return "apart";
     return kinds.length && others.length ? "same" : "unsure";
   };
   /** Words that name no kind of amount say it only by the thing itself: "The roof repair costs". That is enough for a strike, and not to say that a place is of another note: a gift can be told in two ways. */
