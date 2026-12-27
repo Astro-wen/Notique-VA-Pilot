@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, CircleHelp, KeyRound, Lightbulb, LogOut, MessageSquareText, Phone, Settings2, UserRound } from "lucide-react";
+import { Bell, CircleHelp, KeyRound, Lightbulb, LogOut, MessageSquareText, Phone, UserRound, Users } from "lucide-react";
 import { ChangePassword } from "./ChangePassword";
 import { useSession } from "./Session";
 import { YourDetails } from "./YourDetails";
@@ -121,7 +121,7 @@ export function UserMenu() {
             ) : null}
             {profile.role === "admin" && pathname !== "/admin" ? (
               <Link role="menuitem" className={item} href="/admin" onClick={() => setOpen(false)}>
-                <Settings2 className={icon} aria-hidden /> Admin
+                <Users className={icon} aria-hidden /> People
               </Link>
             ) : null}
           </div>

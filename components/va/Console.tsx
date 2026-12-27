@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Settings2, X } from "lucide-react";
+import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Users, X } from "lucide-react";
 import { USER_REFUSED, rpc } from "@/lib/client/api";
 import { tzAbbr } from "@/lib/client/format";
 import { names } from "@/lib/client/who";
@@ -315,7 +315,7 @@ export function Console() {
             })}
             {me?.profile.role === "admin" ? (
               <Link href="/admin" className="mt-auto flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
-                <Settings2 className="h-4 w-4" /> Admin
+                <Users className="h-4 w-4" /> People
               </Link>
             ) : null}
           </nav>
@@ -337,11 +337,11 @@ export function Console() {
               <Empty
                 icon={<Inbox className="h-5 w-5" />}
                 title={lost.names ? `You no longer work with ${lost.names}` : me?.had_users ? "No Users assigned" : "No Users assigned yet"}
-                body={me?.profile.role === "admin" ? "Add a User in Admin." : lost.names ? "Everything you saved is still there. Ask your admin." : "Ask your admin to add a User for you."}
+                body={me?.profile.role === "admin" ? "Add a User in People." : lost.names ? "Everything you saved is still there. Ask your admin." : "Ask your admin to add a User for you."}
                 action={
                   me?.profile.role === "admin" ? (
                     <Link href="/admin" className="inline-flex h-9 items-center rounded-md bg-ink px-4 text-sm font-medium text-white">
-                      Open Admin
+                      Open People
                     </Link>
                   ) : null
                 }
