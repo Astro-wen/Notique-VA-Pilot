@@ -51,11 +51,11 @@ test("an empty account and a refused key say that the admin has to know, and not
 test("a slip, and a text or a recording that is turned down by itself, read as before", async () => {
   for (const [status, words] of [[403, "Your chosen model requires moderation and your input was flagged"], [429, "Rate limit exceeded"], [500, "Internal error"], [400, "Bad request"]] as const) {
     answer = model(status, words);
-    assert.deepEqual([await said(read), asked], ["This did not finish.", 2], `${status} ${words}`);
+    assert.deepEqual([await said(read), asked], ["We could not read this conversation.", 2], `${status} ${words}`);
     assert.deepEqual([await said(watch), asked], ["The check did not work. Try again.", 2], `${status} ${words}`);
   }
   answer = sound(400, "audio_url is not valid");
-  assert.equal(await said(start), "This did not finish.");
+  assert.equal(await said(start), "We could not read this conversation.");
   assert.equal(await said(poll), JSON.stringify({ status: "error", error: "audio_url is not valid" }));
   for (const status of [429, 500]) {
     answer = sound(status, "later");

@@ -374,5 +374,5 @@ test("hm-3: a recording without sound asks for another copy, and any other troub
   assert.deepEqual(await after({ status: "error", error: "Transcoding failed. File does not appear to contain audio. File type is text/plain (ASCII text)." }), ANOTHER);
   assert.deepEqual(await after({ status: "error", error: "language_detection cannot be performed on files with no spoken audio." }), ANOTHER);
   assert.deepEqual(await after({ status: "completed", utterances: [], text: "" }), ANOTHER);
-  assert.deepEqual(await after({ status: "error", error: "Internal server error." }), ["failed", "This did not finish."]);
+  assert.deepEqual(await after({ status: "error", error: "Internal server error." }), ["failed", "We could not read this conversation."]);
 });

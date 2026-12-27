@@ -107,7 +107,7 @@ test("notices that fail have one row, the worst first", async () => {
 
 test("the owner reads when reading fails for everybody, and it goes once one was read again", async () => {
   jobs = null;
-  const [STOPPED, SLIP, BROKEN] = ["This is not working right now. Tell your admin.", "This did not finish.", "This file could not be read."];
+  const [STOPPED, SLIP, BROKEN] = ["This is not working right now. Tell your admin.", "We could not read this conversation.", "This file could not be read. Ask for another copy."];
   const row = async (errors: string[]) => {
     failures = errors.map((error, i) => ({ error, status_changed_at: hoursAgo(1 + i) }));
     return (await rows()).join();

@@ -508,7 +508,7 @@ test("an answer of the model that holds no notes to read is no finished read (hm
   };
   const note = (lines: unknown) => ({ section: "next_steps", tag: "User", subject: "Peggy", statement: "Peggy will send prices.", lines, confidence: 0.9 });
   const good = { summary: "Marian sells.", facts: [note([1])] };
-  const FAILED = { message: "This did not finish." };
+  const FAILED = { message: "We could not read this conversation." };
   try {
     for (const bad of [{}, { summary: "I cannot process this conversation." }, { data: good }, [note([1])]]) {
       await assert.rejects(read(bad), FAILED);
