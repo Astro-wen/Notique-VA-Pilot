@@ -77,7 +77,7 @@ function merge(before: Shown | null, list: Worklist, limit: (key: WorkGroupKey) 
 }
 
 /** Whose work it is. For an admin that is the first thing to read, as it was typed. For a VA it helps to find the row. */
-const Whose = ({ who, admin }: { who: string; admin: boolean }) => <span className={admin ? "block w-40 shrink-0 text-sm font-semibold text-ink [overflow-wrap:anywhere]" : "hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block"}>{who}</span>;
+const Whose = ({ who, admin }: { who: string; admin: boolean }) => <span className={admin ? "block w-40 shrink-0 text-sm font-semibold text-ink [overflow-wrap:anywhere]" : "hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block"}>{admin ? <span className="font-normal text-ink-3">User </span> : null}{who}</span>;
 
 function WorkRow({ item, who, admin, onOpen }: { item: WorkItem; who: string | null; admin: boolean; onOpen: (item: WorkItem) => void }) {
   const card = item.client && item.client !== item.title ? item.client : null;
