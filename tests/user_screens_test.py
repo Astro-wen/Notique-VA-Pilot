@@ -1778,11 +1778,20 @@ def one_client(browser, session):
     page_of["contacts"] = []
     opened()
     page.click("button:text-is('Add contact')")
+    check("uc2j-2: Add contact opens a window of that name with only the contact fields", page.locator("[data-modal] h2").inner_text() == "Add contact" and page.locator("[data-modal] input").count() == 4 and page.locator("[data-modal] button:text-is('Move to past clients')").count() == 0, page.inner_text("[data-modal]"))
     page.fill("[data-modal] [aria-label='Phone number']", "206 555 0184")
-    page.locator("[data-modal] [aria-label='Whose is it? (optional)']").last.fill("Ray Holcomb")
+    page.locator("[data-modal] [aria-label='Name, if an inspector or lender']").last.fill("Ray Holcomb")
     page.click("[data-modal] button:text-is('Save')")
     page.wait_for_selector("[data-modal]", state="detached")
     check("ubj-1: once the window is closed the page has the number", page.locator("main a[href='tel:+12065550184']").count() == 1 and calls("addClientContact") == 1 and last_call("addClientContact")["person"] == "Ray Holcomb", main()[:300])
+    page.click("[aria-label='Edit client']")
+    check("uc2j-2: the pencil still opens Edit client with the name and the way to past clients", page.locator("[data-modal] h2").inner_text() == "Edit client" and page.locator("[data-modal] input").count() == 5 and page.locator("[data-modal] button:text-is('Move to past clients')").count() == 1, page.inner_text("[data-modal]"))
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.click("main button:text-is('Add contact')")
+    check("uc2j-2: the next contact is added the same way", page.locator("[data-modal] h2").inner_text() == "Add contact" and "Ray Holcomb" in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
+    page.click("[data-modal] button[aria-label='Close']")
+    page.wait_for_selector("[data-modal]", state="detached")
 
     # Only a person in a note
     lone = dict(event("e-lone", "Note about the inspector", "ready"), source="note", summary="The note names the inspector.", occurred_at="2026-12-14T17:20:00+00:00")

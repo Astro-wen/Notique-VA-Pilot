@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Mail, Pencil, Phone, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { phoneText } from "@/lib/client/format";
@@ -19,9 +19,9 @@ type Draft = Record<ContactKind, { value: string; person: string }>;
 const EMPTY: Draft = { email: { value: "", person: "" }, phone: { value: "", person: "" } };
 const NO_ERROR: Record<ContactKind, string | null> = { email: null, phone: null };
 
-// Whether the dialog should open on the email field, set by the link that was pressed. Every screen that shows the
-// line also shows the dialog, so the two agree without each screen passing it along.
-let toEmail = false;
+// Whether the dialog should open with only what a contact needs, set by the link "Add contact". Every screen that shows
+// the line also shows the dialog, so the two agree without each screen passing it along.
+let toAdd = false;
 
 /** The address as saved, the number the way people read it. */
 function shown(c: ClientContact): string {
@@ -57,17 +57,17 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
   if (!contacts) return null;
   const last = contacts.at(-1);
   if (!last && !canEdit) return null;
-  if (!last)
-    return (
-      <Button variant="link" size="sm" className="pointer-coarse:!h-11"
-        onClick={() => {
-          toEmail = true;
-          onEdit();
-        }}
-      >
-        Add contact
-      </Button>
-    );
+  const add = (
+    <Button variant="link" size="sm" className="pointer-coarse:!h-11"
+      onClick={() => {
+        toAdd = true;
+        onEdit();
+      }}
+    >
+      Add contact
+    </Button>
+  );
+  if (!last) return add;
   const item = "flex min-w-0 items-start gap-1 pointer-coarse:min-h-11 pointer-coarse:items-center";
   const content = (c: ClientContact) => (user ? <a href={href(c)} className="btn flex min-w-0 items-start gap-1 text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:items-center">{inside(c)}</a> : inside(c));
   const inside = (c: ClientContact) => (
@@ -98,6 +98,8 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
           </Button>
         ) : null}
       </span>
+      {/* The next one, an inspector or a lender, is added the same way as the first. */}
+      {canEdit && user ? add : null}
     </div>
   );
 }
@@ -123,6 +125,8 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   // What went wrong, shown under the field it belongs to.
   const [problem, setProblem] = useState(NO_ERROR);
   const [closing, setClosing] = useState(false);
+  // Opened by "Add contact": only the contacts, without the name of the client and the way to past clients.
+  const [onlyAdd, setOnlyAdd] = useState(false);
   const [name, setName] = useState(client);
   // As it was when the dialog opened: the assistant may change it meanwhile, and an untouched field must not undo that.
   const [before, setBefore] = useState(client);
@@ -142,6 +146,10 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   // Done waits for this, so the page behind never still says there is no number.
   const shownBehind = useRef<Promise<unknown>>(Promise.resolve());
 
+  // Before the window is seen, so it never shows the other title first.
+  useLayoutEffect(() => {
+    if (open) setOnlyAdd(toAdd);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     // Opened again before the page behind has reloaded: what the last call returned is the newer list.
@@ -151,8 +159,8 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     setBefore(client);
     setNameProblem(null);
     // The dialog itself puts the focus in its first field, for the User the name. "Add contact" means the email.
-    if (toEmail) emailInput.current?.focus();
-    toEmail = false;
+    if (toAdd) emailInput.current?.focus();
+    toAdd = false;
     // Not on every background refresh of the project, which would wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, projectId]);
@@ -294,12 +302,12 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     <Modal
       open={open}
       onClose={onClose}
-      title={onRename ? "Edit client" : "Client contacts"}
+      title={onlyAdd ? "Add contact" : onRename ? "Edit client" : "Client contacts"}
       footer={
         // With something typed, the one button saves it and closes. That is the whole of adding a contact.
         // It also shows that the first contact of a kind, sent with Enter, is on its way.
         <>
-        {past?.({ busy: closing, settle, none: answered.list.length === 0 })}
+        {onlyAdd ? null : past?.({ busy: closing, settle, none: answered.list.length === 0 })}
         <Button variant="primary" busy={closing || KINDS.some((k) => adding[k.kind] && !more(k.kind))} onClick={done}>
           {closing || renamed || KINDS.some((k) => draft[k.kind].value.trim()) ? "Save" : "Done"}
         </Button>
@@ -307,7 +315,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
       }
     >
       <div className="space-y-5">
-        {onRename ? (
+        {onRename && !onlyAdd ? (
           <Field label="Client name" error={nameProblem}>
             <Input
               ref={nameInput}
@@ -366,11 +374,11 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                   ))}
                 </ul>
               ) : null}
-              {/* On a phone the address gets the full width and the name shares a row with Add. */}
+              {/* The address gets the full width and the name shares a row with Add. */}
               <div className="flex flex-wrap gap-2">
                 <Input
                   ref={valueInput[k.kind]}
-                  className="min-w-0 basis-full sm:flex-[3]"
+                  className="min-w-0 basis-full"
                   aria-label={k.field}
                   placeholder={k.placeholder}
                   inputMode={k.inputMode}
@@ -384,7 +392,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                   onChange={(e) => set({ value: e.target.value })}
                   onKeyDown={onEnter}
                 />
-                <Input className="min-w-0 flex-1 sm:flex-[2]" aria-label="Whose is it? (optional)" placeholder="Whose is it? (optional)" maxLength={80} autoComplete="off" value={draft[k.kind].person} onChange={(e) => set({ person: e.target.value })} onKeyDown={onEnter} />
+                <Input className="min-w-0 flex-1" aria-label="Name, if an inspector or lender" placeholder="Name, if an inspector or lender" maxLength={80} autoComplete="off" value={draft[k.kind].person} onChange={(e) => set({ person: e.target.value })} onKeyDown={onEnter} />
                 {more(k.kind) ? (
                   <Button size="sm" className="!h-9 pointer-coarse:!h-11" busy={adding[k.kind]} onClick={() => add(k.kind)}>
                     Add
