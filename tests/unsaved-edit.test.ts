@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dropEdit, keepEdit, readEdit } from "@/components/va/unsavedEdit";
+import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "@/components/va/unsavedEdit";
 
 const store = new Map<string, string>();
 const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
@@ -34,6 +34,16 @@ test("rc-2: kept words never bring back the day the note had before the User mov
   // That save arrived though its answer was lost: nothing was moved by anybody else.
   assert.equal(readEdit("lorna", { ...promise, follow_up_date: "2027-01-08" })?.moved, false);
   dropEdit("lorna", promise.id);
+});
+
+test("hv2-4: a note that is being added and a summary come back to who typed them, on their conversation", () => {
+  const added = { note: { id: "a1", section: "decisions", statement: "Connie keeps the piano." }, lines: ["l1"] };
+  keepForm("lorna", "add", "e1", added);
+  keepForm("lorna", "summary", "e1", { text: "New.", from: "Old." });
+  assert.deepEqual([readForm("lorna", "add", "e1"), readForm("lorna", "summary", "e1")], [added, { text: "New.", from: "Old." }]);
+  assert.deepEqual([readForm("paolo", "add", "e1"), readForm("lorna", "add", "e2")], [null, null]);
+  dropForm("lorna", "add", "e1");
+  assert.deepEqual([readForm("lorna", "add", "e1"), !!readForm("lorna", "summary", "e1")], [null, true]);
 });
 
 test("HV-1: without storage the form works as before", () => {

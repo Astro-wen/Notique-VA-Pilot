@@ -45,3 +45,24 @@ export function dropEdit(userId: string, noteId: string): void {
     /* Storage is off, so nothing is kept. */
   }
 }
+
+/** A form of a conversation that belongs to no note yet: the note being added, and the summary. */
+type Place = "add" | "summary";
+
+export function readForm<T>(userId: string, place: Place, eventId: string): T | null {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(keyOf(userId, `${place}:${eventId}`)) ?? "null") as T | null;
+  } catch {
+    return null;
+  }
+}
+
+export function keepForm<T>(userId: string, place: Place, eventId: string, form: T): void {
+  try {
+    window.sessionStorage.setItem(keyOf(userId, `${place}:${eventId}`), JSON.stringify(form));
+  } catch {
+    /* Storage is off. The words still live in the form. */
+  }
+}
+
+export const dropForm = (userId: string, place: Place, eventId: string): void => dropEdit(userId, `${place}:${eventId}`);

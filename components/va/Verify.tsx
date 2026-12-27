@@ -17,7 +17,7 @@ import { AnswerButton, useAnswers } from "./LeadAnswer";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
-import { dropEdit, keepEdit, readEdit } from "./unsavedEdit";
+import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
 import { conversationHandled } from "./Queue";
 import { daysNamed, isCarried, otherDays, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, type NoteContext } from "./words";
 
@@ -101,6 +101,16 @@ interface Seen {
   from_follow_up_date: string | null;
 }
 const seenOf = (f: Fact): Seen => ({ from_statement: f.statement, from_follow_up_date: f.follow_up_date ?? null });
+
+/** What is kept of a note that was not added yet, and of a summary that was not saved. */
+interface KeptNote {
+  note: { id: string; section: Section; statement: string };
+  lines: string[];
+}
+interface KeptSummary {
+  text: string;
+  from: string;
+}
 
 /** Said when somebody else changed the day of a note while it was being edited. */
 const dayNow = (day: string | null) => (day ? `The follow up is now ${dayName(day)}.` : "The follow up date was removed.");
@@ -415,6 +425,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setEditId(null);
     setDay(null);
     setAsking(null);
+    setAdding(null);
+    setSummaryDraft(null);
     setSelected([]);
     setElapsed(0);
     setBulk(null);
@@ -457,9 +469,24 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const reopenEdit = useRef<() => boolean>(() => false);
   useEffect(() => {
     reopenEdit.current = () => {
-      const note = facts.find((f) => f.verdict !== "declined" && readEdit(typist, f));
+      if (!detail || readOnly) return false;
+      const note = facts.find(unsaved);
       if (note) startEdit(note);
-      return !!note && !readOnly;
+      const [added, words] = [readForm<KeptNote>(typist, "add", detail.event.id), readForm<KeptSummary>(typist, "summary", detail.event.id)];
+      // One whose save arrived though its answer was lost is there already.
+      const wasAdded = !!added && detail.facts.some((f) => f.id === added.note.id);
+      if (wasAdded) dropForm(typist, "add", detail.event.id);
+      else if (added) {
+        setAdding(added.note);
+        setSelected(added.lines.filter((id) => detail.lines.some((l) => l.id === id)));
+      }
+      const wasSaved = !!words && words.text.trim() === (detail.event.summary ?? "").trim();
+      if (wasSaved) dropForm(typist, "summary", detail.event.id);
+      else if (words) {
+        summaryFrom.current = words.from;
+        setSummaryDraft(words.text);
+      }
+      return !!note || (!!added && !wasAdded) || (!!words && !wasSaved);
     };
   });
   useEffect(() => {
@@ -626,6 +653,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       keepEdit(typist, made ? { id: note.id, statement: made.from_statement, follow_up_date: made.day } : note, draft);
     }
   }, [editId, draft, detail?.facts, typist]);
+
+  // The same for a note that is being added, and for the summary. They go once they are saved or cancelled.
+  useEffect(() => {
+    if (!loadedId || !adding) return;
+    if (adding.statement.trim()) keepForm<KeptNote>(typist, "add", loadedId, { note: adding, lines: selected });
+    else dropForm(typist, "add", loadedId);
+  }, [adding, selected, loadedId, typist]);
+  useEffect(() => {
+    if (loadedId && summaryDraft !== null) keepForm<KeptSummary>(typist, "summary", loadedId, { text: summaryDraft, from: summaryFrom.current });
+  }, [summaryDraft, loadedId, typist]);
 
   function patchFact(next: Fact) {
     setDetail((d) => (d ? { ...d, facts: d.facts.map((f) => (f.id === next.id ? { ...f, ...next } : f)) } : d));
@@ -940,12 +977,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     say("summary", null);
     const next = summaryDraft.trim();
     const before = detail.event.summary;
-    if (next === (before ?? "").trim()) return setSummaryDraft(null);
+    if (next === (before ?? "").trim()) return closeSummary();
     setDetail((d) => (d ? { ...d, event: { ...d.event, summary: next || null } } : d));
     setSummaryDraft(null);
     try {
       await rpc("updateEventMeta", { event_id: eventId, summary: next, from_summary: summaryFrom.current });
       setOwnSummary(true);
+      dropForm(typist, "summary", eventId);
     } catch (err) {
       // Keep what was typed so it can be saved again.
       setDetail((d) => (d ? { ...d, event: { ...d.event, summary: before } } : d));
@@ -955,12 +993,14 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       if (!now || theirs.trim() === summaryFrom.current.trim()) return say("summary", (err as Error).message);
       // Somebody else changed it. What was typed stays, and can be saved over the summary that is named here.
       summaryFrom.current = theirs;
+      keepForm<KeptSummary>(typist, "summary", eventId, { text: next, from: theirs });
       say("summary", theirs ? `The summary now says "${theirs.replace(/\.$/, "")}." Check it again.` : "The summary is empty now. Check it again.");
     }
   }
 
   function closeSummary() {
     say("summary", null);
+    dropForm(typist, "summary", eventId);
     setSummaryDraft(null);
   }
 
@@ -990,6 +1030,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       const fact = await rpc<Fact>("addFact", { id: adding.id, event_id: eventId, section: adding.section, statement: adding.statement, line_ids: selected });
       // Append to the latest state. Other decisions may have been saved while this request was running.
       setDetail((d) => (d ? { ...d, facts: [...d.facts.filter((f) => f.id !== fact.id), fact] } : d));
+      dropForm(typist, "add", eventId);
       setAdding(null);
       setSelected([]);
       setFocusId(fact.id);
@@ -1662,6 +1703,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       size="sm"
                       onClick={() => {
                         say("adding", null);
+                        dropForm(typist, "add", eventId);
                         setAdding(null);
                       }}
                     >
