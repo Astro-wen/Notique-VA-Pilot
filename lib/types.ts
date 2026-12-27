@@ -591,6 +591,8 @@ export interface CheckinItem {
   asked_at?: string | null;
   /** That was today, on the user's calendar. The ready message goes on to the next item. */
   asked_today?: boolean;
+  /** The question reached the User in Notique today, on the user's calendar. The ready message leaves it out that day. */
+  here_today?: boolean;
   /** The User has answered the question this came from, or it was marked resolved. The ready message does not choose it. */
   answered?: boolean;
   /** With confirm: the notice that went out, or will, for the conversation this note is from. Null when none did. */

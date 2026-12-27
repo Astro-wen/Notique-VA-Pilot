@@ -33,7 +33,7 @@ import { CHECK_KEYS, CLEAR_FROM, checksFor } from "@/lib/checks";
 import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, UNREADABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { withoutWrongDays } from "./certain";
-import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting, saysWho } from "./checkin";
+import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, hereToday, notesReached, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting, saysWho } from "./checkin";
 import { contactHandlers, projectContacts } from "./contacts";
 import { accountHolds, ownCard } from "./ownCard";
 import { SEVERAL, finishedLine, noDraft, partsPut } from "../several";
@@ -3565,6 +3565,7 @@ async function buildCheckin(p: Profile, agentId: string): Promise<CheckinResult>
   // Each item knows when it was last asked about, so the message goes on to the next one.
   markAsked(items, logs.map((l) => ({ at: l.at, asked: (l.detail?.asked ?? []).map((a) => a.id) })), new Date(), agent.timezone);
   waitFromQuestion(items, from, await toldOn(waitingIds).catch(() => new Map<string, string>()), new Date(), agent.timezone);
+  hereToday(items, new Map([...from, ...(await notesReached(items.filter((it) => it.kind === "confirm").map((it) => it.id)).catch(() => []))]), new Date(), agent.timezone);
 
   const reach = await reachFor(agentId).catch(() => null);
   return { items, answers, history, doneToday, reach: { email: !!reach?.email, sms: !!reach?.sms, emailTo: reach?.emailTo ?? null, smsTo: reach?.smsTo ?? null }, ...beforeRelease.checkin };

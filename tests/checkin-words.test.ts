@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compose, firstToAsk, keyOf, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
-import { askAboutNote, askedFrom, questionToUser, waitFromQuestion, saysWho } from "@/lib/server/checkin";
+import { askAboutNote, askedFrom, hereToday, questionToUser, reachedAt, waitFromQuestion, saysWho } from "@/lib/server/checkin";
 import { askWith } from "@/lib/server/questions";
 import type { CheckinItem } from "@/lib/types";
 
@@ -83,6 +83,31 @@ test("a question waits from the VA's first message since the User last wrote, in
   const items = [item("old", 9, { asked_at: "2026-12-19T01:00:00Z" }), item("new", 1), item("told", 1)];
   waitFromQuestion(items, new Map([["old", "2026-12-22T18:00:00Z"], ["new", "2026-12-19T18:00:00Z"], ["told", "2026-12-24T18:00:00Z"]]), new Map([["told", "2026-12-24T18:10:00Z"]]), new Date("2026-12-24T20:00:00Z"), "America/Los_Angeles");
   assert.deepEqual(items.map((i) => [i.id, i.days, i.asked_today, !!i.asked_at]), [["new", 5, false, false], ["old", 2, false, false], ["told", 0, true, true]]);
+});
+
+test("va12j-3: a question that reached the User in Notique today is not proposed again that day", () => {
+  const items = [item("confirm", { id: "now" }), item("confirm", { id: "before" }), item("waiting", { id: "ticket" }), item("suggested", { id: "idea", days: 0 })];
+  hereToday(items, new Map([["now", "2026-12-24T18:00:00Z"], ["before", "2026-12-23T18:00:00Z"], ["ticket", "2026-12-24T09:00:00Z"]]), new Date("2026-12-24T20:00:00Z"), "America/Los_Angeles");
+  assert.deepEqual(items.map((i) => !!i.here_today), [true, false, true, false]);
+  assert.deepEqual(firstToAsk(items).map((i) => i.id), ["before"]);
+  assert.deepEqual(firstToAsk([items[0], items[2]]), []);
+  // Chosen by hand it is asked all the same.
+  assert.deepEqual(toAsk(items, [keyOf(items[0])], null).map((i) => i.id), ["now"]);
+  // In the User's days: 11 PM the day before is not today.
+  const [late] = [item("confirm", { id: "late" })];
+  hereToday([late], new Map([["late", "2026-12-24T07:00:00Z"]]), new Date("2026-12-24T20:00:00Z"), "America/Los_Angeles");
+  assert.equal(late.here_today, false);
+});
+
+test("va12j-3: a note reached the User when its conversation was first submitted with it", () => {
+  const submits = ["2026-12-23T18:00:00Z", "2026-12-24T18:00:00Z"];
+  // Submitted again today for another reason: it has been there since yesterday.
+  assert.equal(reachedAt("2026-12-23T17:00:00Z", submits), submits[0]);
+  // Left for the User only since the conversation was opened again.
+  assert.equal(reachedAt("2026-12-24T17:00:00Z", submits), submits[1]);
+  assert.equal(reachedAt("2026-12-24T17:00:00Z", [...submits].reverse()), submits[1]);
+  assert.equal(reachedAt("2026-12-24T19:00:00Z", submits), null);
+  assert.equal(reachedAt(null, submits), null);
 });
 
 test("the question which of two days was meant is put to the User", () => {

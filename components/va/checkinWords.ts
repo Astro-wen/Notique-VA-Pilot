@@ -1,9 +1,9 @@
 import type { CheckinItem } from "@/lib/types";
 import { toDo } from "./words";
 
-/** What the message asks first by itself: one that was never asked, else the one asked longest ago. What was asked today is not proposed again, and what the User has answered already is not proposed at all. */
+/** What the message asks first by itself: one that was never asked, else the one asked longest ago. What was asked today is not proposed again, nor what the User has had in Notique only since today, and what the User has answered already is not proposed at all. */
 export function firstToAsk(items: CheckinItem[]): CheckinItem[] {
-  const open = items.filter((it) => !it.asked_today && !it.answered);
+  const open = items.filter((it) => !it.asked_today && !it.here_today && !it.answered);
   const never = open.find((it) => !it.asked_at);
   return (never ? [never] : [...open].sort((a, b) => Date.parse(a.asked_at ?? "") - Date.parse(b.asked_at ?? ""))).slice(0, 1);
 }

@@ -282,6 +282,33 @@ export function waitFromQuestion(items: CheckinItem[], from: Map<string, string>
   items.sort(byWait);
 }
 
+/** When a note that is left for the User first came to them: with the first submit of its conversation since the VA decided on it. Null when nobody can say. */
+export function reachedAt(decided: string | null, submits: string[]): string | null {
+  return decided ? (submits.filter((at) => Date.parse(at) >= Date.parse(decided)).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null) : null;
+}
+
+/** The same for these notes, read from the log. */
+export async function notesReached(noteIds: string[]): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  if (noteIds.length === 0) return found;
+  const notes = ((await db().from("facts").select("id,event_id,verified_at").in("id", noteIds.slice(0, 100))).data ?? []) as { id: string; event_id: string; verified_at: string | null }[];
+  // The check-in stands without it.
+  const log = ((await db().from("audit_log").select("object_id,at").eq("action", "event.submit").in("object_id", [...new Set(notes.map((n) => n.event_id))]).order("at").limit(ROWS)).data ?? []) as { object_id: string; at: string }[];
+  for (const n of notes) {
+    const at = reachedAt(n.verified_at, log.filter((r) => r.object_id === n.event_id).map((r) => r.at));
+    if (at) found.set(n.id, at);
+  }
+  return found;
+}
+
+/** Marks the questions that reached the User in Notique today. since: when, by item. "Today" is the User's day. */
+export function hereToday(items: CheckinItem[], since: Map<string, string>, now: Date, tz: string): void {
+  for (const it of items) {
+    const at = it.kind === "waiting" || it.kind === "confirm" ? since.get(it.id) : undefined;
+    it.here_today = !!at && localDay(new Date(at), tz) === localDay(now, tz);
+  }
+}
+
 /** When a question on each of these requests last went out to her: a notice, or a text the VA sent by hand. */
 export async function toldOn(taskIds: string[]): Promise<Map<string, string>> {
   if (taskIds.length === 0) return new Map();

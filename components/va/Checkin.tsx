@@ -107,7 +107,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const items = GROUPS.flatMap((kinds) => (data?.items ?? []).filter((it) => kinds.includes(it.kind)));
   const answered = useAnswered(items);
   const live = answered.open.filter((it) => !leaving.includes(keyOf(it)));
-  // What was asked today is not proposed again. It can still be chosen.
+  // What was asked today, or came to the User today, is not proposed. It can still be chosen.
   const picked = toAsk(live, asks, shown.current, touched);
   const pickedKeys = picked.map(keyOf);
   // A message about several things has its own list.
@@ -318,7 +318,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
         title={
           <span className="flex flex-wrap items-center gap-2">
             Check-in
-            {data.doneToday && live.every((it) => it.asked_today) ? <Badge tone="ok">Done today</Badge> : null}
+            {data.doneToday && live.every((it) => it.asked_today || it.here_today) ? <Badge tone="ok">Done today</Badge> : null}
           </span>
         }
       />
@@ -369,7 +369,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                                           {item.project_name}
                                         </button>
                                       )}
-                                      <span>{item.days >= 2 ? `${item.days} days` : item.days === 1 ? "Since yesterday" : "Today"}</span>
+                                      <span>{item.here_today ? `In ${first}'s Notique since today` : item.days >= 2 ? `${item.days} days` : item.days === 1 ? "Since yesterday" : "Today"}</span>
                                       {/* A notice says itself when it went out. */}
                                       {item.asked_at && item.asked_at !== item.notice?.at ? <span>Asked {inSentence(dateOnly(item.asked_at, tz))}</span> : null}
                                       {item.notice ? <span>{noticeWords(item.notice, first, tz)}</span> : null}
