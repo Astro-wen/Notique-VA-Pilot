@@ -1113,7 +1113,7 @@ def notices(browser, session):
             ("sent", {"at": "2026-12-14T13:00:00Z", "by": "phone", "words": words}, "Notice sent to Jarvis at 5:00 AM.", True),
             ("hand", {"at": NOW, "who": "Patrick"}, "Patrick texted Jarvis at 9:10 AM.", False),
             ("opened", {"at": NOW}, "Jarvis opened this at 9:10 AM.", False),
-            ("none", {"words": words}, "It is in Jarvis's Notique. Jarvis got no notice.", True),
+            ("none", {"words": words}, "Jarvis will see this on opening Notique. If it is urgent, send a text.", True),
         ):
             if not wide and state != "none":
                 continue

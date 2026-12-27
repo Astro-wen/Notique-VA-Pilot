@@ -362,7 +362,9 @@ test("the short name of a time zone is the one of that moment", () => {
 
 test("the line about a notice says what is certain, with the day once it is another one", () => {
   const says = (n: Partial<Parameters<typeof noticeWords>[0]>) => noticeWords({ kind: "question", state: "none", at: null, by: null, who: null, words: null, ...n }, "Ruth", LA);
-  assert.equal(says({}), "It is in Ruth's Notique. Ruth got no notice.");
+  // va22j-4: what follows from no notice. The text is named only where there is one to copy.
+  assert.equal(says({ words: "Patrick needs your answer." }), "Ruth will see this on opening Notique. If it is urgent, send a text.");
+  assert.equal(says({}), "Ruth will see this on opening Notique.");
   assert.equal(says({ state: "soon" }), "Ruth gets a notice in a minute or two.");
   assert.equal(says({ state: "due" }), "Ruth gets a notice soon.");
   assert.equal(says({ state: "held", at: "2026-12-24T16:00:00Z" }), "Ruth gets a notice at 8:00 AM PST.");
