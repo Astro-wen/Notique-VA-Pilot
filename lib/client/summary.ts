@@ -1,6 +1,6 @@
 /* What the summary of a conversation says that its notes do not. Nothing is stored and no model is asked. */
 import type { Fact } from "@/lib/types";
-import { namesIn, NO_NAME } from "@/lib/server/changes";
+import { hours, namesIn, NO_NAME, sameHour } from "@/lib/server/changes";
 import { anotherOne, ofAnotherPart, otherThing, thingOf } from "@/lib/server/movedPromise";
 import { addresses, dayForm, longDay, samePlace } from "@/lib/server/work";
 import { amountParts, correctedAway, namesGone, stillThere, whereNamed, withoutPlaces, type AmountPart, type CorrectedAway } from "./amounts";
@@ -174,6 +174,34 @@ const sameAmount = (text: string, p: Place) => /\b(?:that|the\s+same|this)\s+(?:
 /** Whether words of a text take their day from this place: "the appraisal is the same day". Behind another date they mean that one. */
 const sameDay = (text: string, p: Place) => /\bsame\s+day\s+as\b/i.test(text) || /\b(?:same\s+(?:day|date|morning|afternoon|evening)|that\s+(?:day|morning|afternoon|evening)|the\s+(?:next|following)\s+day|(?:the|a)\s+day\s+(?:before|after|earlier|later))\b/i.test(text.slice(p.end).split(new RegExp(`\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d`))[0]);
 
+/** Every hour and part of the day that a text names. */
+const clock = (text: string) => [...hours(text), ...(text.toLowerCase().match(/\b(?:morning|afternoon|evening|tonight|night|o['\u2019]clock|around|between)\b/g) ?? [])];
+/** Each hour of the first text stands in the second one. */
+const within = (a: string[], b: string[]) => a.every((x) => b.some((y) => sameHour(x, y)));
+/**
+ * How far a struck day reaches, and what stands in its place. The hour goes with it when the note was given both: "Tuesday, January 5 at
+ * 9 AM". Null where the summary would give the new day an hour that nobody said. whole: the older and the newer sentence without them.
+ */
+function dayWithHour(summary: string, p: Place, was: string, before: string, n: Reworded, now: string, read: string): { end: number; now: string; whole?: [string, string] } | null {
+  const [had, has] = [before, n.statement].map(clock);
+  // "January 5, at 9 AM" is one part.
+  const joined = `${summary.slice(0, p.end)}${summary.slice(p.end).replace(/^,(?=\s+(?:at|from|between|around|about|in|noon|midnight|\d))/i, " ")}`;
+  const kept = within(had, has) && within(has, had);
+  // Another hour can also stand at the head of the sentence: "At 9 AM, Dale inspects the home on".
+  const head = summary.slice(0, p.start).split(new RegExp(`[.!?]\\s+(?=\\p{Lu})|\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d{1,2}\\b`, "u")).at(-1)!;
+  const part = clock(partAround(joined, p.start, p.end));
+  const here = kept ? part : [...new Set([...clock(head), ...part])];
+  // "It starts at 9 AM" in the next sentence would seem to be the hour of the new day.
+  if (!here.length && !kept && clock(summary).some((x) => within([x], had))) return null;
+  if (!here.length || (kept && within(here, had))) return { end: p.end, now };
+  const only = (text: string, is: (day: string) => boolean) => { const found = (saidDays(text, read) ?? []).filter((d) => is(d.day)); return found.length === 1 && found[0].time ? found[0] : null; };
+  const [s, b, w] = [only(summary, (d) => d === was), only(before, (d) => d === was), only(n.statement, (d) => longDay(d) === now)];
+  if (!s || !b || !w || s.start !== p.start || s.time !== b.time) return null;
+  // One hour in all three, the one behind the day: "at 9 AM until noon" is more than that.
+  if ([here, had, has].some((x) => x.length !== 1)) return null;
+  return { end: s.end, now: n.statement.slice(w.start, w.end), whole: [before.slice(0, b.start) + before.slice(b.end), n.statement.slice(0, w.start) + n.statement.slice(w.end)] };
+}
+
 type Reworded = Pick<Fact, "id" | "event_id" | "statement" | "verdict" | "corrected_from" | "summary_newer">;
 
 /** The words of a sentence without what a correction took out of it. */
@@ -189,7 +217,7 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
   for (const n of notes.filter((f) => rewordedSince(f))) {
     const before = n.corrected_from as string;
     const away = correctedAway(before, n.statement, read);
-    if (withoutGone(before, away) !== withoutGone(n.statement, correctedAway(n.statement, before, read))) older = true;
+    let [had, has] = [before, n.statement];
     for (const c of away) {
       const named = placesOf(summary, before, c, read);
       const holdsNew = c.now !== null && stillThere(summary, correctedAway(n.statement, before, read)).length > 0;
@@ -209,15 +237,23 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
       // A note that stands and gives it to another thing: whose the place in the summary is cannot be known for certain.
       const rival = notes.some((x) => x !== n && x.verdict !== "declined" && namesGone(x.statement, [c]) && !placesOf(x.statement, before, c, read).every((p) => p.sure));
       const only = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start))).length === 1;
+      const reach = (p: Place) => (typeof c.was === "string" ? dayWithHour(summary, p, c.was, before, n, c.now ?? "", read) : { end: p.end, now: c.now ?? "" });
       // A strike is drawn only where all of it is certain. In every other case the line stands.
-      const sure = (p: Place) => p.sure && c.now !== null && !holdsNew && only && !rival && !ofAnother(p) && !(typeof c.was === "string" ? sameDay : sameAmount)(summary, p);
+      const sure = (p: Place) => p.sure && c.now !== null && !holdsNew && only && !rival && !ofAnother(p) && !(typeof c.was === "string" ? sameDay : sameAmount)(summary, p) && reach(p) !== null;
       // What the summary itself calls the older one is right as it stands, and so is what it surely says of another note.
       const places = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start)) && !(p.about === "other" && ofAnother(p)));
       if (places.length ? !places.every(sure) : !named.length && (typeof c.was === "number" ? numbers(summary).some((x) => same((c.was as number) / 100, x)) : mayMean(summary, c.was, read))) older = true;
       // "Be home on Monday" may mean the day that is struck in front of it.
       if (typeof c.was === "string" && places.some((p) => sure(p) && mayMean(summary.slice(0, p.start) + " " + summary.slice(p.end), c.was as string, read))) older = true;
-      for (const p of places.filter(sure)) if (!marks.some((m) => m.start < p.end && p.start < m.end)) marks.push({ start: p.start, end: p.end, now: c.now as string });
+      for (const p of places.filter(sure)) {
+        const { end, now, whole } = reach(p)!;
+        if (marks.some((m) => m.start < end && p.start < m.end)) continue;
+        marks.push({ start: p.start, end, now });
+        // The hour is right again too, unless the summary says it once more: "Dale rings at 9 AM".
+        if (whole && !clock(summary.slice(0, p.start) + summary.slice(end)).some((h) => hours(before).some((x) => sameHour(h, x)))) [had, has] = whole;
+      }
     }
+    if (withoutGone(had, away) !== withoutGone(has, correctedAway(n.statement, before, read))) older = true;
   }
   const parts: AmountPart[] = [];
   let at = 0;

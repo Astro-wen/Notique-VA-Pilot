@@ -139,8 +139,8 @@ test("uaj-2: a summary strikes the older day or amount after a correction, and s
   // An hour or a name cannot be struck.
   assert.deepEqual(now(SUMMARY, fact(PHOTOS.replace("10 AM", "2 PM"), PHOTOS)), [[], true]);
   assert.deepEqual(now(SUMMARY, fact(LIST.replace("Paul", "Peter"), LIST)), [[], true]);
-  // The day and the hour: the day is struck, and the line stays for the hour.
-  assert.deepEqual(now(SUMMARY, fact(PHOTOS.replace("Tuesday, January 5 at 10 AM", "Thursday, January 7 at 2 PM"), PHOTOS)), [["Tuesday, January 5 > Thursday, January 7"], true]);
+  // ed3-3 (R36): the day and the hour are struck together.
+  assert.deepEqual(now(SUMMARY, fact(PHOTOS.replace("Tuesday, January 5 at 10 AM", "Thursday, January 7 at 2 PM"), PHOTOS)), [["Tuesday, January 5 at 10 AM > Thursday, January 7 at 2 PM"], false]);
   // eu-F7: what was corrected is not in the summary.
   const FLOOR = "Tom won't go under $780,000.";
   assert.deepEqual(now("Susan and Tom Parker want to list their Alder Court house, starting at $815,000, with the listing going live Thursday, January 14.", fact("Tom won't go under $785,000.", FLOOR)), [[], false]);
@@ -299,6 +299,25 @@ test("ra3-3 (R36): one day behind two things to do is struck for neither, whiche
   assert.deepEqual(now(`Walter will send comps by ${J5} and call the lender by ${J4}.`, promise("call the lender", J6)), [[`${J4} > ${J6}`], false]);
   assert.deepEqual(now(`Walter will send comps by ${J4} and call the lender.`, promise("send comps", J6)), [[`${J4} > ${J6}`], false]);
   assert.deepEqual(now(`They want to sell the condo, and the inspection is on ${J4}.`, fact(`The inspection is on ${J6}.`, `The inspection is on ${J4}.`)), [[`${J4} > ${J6}`], false]);
+});
+
+test("ed3-3 (R36): a day and its hour are struck together, or nothing is", () => {
+  const IS = "The home inspection is on";
+  const moved = (from: string, to: string) => fact(`${IS} ${to}.`, `${IS} ${from}.`);
+  const both = moved(`${J5} at 9 AM`, "Friday, January 8 at 2 PM");
+  assert.deepEqual(now(`${IS} ${J5} at 9 AM.`, both), [[`${J5} at 9 AM > Friday, January 8 at 2 PM`], false]);
+  assert.deepEqual(now(`${IS} ${J5}, at 9:00 AM, and Dale comes.`, both), [[`${J5}, at 9:00 AM > Friday, January 8 at 2 PM`], false]);
+  // The older hour a second time is not right yet.
+  assert.deepEqual(now(`${IS} ${J5} at 9 AM. Dale rings at 9 AM.`, both), [[`${J5} at 9 AM > Friday, January 8 at 2 PM`], true]);
+  // No hour in the summary: the day alone, and the line for the hour.
+  assert.deepEqual(now(`${IS} ${J5}.`, both), [[`${J5} > Friday, January 8`], true]);
+  for (const said of [`The home inspection is at 9 AM on ${J5}.`, `${IS} ${J5}. It starts at 9 AM.`, `At 9 AM, Dale Voss does the home inspection on ${J5}.`, `${IS} ${J5} in the morning.`, `${IS} ${J5} from 9 AM to 11 AM.`, `${IS} ${J5} at 10 AM.`]) assert.deepEqual(now(said, both), LINE, said);
+  // An hour that only one of the two sentences has.
+  assert.deepEqual(now(`${IS} ${J5} at 9 AM.`, moved(`${J5} at 9 AM`, "Friday, January 8")), LINE);
+  assert.deepEqual(now(`${IS} ${J5} at 9 AM.`, moved(J5, "Friday, January 8 at 2 PM")), LINE);
+  // The same hour stays where it is, and an hour alone cannot be struck.
+  assert.deepEqual(now(`${IS} ${J5} at 9 AM.`, moved(`${J5} at 9 AM`, "Friday, January 8 at 9 AM")), [[`${J5} > Friday, January 8`], false]);
+  assert.deepEqual(now(`${IS} ${J5} at 9 AM.`, moved(`${J5} at 9 AM`, `${J5} at 2 PM`)), LINE);
 });
 
 test("a struck day that another thing takes its day from has the line", () => {
