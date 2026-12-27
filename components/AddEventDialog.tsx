@@ -562,8 +562,11 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       if (!files.length) writeDraft(slot, scope, null);
       hasDraft.current = false;
       if (watch) dropNotSent(watch.id);
-      // The words were pasted in place of the file.
-      else if (again) dropNotSent(again.id);
+      else {
+        // The words were pasted in place of the file.
+        if (mark.current) dropNotSent(mark.current.id);
+        if (again) dropNotSent(again.id);
+      }
       const result: Outcome = { event, files: kind === "files" && !several ? { pid, count: files.length } : undefined, several, client };
       if (!user) {
         // Staff go straight back to their list.
