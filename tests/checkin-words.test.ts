@@ -67,6 +67,10 @@ test("hv2-2: a newer question does not take the place of the one that stands in 
   // What the VA chose stands, in the order it was chosen, and nothing when all of it was taken out.
   assert.deepEqual(ids([b, a], [keyOf(a), keyOf(b)], null), ["a", "b"]);
   assert.deepEqual(ids([b, a], [], keyOf(a)), []);
+  // rc-4: the one the VA chose was answered, so the message goes back to its own proposal. Words that are held ask nothing new.
+  assert.deepEqual(ids([b], [keyOf(a)], null), ["b"]);
+  assert.deepEqual(toAsk([b], [keyOf(a)], null, true), []);
+  assert.deepEqual(ids([a], [keyOf(a), keyOf(b)], null), ["a"]);
 });
 
 test("a question waits from the VA's first message since the User last wrote, in the User's days", () => {

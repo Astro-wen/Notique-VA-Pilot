@@ -108,9 +108,10 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const answered = useAnswered(items);
   const live = answered.open.filter((it) => !leaving.includes(keyOf(it)));
   // What was asked today is not proposed again. It can still be chosen.
-  const picked = toAsk(live, asks, shown.current);
+  const picked = toAsk(live, asks, shown.current, touched);
   const pickedKeys = picked.map(keyOf);
-  shown.current = asks ? null : (pickedKeys[0] ?? null);
+  // A message about several things has its own list.
+  shown.current = pickedKeys.length === 1 ? pickedKeys[0] : null;
   // Until the VA edits it, the message follows what it asks about.
   const message = touched ? typed : compose(picked, first, mine);
 

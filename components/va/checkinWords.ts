@@ -13,9 +13,12 @@ export const keyOf = (item: CheckinItem) => `${item.kind}-${item.id}`;
 /**
  * What the message asks about. asks: what the VA chose. Without a choice it is what stands in the message already (shown),
  * for as long as it is open: a newer question never takes its place, because the VA may be reading it out on the phone.
+ * held: the words in the box stay as they are, so nothing new is asked in them.
  */
-export function toAsk(items: CheckinItem[], asks: string[] | null, shown: string | null): CheckinItem[] {
-  if (asks) return asks.flatMap((key) => items.find((it) => keyOf(it) === key) ?? []);
+export function toAsk(items: CheckinItem[], asks: string[] | null, shown: string | null, held = false): CheckinItem[] {
+  const chosen = asks?.flatMap((key) => items.find((it) => keyOf(it) === key) ?? []);
+  // Everything the VA chose was answered meanwhile. What the VA took out by hand stays out.
+  if (chosen && (chosen.length || !asks?.length || held)) return chosen;
   const still = items.find((it) => keyOf(it) === shown && !it.answered);
   return still ? [still] : firstToAsk(items);
 }
