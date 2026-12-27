@@ -303,7 +303,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
 /* ---------- Edit ---------- */
 
 /** `reach` is null where no notice can go out. The dialog then leaves out the notices, and what was chosen for them stays as it is. */
-function EditDialog({ open, onClose, user, self, reach, onSaved, onCloseAccount }: { open: boolean; onClose: () => void; user: AdminUser; self: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onCloseAccount: () => void }) {
+function EditDialog({ open, onClose, user, self, serves, reach, onSaved, onCloseAccount }: { open: boolean; onClose: () => void; user: AdminUser; self: boolean; /** This VA has Users. The window that closes the account asks who takes over. */ serves: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onCloseAccount: () => void }) {
   const formId = useId();
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
@@ -397,7 +397,7 @@ function EditDialog({ open, onClose, user, self, reach, onSaved, onCloseAccount 
         <>
           {self || newRole ? null : (
             <Button variant="danger" className="mr-auto" disabled={busy} onClick={onCloseAccount}>
-              Close account
+              {serves ? "Hand over and close" : "Close account"}
             </Button>
           )}
           <Button onClick={onClose}>Cancel</Button>
@@ -543,6 +543,12 @@ function ResetDialog({ open, onClose, onReset, user }: { open: boolean; onClose:
 
 /* ---------- Page ---------- */
 
+/** The Users of a VA by first name. Of many, two and how many more. */
+function serving(users: AdminUser[]): string {
+  const list = users.map((u) => first(u.name));
+  return names(list.length > 3 ? [...list.slice(0, 2), `${list.length - 2} more`] : list);
+}
+
 /** A value in a row. On a phone and a tablet, where the column headings are gone, it carries its own label. */
 function Cell({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -617,6 +623,7 @@ function AdminPage() {
   const agents = users.filter((u) => u.role === "agent");
   const vas = users.filter((u) => u.role === "va");
   const admins = users.filter((u) => u.role === "admin");
+  const servedBy = (va: AdminUser) => (va.role === "va" ? agents.filter((a) => va.assigned_agent_ids.includes(a.id)) : []);
   const myId = me?.profile.id;
   // Where nothing can be sent, no notices are offered.
   const channels = reach.data && (reach.data.email || reach.data.sms) ? reach.data : null;
@@ -774,24 +781,25 @@ function AdminPage() {
                   <>
                     <div className={cx(HEAD, VA_COLS)}>
                       <span>Name</span>
-                      <span />
+                      <span>Serves</span>
                       <span>Last here</span>
                       <span />
                     </div>
                     <ul className="divide-y divide-line">
-                      {vas.map((u) =>
-                        row(
+                      {vas.map((u) => {
+                        const served = servedBy(u);
+                        return row(
                           u,
                           VA_COLS,
-                          agents.some((a) => u.assigned_agent_ids.includes(a.id)) ? (
-                            <div className="hidden lg:block" />
+                          served.length ? (
+                            <Cell label="Serves">{serving(served)}</Cell>
                           ) : (
                             <div>
                               <Badge tone="warn">Serves no one yet</Badge>
                             </div>
                           ),
-                        ),
-                      )}
+                        );
+                      })}
                     </ul>
                   </>
                 )}
@@ -878,6 +886,7 @@ function AdminPage() {
           onClose={edit.close}
           user={edit.value}
           self={edit.value.id === myId}
+          serves={servedBy(edit.value).length > 0}
           reach={channels}
           onCloseAccount={() => {
             edit.close();

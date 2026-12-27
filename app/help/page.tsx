@@ -106,7 +106,7 @@ const forAdmin = (notices: boolean): Topic => ({
     ["Someone forgot their password.", "Choose Reset password on their row. Send them the new one yourself."],
     ["A VA sees no Users.", "Tick their Users under Who serves whom."],
     ["How do I change someone's role?", "Choose Edit on their row. The role is at the bottom."],
-    ["Someone leaves.", "Choose Edit on their row, then Close account. Everything stays, and you can open it again."],
+    ["Someone leaves.", "Choose Edit on their row. The button to close the account is at the bottom. Everything stays, and you can open it again."],
     ...(notices ? [["How do I turn on notices by email or text?", "Choose Edit on the User's row."] satisfies QA] : []),
   ],
 });
