@@ -701,8 +701,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     }
   }
 
-  /** Approves the words on screen, whoever wrote them. */
+  /** Approves the words on screen, whoever wrote them. A note with words that were not saved opens with them first. */
   function approve(fact: Fact) {
+    if (!readOnly && !(fact.id in saving.current) && unsaved(fact)) return say(fact.id, startEdit(fact) ?? "Save or cancel this first.");
     // An edited note is approved already. Approving it as first prepared would bring the old words back.
     if (fact.verdict === "edited" && !byUser(fact)) return focusNextPending(fact.id);
     // Words a VA wrote are sent along. The first ones and the User's own are known to the server.
@@ -1333,6 +1334,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         bringIn(current.id);
         return;
       }
+      // S and A can open a form and put the hand into it. The letter must not land there.
+      if (key === "s" || key === "a") e.preventDefault();
       if (key === "s") askSubmit();
       else if (key === "a") approve(current);
       else if (key === "d") decide(current, "declined");
