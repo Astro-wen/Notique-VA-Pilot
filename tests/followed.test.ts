@@ -5096,6 +5096,35 @@ stillDay("eo-o3: a note about a person that still says the older day keeps no li
   assert.deepEqual(await (await movedIn([CHECKUP, DALE], [[CHECKUP, now]]))(line), said);
   const told = await movedIn([CHECKUP, DALE, GRACE], [[CHECKUP, now]]);
   assert.deepEqual([await told(line), await told("The appraisal is on Tuesday, January 5.")], [said, []]);
+  // Another inspection, or that of another house, may be the one that is meant.
+  for (const statement of ["Rex Hall does the septic inspection on Tuesday, January 5.", "Rex Hall will inspect 40 Oak Street on Tuesday, January 5."]) assert.deepEqual(await (await movedIn([{ ...CHECKUP, statement: "The home inspection at 9 Elm Way is on Tuesday, January 5." }, { ...DALE, statement }], [[{ ...CHECKUP, statement: "The home inspection at 9 Elm Way is on Tuesday, January 5." }, now]]))(line), [], statement);
+});
+
+stillDay("eo-o4: two things that left one day for different ones are each told their own, and where they cannot be told apart no new day is named", async () => {
+  const visit: Row = { ...SHOOT, statement: "The photo visit is on Friday, January 8 at 10 AM." };
+  const check: Row = { ...CHECKUP, statement: "The home inspection is on Friday, January 8 at 2 PM." };
+  const told = await movedIn([visit, check], [[visit, "The photo visit is on Wednesday, January 20 at 10 AM."], [check, "The home inspection is on Monday, January 11 at 2 PM."]]);
+  assert.deepEqual([await told("The home inspection is on Friday, January 8."), await told("Photo visit: Friday, January 8 at 10 AM."), await told("The home inspection is on Monday, January 11.")], [[["Friday, January 8", "Monday, January 11"]], [["Friday, January 8", "Wednesday, January 20"]], []]);
+  // Both went to one day: one line.
+  const both = await movedIn([visit, check], [[visit, "The photo visit is on Monday, January 11 at 10 AM."], [check, "The home inspection is on Monday, January 11 at 2 PM."]]);
+  assert.deepEqual(await both("The photo visit and the home inspection are both on Friday, January 8."), [["Friday, January 8", "Monday, January 11"]]);
+  // Which one it is stands nowhere.
+  const loose: Row = { ...SHOOT, statement: "The photo session is on Friday, January 8." };
+  const unsure = await movedIn([visit, loose], [[visit, "The photo visit is on Wednesday, January 20."], [loose, "The photo session is on Monday, January 11."]]);
+  assert.deepEqual(await unsure("The photo visit is on Friday, January 8."), [["Friday, January 8", null]]);
+});
+
+stillDay("eo-o4: the checklist for the closing is told the day it was moved to, and the closing its own", async () => {
+  const closing: Row = { section: "timeline", tag: "Milestone", statement: "The closing is on Friday, January 22." };
+  const list = { ...PLUMBERS, statement: "Diane will send Connie the closing checklist by Friday, January 22.", follow_up_date: "2027-01-22", suggested_task: { title: "Write the closing checklist", description: "A checklist for the closing on Friday, January 22.", category: "Document prep" } };
+  await submit(await add(user, "First call", "text_upload", [closing, list]));
+  const [ticket] = tables.tasks;
+  answer = { draft: "Hello.", gaps: [] };
+  await redraft(ticket.id);
+  await submit(await add(user, "Second call", "text_upload", [{ ...closing, statement: "The closing is on Wednesday, January 27.", supersedes_id: (tables.facts.find((f) => f.statement === closing.statement) as Row).id, change_type: "changed" }]));
+  await user("updateTask", { task_id: ticket.id, needed_by: "2027-01-28" });
+  const told = async (body: string) => (await toldOf(ticket.id, body)).map((c) => c.slice(0, 2));
+  assert.deepEqual([await told("The closing is on Friday, January 22."), await told("The closing checklist is due by Friday, January 22.")], [[["Friday, January 22", "Wednesday, January 27"]], [["Friday, January 22", "Thursday, January 28"]]]);
 });
 
 const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };

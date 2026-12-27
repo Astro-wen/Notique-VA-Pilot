@@ -7,7 +7,7 @@ import { carrier, sameThing, withoutPlaces } from "@/lib/client/amounts";
 import { saidDays } from "@/lib/client/figures";
 import { ownThings, thingsIn } from "@/lib/client/years";
 import { CLOCK, NOT_HERS, WHICH_ONES, dayKind, sentenceStart, timeBehind } from "./daykind";
-import { dayForm, longDay } from "./work";
+import { addresses, dayForm, longDay, samePlace } from "./work";
 
 const LEADS = "\\b(?:by|before|no later than|not later than|on or before)\\s+";
 const BY = new RegExp(`${LEADS}(?:on\\s+)?$`, "i");
@@ -98,6 +98,40 @@ export const wordsOf = (thing: DayThing): string[] => Array.from(new Set([...(th
 
 /** The other words for a photo session. A session alone can be another one. */
 export const alsoOf = (thing: DayThing): string[] => (thing.word && one(thing.word) === "photo" && [thing.word, ...thing.all].some((w) => /^(?:photo|picture|shoot)/.test(w)) ? ["photo", "picture", "shoot", "session", "photographer"] : []);
+
+/** Whether a sentence may give a day to another one of its kind than these words speak of: "the septic inspection" beside "the home inspection", or the inspection of another house. */
+export function anotherOne(sentence: string, thing: DayThing | null, words: string): boolean {
+  const kind = thing?.word && new RegExp(`(\\p{Ll}{4,})\\s+${thing.word}(?!\\p{L})`, "u").exec(sentence)?.[1];
+  const [here, there] = [addresses(sentence), addresses(words)];
+  return (!!kind && ownThings(kind).some((w) => !ownThings(words).includes(w))) || (here.length > 0 && there.length > 0 && !here.some((x) => there.some((y) => samePlace(x, y))));
+}
+
+/** What a day is called by when it says nothing of its own: "the inspection visit" can be the inspection. */
+const ONLY_A_DAY = /^(?:date|visit|appointment|session|time|meeting|shoot|slot)$/;
+/** Whether two things are certainly not the same, or one only has the name of the other in front of it: "the closing" and "the closing checklist". */
+function apartFrom(a: DayThing, b: DayThing): boolean {
+  if (otherThing(a, b)) return true;
+  const [mine, theirs] = [one(a.word!, a.there), one(b.word!, b.there)];
+  const named = (x: DayThing, w: string) => x.all.some((y) => one(y, x.there) === w);
+  return mine !== theirs && named(a, theirs) !== named(b, mine) && ![mine, theirs].some((w) => ONLY_A_DAY.test(w));
+}
+/**
+ * Things that left one day for different ones, each told of its own thing: the photos went to January 20, the inspection
+ * to January 11. Null where one of them is not certain: then only that the day is over is known.
+ */
+export function eachOfItsOwn(things: { thing: DayThing | null; now: string | null }[]): { of: string[]; but: string[]; also: string[] }[] | null {
+  const sure = things.map((x) => x.thing).filter((x): x is DayThing => !!x?.word && !x.loose);
+  if (sure.length < things.length) return null;
+  const found = things.map((x, i) => {
+    const others = sure.filter((_, j) => things[j].now !== x.now);
+    if (!others.every((y) => apartFrom(sure[i], y))) return null;
+    const [mine, theirs] = [wordsOf(sure[i]), others.flatMap(wordsOf)];
+    // The word that carries the day counts also where the other thing is named after it: the last one in front of a day says whose it is.
+    const [of, but] = [mine.filter((w, k) => !k || !theirs.includes(w)), theirs.filter((w) => !mine.includes(w) || others.some((y) => wordsOf(y)[0] === w))];
+    return { of, but: Array.from(new Set(but)), also: alsoOf(sure[i]) };
+  });
+  return found.every((x) => x) ? (found as { of: string[]; but: string[]; also: string[] }[]) : null;
+}
 
 /**
  * The day of another thing that a promise names, when the newer sentence of that promise gives the very same thing

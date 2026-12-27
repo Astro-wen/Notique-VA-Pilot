@@ -55,7 +55,7 @@ import { mayMove, olderDay } from "@/lib/client/otherDay";
 import { WORDS, changedAfter, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
-import { alsoOf, otherThing, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf } from "./movedPromise";
+import { alsoOf, anotherOne, eachOfItsOwn, otherThing, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
 import { anotherJob, madeAnew, ownDay, settledAnew } from "./anew";
 import { dayOfAnEvent, hasItAlready, heardAbout, keepsDay, objectOf, secondJob, withoutThingsDays, type Heard } from "./keptday";
 import { BY_HAND, NEEDED_BY, actsIn, chainOf, dayKinds, daysSet, everyOf, hangsOn, inParts, logRows, noteKinds, ticketDay, type Act, type LogRow, type PromiseRow, type TicketDay } from "./needed";
@@ -2998,14 +2998,18 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
     const has = (n: DatedNote) => [...daysIn(n, n.created_at), n.by_hand].includes(c.was as string);
     return notes.filter((n) => (n.stands || (n.kept && n.by_hand === c.was)) && (n.id !== note?.id || promised(c)) && has(n) && !left(n, c.was as string) && !stale(n, c)).map((n) => ({ ...n, statement: asNow(n.statement, n.created_at, c) })).filter(has);
   };
+  /** The thing a day was said of, by the change that took it out. */
+  const thingFor = (c: CorrectedAway & { by?: ChangedSince }): DayThing | null => {
+    // A newer conversation often keeps only "December 29" of what stood before: that was the day of what its own sentence speaks of.
+    const come = saidDays(c.by?.statement ?? "", today) ?? [];
+    return [...[c.by?.before, ...(c.by?.earlier ?? []), ...(c.by ? [] : [c.said])].map((x) => thingOf(x ?? "", c.was as string, today)), come.length === 1 ? thingOf(c.by!.statement, come[0].day, today) : null].find((x) => x?.word) ?? null;
+  };
   // The other things that have this day. Null when one of them may be the same thing: then nothing is said of it.
   const apart = (c: CorrectedAway & { by?: ChangedSince }, except?: string): Pick<CorrectedAway, "of" | "but" | "also"> | null => {
     const day = c.was as string;
     const on = standing(c).filter((n) => n.id !== except);
     if (on.length === 0) return {};
-    // A newer conversation often keeps only "December 29" of what stood before: that was the day of what its own sentence speaks of.
-    const come = saidDays(c.by?.statement ?? "", today) ?? [];
-    const thing = [...[c.by?.before, ...(c.by?.earlier ?? []), ...(c.by ? [] : [c.said])].map((x) => thingOf(x ?? "", day, today)), come.length === 1 ? thingOf(c.by!.statement, come[0].day, today) : null].find((x) => x?.word) ?? null;
+    const thing = thingFor(c);
     if (!thing) return null;
     const theirs = on.flatMap((n) => {
       // Of a promise moved by hand, the sentence with the day it has now.
@@ -3013,14 +3017,31 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
       const x = thingOf(said, day, n.created_at.slice(0, 10));
       const other = x?.word && !x.loose ? (otherThing(thing, x) ? [...wordsOf(x), ...(/\bwill\s+call\b/i.test(said) ? ["call"] : [])] : null) : (x?.loose || n.section === "next_steps") && saysNothingOf(thing, said) ? thingsIn(said) : null;
       // Who somebody is stays as it was said when the day moves. Only one that certainly speaks of another thing keeps the day.
-      return other || n.section !== "people" ? [other] : [];
+      return other || n.section !== "people" || anotherOne(said, x, [c.by?.before, c.by?.statement, c.said].join(" ")) ? [other] : [];
     });
     if (theirs.length === 0) return {};
     return theirs.every((x) => x) ? { of: wordsOf(thing), but: theirs.flatMap((x) => x!), also: alsoOf(thing) } : null;
   };
-  const corrected = away
+  const toldOf: typeof away = away
     .filter((c) => !stillThere(promised(c) ? `${note?.statement}\n${saying(c)}` : saying(c), [c]).length)
-    .flatMap((c) => { const things = typeof c.was === "string" ? apart(c) : {}; return things ? [{ ...c, ...things }] : []; })
+    .flatMap((c) => { const things = typeof c.was === "string" ? apart(c) : {}; return things ? [{ ...c, ...things }] : []; });
+  // Two things that left the same day for different ones are each told their own. A promise that was moved by hand can be one of them.
+  const mine = moved.filter((m) => m.tickets.includes(task.id)).map((m) => ({ was: m.from, now: longDay(m.to), said: m.statement, moved: m.by }));
+  const hands: typeof away = [...mine, ...movedDaysOf(task, promise.said, moved, today).filter((c) => !mine.some((m) => m.was === c.was && m.now === c.now))].filter((c) => c.was !== day && !stillThere(news(c), [c]).length && apart(c));
+  const several = (c: (typeof toldOf)[number]) => {
+    const days = (all: CorrectedAway[]) => all.filter((x) => typeof c.was === "string" && x.was === c.was && x.now);
+    const [here, there] = [days(toldOf), days(hands).filter((x) => eachOfItsOwn([{ thing: thingFor(c), now: c.now }, { thing: thingFor(x), now: x.now }]))];
+    return c.now && here.every((x) => !x.of) && new Set([...here, ...there].map((x) => x.now)).size > 1 ? [...here, ...there] : [];
+  };
+  const corrected = toldOf
+    .flatMap((c): (typeof toldOf)[number][] => {
+      const all = several(c);
+      if (!all.length) return [c];
+      const own = eachOfItsOwn(all.map((x) => ({ thing: thingFor(x), now: x.now })));
+      if (!own) return [{ ...c, now: null, newer: true, moved: undefined }];
+      // The day a promise got by hand is told with the first of them.
+      return all.flatMap((x, i) => (x === c || (c === all[0] && hands.includes(x)) ? [{ ...x, ...own[i] }] : []));
+    })
     // Two things can have left the same day: one line speaks of both when they went to one day.
     .map((c, _, all) => (c.of ? { ...c, of: Array.from(new Set(all.filter((x) => x.was === c.was && x.now === c.now).flatMap((x) => x.of ?? []))) } : c))
     .filter((c, i, all) => all.findIndex((x) => x.was === c.was && (!x.of || x.now === c.now)) === i)

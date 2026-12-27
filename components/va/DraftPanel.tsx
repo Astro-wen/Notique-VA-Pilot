@@ -360,7 +360,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
     return () => window.clearTimeout(id);
   }, [text, dayLines, dayShown]);
   const outdated = !!draft?.request_changed;
-  const oldLine = (c: (typeof away)[number]) => `The draft says ${c.found ?? c.was}. ${c.moved ? `${c.moved} moved it to ${c.now}` : c.newer ? `The notes now say ${c.now}` : `${userFirst} ${c.now ? `corrected it to ${c.now}` : "took it out"}`}.`;
+  const oldLine = (c: (typeof away)[number]) => `The draft says ${c.found ?? c.was}. ${c.moved ? `${c.moved} moved it to ${c.now}` : c.newer ? `The notes now say ${c.now ?? "another day"}` : `${userFirst} ${c.now ? `corrected it to ${c.now}` : "took it out"}`}.`;
   const oldLines = old.map(oldLine).join("\n");
   const saveRef = useRef<(quiet: boolean) => Promise<void>>(async () => {});
   const tell = useRef(onFile);
