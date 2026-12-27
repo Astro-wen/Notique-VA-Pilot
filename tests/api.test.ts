@@ -1,6 +1,6 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, MAX_UPLOAD_MB, rpc, supabase, uploadProblem } from "@/lib/client/api";
+import { ApiError, MAX_UPLOAD_MB, SEND_MS, rpc, supabase, uploadProblem } from "@/lib/client/api";
 
 const MB = 1024 * 1024;
 const file = (name: string, size: number, type = "") => ({ name, size, type }) as File;
@@ -100,14 +100,35 @@ test("a call with a limit gives up on a dead connection, and one without waits",
   const offline = (err: unknown) => err instanceof ApiError && err.status === 0 && err.message === "You are offline. Check your connection.";
   // Something has to keep the test alive while nothing else is under way.
   const alive = setInterval(() => {}, 10);
-  await assert.rejects(rpc("createEvent", {}, { limitMs: 20 }), offline);
+  // The connection may be fine and only the answer late, so nobody is called offline.
+  const slow = (err: unknown) => err instanceof ApiError && err.status === 0 && err.message === "This is taking too long. Try again.";
+  await assert.rejects(rpc("createEvent", {}, { limitMs: 20 }), slow);
   assert.equal(await Promise.race([rpc("redraftTask").catch(() => "gave up"), new Promise((done) => setTimeout(done, 60, "waits"))]), "waits");
   clearInterval(alive);
   // The first half of an answer is no answer.
   answer = async () => new Response('{"data":', { status: 200 });
   await assert.rejects(rpc("createEvent"), offline);
+  await assert.rejects(rpc("createEvent", {}, { limitMs: 5000 }), offline);
+  answer = async (init) => (await new Promise((done) => init.signal?.addEventListener("abort", done)), new Response('{"data":', { status: 200 }));
+  const awake = setInterval(() => {}, 10);
+  await assert.rejects(rpc("createEvent", {}, { limitMs: 20 }), slow);
+  clearInterval(awake);
   answer = async () => new Response("<html>", { status: 502 });
   await assert.rejects(rpc("createEvent"), (err: unknown) => err instanceof ApiError && err.status === 502);
+});
+
+test("a form waits longer for a long transcript, so that it arrives on a weak line", async (t) => {
+  t.mock.method(supabase().auth, "getSession", async () => ({ data: { session: null }, error: null }));
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: "ok" }));
+  const limits: number[] = [];
+  t.mock.method(AbortSignal, "timeout", (ms: number) => (limits.push(ms), new AbortController().signal));
+  for (const text of ["Yes", "x".repeat(150_000), "\u00e9".repeat(150_000)]) await rpc("createEvent", { text }, { limitMs: SEND_MS });
+  await rpc("createEvent", { text: "x".repeat(150_000) });
+  assert.equal(limits.length, 3);
+  assert.ok(limits[0] < SEND_MS + 100);
+  // 4,000 bytes a second need 38 seconds for the second one.
+  assert.ok(limits[1] > 100_000 && limits[1] < 110_000);
+  assert.ok(limits[2] > 175_000);
 });
 
 test("a request that never arrives says so in one line", async () => {
