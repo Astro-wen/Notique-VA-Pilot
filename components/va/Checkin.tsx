@@ -49,6 +49,9 @@ function keepDraft(agentId: string, value: Draft | null) {
   }
 }
 
+/** What goes to the server with a message: its words, the ids of what it asks, and how each was put. */
+const asking = (message: string, items: CheckinItem[]) => ({ message, asked: message.trim() ? items.map((it) => it.id) : [], lines: Object.fromEntries(items.map((it) => [it.id, it.ask ?? it.title])) });
+
 /** The VA put a note to her with a question of their own. */
 const asksOwn = (item: CheckinItem) => item.kind === "confirm" && !!item.question;
 
@@ -94,6 +97,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const [flashed, flash] = useFlash();
   // Logged or sent again after a lost answer, the same message is one check-in.
   const tried = useRef<Try | null>(null);
+  // What the words in the box ask, as they stood when the VA took them up. A question that is answered during the call was asked all the same.
+  const took = useRef<ReturnType<typeof asking> | null>(null);
   // The question that stands in the message by itself.
   const shown = useRef<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -139,6 +144,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     );
 
   function edit(next: string) {
+    took.current = asking(next, picked);
     setTouched(true);
     setTyped(next);
     setAsks(pickedKeys);
@@ -148,6 +154,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
 
   /** From here on the words in the box are the ones that go out, whatever a refresh brings: the VA has said how they go, or they are on their way. */
   function hold() {
+    took.current = asked();
     setTouched(true);
     setTyped(message);
     setAsks(pickedKeys);
@@ -161,6 +168,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     const own = touched && message.trim() && message !== compose(picked, first, mine);
     const held = (how !== null || (touched && message.trim())) && next.length ? compose(next, first, mine) : null;
     const text = own ? (into ? withLine(message, item, picked) : withoutLine(message, item)) : held;
+    took.current = null;
     setTouched(text !== null);
     setTyped(text ?? "");
     setAsks(next.map(keyOf));
@@ -172,12 +180,13 @@ export function Checkin({ nav }: { nav: VaNav }) {
   function moveOn(forUser: string) {
     tried.current = null;
     shown.current = null;
+    took.current = null;
     setTouched(false);
     setTyped("");
     setAsks(null);
     keepDraft(forUser, null);
   }
-  const asked = () => ({ message, asked: message.trim() ? picked.map((it) => it.id) : [], lines: Object.fromEntries(picked.map((it) => [it.id, it.ask ?? it.title])) });
+  const asked = () => (took.current?.message === message ? took.current : asking(message, picked));
 
   /** The same words the same way are the same check-in, also when a question in them was answered since the first try. */
   function again<T extends { agent_id: string; channel: string; message: string }>(fn: string, what: T): T & { id: string } {

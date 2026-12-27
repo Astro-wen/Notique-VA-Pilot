@@ -1126,6 +1126,15 @@ test("c41: only a question the check-in really held is told", async () => {
   assert.equal((await noticeOf(gone))?.state, "opened");
 });
 
+test("hv2-2: what was settled during the call is on record as asked, and nothing of another User", async () => {
+  const mine = request("Book the mover");
+  const other = request("Sell the boat");
+  other.agent_id = randomUUID();
+  mine.status = "dismissed";
+  await call(PATRICK, "logCheckin", { agent_id: RUTH.id, channel: "call", asked: [mine.id, other.id, "not an id"], message: "Hi" });
+  assert.deepEqual(tables.audit_log.filter((r) => r.action === "checkin.sent").at(-1)?.detail.asked, [{ id: mine.id, title: "Book the mover" }]);
+});
+
 test("c41: finished work a check-in asked about is told as well, and words after it are not", async () => {
   tables.push_devices = [];
   const task = request("Homes");

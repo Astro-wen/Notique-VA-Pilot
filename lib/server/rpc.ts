@@ -3469,6 +3469,17 @@ function askedIn(args: any, items: CheckinItem[]): { id: string; title: string }
   return items.filter((it) => ids.includes(it.id)).slice(0, 20).map((it) => ({ id: it.id, title: cutWords(it.title, 140) }));
 }
 
+/** The same with what was settled while the VA was asking: the User answered on the phone or in Notique before the check-in was logged. Only this User's own. */
+async function askedOf(args: any, items: CheckinItem[], agentId: string): Promise<{ id: string; title: string }[]> {
+  const open = askedIn(args, items);
+  const gone = (Array.isArray(args.asked) ? args.asked : []).filter((id: unknown): id is string => typeof id === "string" && UUID.test(id) && !items.some((it) => it.id === id)).slice(0, 20);
+  if (gone.length === 0) return open;
+  // The check-in is logged without them when they cannot be read.
+  const [tasks, notes] = await Promise.all([db().from("tasks").select("id,title").eq("agent_id", agentId).in("id", gone), db().from("facts").select("id,statement,events!inner(agent_id)").eq("events.agent_id", agentId).in("id", gone)]);
+  const was = [...((tasks.data ?? []) as { id: string; title: string }[]), ...((notes.data ?? []) as unknown as { id: string; statement: string }[]).map((n) => ({ id: n.id, title: n.statement }))];
+  return [...open, ...was.map((x) => ({ id: x.id, title: cutWords(x.title, 140) }))];
+}
+
 /** What a check-in by text or email asked about a request, the VA has told the User by hand there too. The check-in is logged already, so nothing here fails it. */
 async function toldInCheckin(p: Profile, items: CheckinItem[], args: any, email: boolean): Promise<void> {
   const [message, lines] = [typeof args.message === "string" ? args.message : "", args.lines && typeof args.lines === "object" ? args.lines : {}];
@@ -6124,7 +6135,7 @@ export const handlers: Record<string, Handler> = {
     const delivery = await reachUser(agentId, "checkin", channel, `Check-in from ${p.name.split(" ")[0]} at Notique`, body, p);
     if (delivery.sent.length === 0) throw new RpcError("The message was not sent. Copy it and send it yourself.", 502);
     const current = await buildCheckin(p, agentId);
-    await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique", asked: askedIn(args, current.items), try: id } });
+    await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel: delivery.sent.includes("sms") ? "text" : "email", count: current.items.length, note: "Sent from Notique", asked: await askedOf(args, current.items, agentId), try: id } });
     await toldInCheckin(p, current.items, args, !delivery.sent.includes("sms"));
     return { ...(await buildCheckin(p, agentId)), delivery };
   },
@@ -6220,7 +6231,7 @@ export const handlers: Record<string, Handler> = {
     const id = triedId(args.id);
     const current = await buildCheckin(p, agentId);
     if (await checkinSent(p, agentId, id)) return current;
-    const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, asked: askedIn(args, current.items), try: id } });
+    const logged = await db().from("audit_log").insert({ actor_id: p.id, action: "checkin.sent", object_type: "agent", object_id: agentId, detail: { channel, count: current.items.length, asked: await askedOf(args, current.items, agentId), try: id } });
     if (logged.error) throw new RpcError(NOT_SAVED, 500);
     if (channel !== "call") await toldInCheckin(p, current.items, args, channel === "email");
     return buildCheckin(p, agentId);
