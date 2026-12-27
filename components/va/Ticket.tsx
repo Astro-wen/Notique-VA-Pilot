@@ -8,7 +8,7 @@ import { REASON_MAX } from "@/lib/cancelled";
 import { SEVERAL } from "@/lib/several";
 import { lastWord } from "@/lib/lastWord";
 import { NONE, NO_CLIENT } from "@/lib/ownCard";
-import { CLOSED, OPEN_WORK } from "@/lib/tickets";
+import { CLOSED, OPEN_WORK, RUN_KEPT_MS } from "@/lib/tickets";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
@@ -392,7 +392,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // Notes about several clients: each part goes to its client, and nothing is delivered.
   const several = task.requested_via === SEVERAL;
   const closed = CLOSED.includes(task.status);
-  const logged = Number(task.logged_ms) + (task.timer_started_at ? Math.max(0, now - new Date(task.timer_started_at).getTime()) : 0);
+  // Never more than a pause would keep.
+  const logged = Number(task.logged_ms) + (task.timer_started_at ? Math.min(RUN_KEPT_MS, Math.max(0, now - new Date(task.timer_started_at).getTime())) : 0);
   const longRun = !!task.timer_started_at && now - new Date(task.timer_started_at).getTime() > LONG_RUN_MS;
   const loggedBefore = Math.round(Number(task.logged_ms) / 60000);
   // What the field holds before anything is typed. After a forgotten timer it is empty: only the VA knows.

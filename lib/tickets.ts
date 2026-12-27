@@ -18,6 +18,9 @@ export const OPEN_CONVERSATION = [...BEING_CHECKED, "failed", "escalated"];
 /** How many finished tickets a list holds, the ones finished last. The others are always all there. */
 export const FINISHED_SHOWN = 200;
 
+/** The most one run of the timer adds to a ticket. A longer one was forgotten. */
+export const RUN_KEPT_MS = 12 * 3600 * 1000;
+
 type Listed = Pick<Task, "id" | "status" | "created_at" | "delivered_at">;
 
 /** The one finished last first. Nothing says when a ticket was cancelled, so there the day it was opened stands in. */

@@ -30,7 +30,7 @@ import { UUID, type ServerKit } from "./kit";
 import { ZONES } from "@/lib/client/zones";
 import { passwordProblem } from "@/lib/password";
 import { CHECK_KEYS, CLEAR_FROM, checksFor } from "@/lib/checks";
-import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, byFinished, joinTickets } from "@/lib/tickets";
+import { BEING_CHECKED, CLOSED, FINISHED_SHOWN, OPEN_CONVERSATION, OPEN_WORK, RUN_KEPT_MS, byFinished, joinTickets } from "@/lib/tickets";
 import { CHECK_FAILED, DRAFT_FAILED, FILE_MISSING, NOT_FINISHED, NOT_SET_UP, NO_SPEECH, NO_TEXT, UNAVAILABLE, UNREADABLE, conversationProblem, draftProblem, logDetail, watchProblem } from "./log";
 import { withoutWrongDays } from "./certain";
 import { askOnRequest, askedFrom, checkinItems, checkinRows, holds, markAsked, hereToday, notesReached, toldOn, waitFromQuestion, questionOn, questionToUser, withoutGreeting, saysWho } from "./checkin";
@@ -432,7 +432,7 @@ export function tickChecks(before: EventChecks | null, sent: unknown, personId: 
 function pauseTimerPatch(task: Task): Record<string, unknown> {
   if (!task.timer_started_at) return {};
   const add = Math.max(0, Date.now() - new Date(task.timer_started_at).getTime());
-  return { logged_ms: Number(task.logged_ms) + Math.min(add, 12 * 3600 * 1000), timer_started_at: null };
+  return { logged_ms: Number(task.logged_ms) + Math.min(add, RUN_KEPT_MS), timer_started_at: null };
 }
 
 /** Keeps when minutes were logged on a ticket, which itself has only their sum. */
