@@ -14,7 +14,7 @@ export function promiseParts(promise: Pick<Fact, "statement" | "event_occurred_a
   // "Will call Dale about the home inspection on Tuesday, January 5": the call can be on that day, and it did not move.
   // "Will meet the roofer for the inspection on": a change that names no roofer may be of another visit. "For the final walkthrough" says which one it is.
   const trade = /\b(?:inspector|appraiser|photographer|home\s+inspection)\b|\b(?:at|during|before|after)\s+(?:the\s+)?inspection\b/i.test(promise.statement) ? undefined : MEETS_A_TRADE.exec(promise.statement)?.slice(1).find((x) => x)?.toLowerCase().replace(/(?:er|ian)$/, "");
-  const another = !!trade && /\b(?:the|an?|his|her|their|for)\s+inspection\b/i.test(promise.statement) && !counts.some((c) => `${c.before ?? ""} ${c.statement}`.toLowerCase().includes(trade));
+  const another = !!trade && /\b(?:the|an?|this|that|our|your|his|her|their|for|and)\s+inspection\b/i.test(promise.statement) && !counts.some((c) => `${c.before ?? ""} ${c.statement}`.toLowerCase().includes(trade));
   let front = "";
   const sure = parts.map((p) => { const own = p.now !== undefined && (CALLS_ABOUT.test(front) || (another && !p.text.includes("$"))); front += p.text; return own ? { text: p.text } : p; });
   return sure.some((p) => p.now) ? sure : null;

@@ -6120,7 +6120,7 @@ stillDay("re4-3: a promise to meet a trade for a visit it names moves with that 
   await moves("The final walkthrough", ["meet the contractor for the final walkthrough"], ["let the plumber in", "meet the contractor for the inspection"]);
   await moves("The repair visit", ["meet the contractor for the repair visit"], ["let the plumber in"]);
   await moves("The furnace repair", ["meet the plumber for the furnace repair"], ["meet the roofer for the roof repair", "let the plumber in"]);
-  await moves("The home inspection", [], ["meet the roofer for the inspection", "meet the roofer for inspection", "meet the roofer for the roof inspection", "meet the plumber for the sewer inspection", "let the plumber in", "let the plumber into the house", "meet the roofer at the house"]);
+  await moves("The home inspection", [], ["meet the roofer for the inspection", "meet the roofer for inspection", "meet the roofer for this inspection", "meet the roofer for our inspection", "meet the roofer for an estimate and inspection", "meet the roofer for the roof inspection", "meet the plumber for the sewer inspection", "let the plumber in", "let the plumber into the house", "meet the roofer at the house"]);
 });
 
 stillDay("ed2-2 re-7: a draft that still names the older day is never without a line over it", async () => {
