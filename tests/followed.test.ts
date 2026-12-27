@@ -5557,7 +5557,7 @@ stillDay("ed2-3: what moved twice has its last day everywhere, also where the no
     answer = { draft: "Hello.", gaps: [] };
     await redraft(ticket.id);
     await next("Fourth call", H + first, H + then);
-    assert.deepEqual((await struckNotes()).sort(), [be, dale].map((n) => n.statement.replace(`${F} at 2 PM`, (was) => `~${was}~${G} at 2 PM`)).sort(), first + then);
+    assert.deepEqual((await struckNotes()).sort(), [be, dale].map((n) => n.statement.replace(`${F} at 2 PM`, (was: string) => `~${was}~${G} at 2 PM`)).sort(), first + then);
     assert.deepEqual(await toldOf(ticket.id, `${H}on ${F} at 2 PM.`), [[F, G, true]], first + then);
     assert.deepEqual(await toldOf(ticket.id, `${H}on ${G} at 2 PM.`), []);
   }
