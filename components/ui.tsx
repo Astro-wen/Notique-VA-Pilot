@@ -729,7 +729,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
             </button>
           </div>
         ) : null}
-        <div key={`body${opening}`} className="overflow-y-auto px-5 py-4">
+        <div key={`body${opening}`} className="overflow-y-auto px-5 py-4 empty:hidden [&:empty+div]:border-t-0">
           {shown.children}
         </div>
         {shown.footer ? (

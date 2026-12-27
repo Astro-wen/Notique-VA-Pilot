@@ -102,6 +102,9 @@ export function WrongClientDialog({ event, canDelete, deleting = false, unread, 
     });
   }
 
+  // What goes with it. A file nobody could read takes nothing along, so the title says it all.
+  const says = why ?? `${unread ? "" : `${event?.duration_sec ? "The recording" : "The conversation"} and its notes are deleted for good.`}${cancels ? ` ${cancels === 1 ? "1 request that came from it is" : `${cancels} requests that came from it are`} ${checker !== undefined ? "deleted too" : "cancelled"}.` : ""}`.trim();
+
   return (
     <Modal
       open={!!event}
@@ -152,7 +155,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, unread, 
       }
     >
       {asking ? (
-        <p className="text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">{why ?? `${unread ? "" : `${event?.duration_sec ? "The recording" : "The conversation"} and its notes are deleted for good.`}${cancels ? ` ${cancels === 1 ? "1 request that came from it is" : `${cancels} requests that came from it are`} ${checker !== undefined ? "deleted too" : "cancelled"}.` : ""}`.trim()}</p>
+        says ? <p className="text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">{says}</p> : null
       ) : (
         <div className="space-y-4">
           <Field label="Move to" error={checked && !to ? "Choose the client." : null}>
