@@ -765,6 +765,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       return false;
     }
     say(fact.id, null);
+    // What stopped the bulk button is over once a note is decided by hand.
+    say("bulk", null);
     // The same key pressed again on a note that already has this decision only moves on.
     if (fact.verdict === verdict && Object.keys(extra).length === 0) {
       if (verdict !== "pending") focusNextPending(fact.id);
