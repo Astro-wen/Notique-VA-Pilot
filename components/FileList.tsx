@@ -6,7 +6,7 @@ import { addedAgain, addedGoing, addedHere, didNotGo, keepAdded } from "@/lib/cl
 import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
 import { useKeepOpen } from "@/lib/client/keepOpen";
-import { takeOver } from "@/lib/client/notSent";
+import { dropNotSent, keepNotSent, onItsWay, takeOver } from "@/lib/client/notSent";
 import { fileMark } from "@/lib/client/requestFiles";
 import { Dropped, sendFileOnce } from "@/lib/client/upload";
 import { firstName, tooBigFor } from "@/lib/client/who";
@@ -157,7 +157,10 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
   useKeepOpen(busy === "file");
   // Files that did not go, while that stands under the button. What was kept about them goes a moment later: a page that is on its way out must not take it along.
   const seen = useRef<string[]>([]);
+  const seenOfClient = useRef<(() => void) | null>(null);
   function forget() {
+    seenOfClient.current?.();
+    seenOfClient.current = null;
     for (const id of seen.current.splice(0)) {
       keepAdded(id, null);
       addedGoing(id, false);
@@ -181,13 +184,21 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
     let at: File | null = null;
     let up: Awaited<ReturnType<typeof sendFileOnce>> | null = null;
     let added = 0;
+    // A file of a client is no part of a request, so home and the page of the client say it, as they do for Add conversation.
+    const line = !taskId && me?.profile.role === "agent" ? { id: crypto.randomUUID(), user: me.profile.id, kind: "files" as const, pid: projectId, client: "" } : null;
+    const over = line ? onItsWay(line.id) : null;
+    const keepLine = (path?: string) => {
+      if (line) keepNotSent({ ...line, left: chosen.slice(added).map((f, i) => ({ name: f.name, size: f.size, ...(path && !i ? { path } : {}) })), ...(path ? { asked: Date.now() } : {}) });
+    };
     try {
       for (const file of chosen) {
+        keepLine();
         at = file;
         up = null;
         const id = ids[added];
         up = await sendFileOnce(projectId, file);
         if (kept && !addedAgain(id)) keepAdded(id, { ...kept, name: file.name, mark: fileMark(file), path: up.path });
+        keepLine(up.path);
         await rpc("addFile", { id, project_id: projectId, task_id: taskId, kind, name: up.name, path: up.path, size: up.size, mime: up.mime }, { limitMs: SEND_MS });
         tried.current.delete(fileMark(file));
         if (kept) {
@@ -198,6 +209,8 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
         if (!taskId) takeOver({ id: "", user: me?.profile.id ?? "", kind: "files", pid: projectId, client: "", left: [{ name: file.name, size: file.size }] });
         added += 1;
       }
+      if (line) dropNotSent(line.id);
+      over?.();
       if (list.length > MOST) setFileError(`Up to ${MOST} at a time. Add the rest now.`);
       onAdded();
     } catch (err) {
@@ -206,11 +219,15 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
       const why = me?.profile.role === "agent" && status === 413 && at ? tooBigFor(firstName(me.assistant), at.name) : err instanceof Dropped ? "The upload did not finish. Check your connection and try again." : (err as Error).message;
       setFileError(why);
       if (root.current && !root.current.closest("[inert]")) {
-        if (kept) {
-          seen.current = ids.slice(added);
-          window.setTimeout(forget, 2000);
-        }
+        if (kept) seen.current = ids.slice(added);
+        if (line)
+          seenOfClient.current = () => {
+            dropNotSent(line.id);
+            over?.();
+          };
+        if (kept || line) window.setTimeout(forget, 2000);
       } else {
+        over?.();
         // The request was closed, or another page is there, so nobody reads it under the button.
         for (const id of ids) addedGoing(id, false);
         // One that was chosen again since and has arrived is not missing.

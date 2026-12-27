@@ -96,6 +96,17 @@ test("hu3-02: files of a client arrive one by one, a conversation as a whole", a
   assert.deepEqual(marksOf("u").map((m) => [m.id, m.left.length]), [["files", 2]]);
 });
 
+test("R39: of two photos added under Files the one that arrived leaves the line, and the page that goes away tells the other", async () => {
+  const line = mark({ id: "f", kind: "files", client: "" });
+  const over = onItsWay("f");
+  keepNotSent({ ...line, left: [{ name: "1.jpg", size: 1, path: "u/p/1" }, { name: "2.jpg", size: 2 }], asked: Date.now() });
+  // The first is there. AddFile says so with this.
+  takeOver(mark({ id: "", kind: "files", client: "", left: [{ name: "1.jpg", size: 1 }] }));
+  assert.deepEqual([marksOf("u")[0].left, await notArrived("u", server())], [[{ name: "2.jpg", size: 2 }], []]);
+  over();
+  assert.deepEqual(names(await notArrived("u", server("down"))), [["2.jpg"]]);
+});
+
 test("hu3-02: of two photos the first arrived and the second never left, which is certain at once", async () => {
   keepNotSent(mark({ kind: "files", left: [{ name: "b.jpg" }], asked: Date.now() }));
   assert.deepEqual(names(await notArrived("u", server("down"))), [["b.jpg"]]);
