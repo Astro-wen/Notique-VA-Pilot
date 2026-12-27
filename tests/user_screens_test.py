@@ -2054,6 +2054,32 @@ def one_client(browser, session):
 
     held.clear()
     page_of["contacts"] = []
+    # Back with something typed: the window closes without a word, and the words are in it when it opens again
+    opened()
+    phone = page.locator("[data-modal] [aria-label='Phone number']")
+    reload_warned = "() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; }"
+    page.click("button:text-is('Add contact')")
+    page.click("[data-modal] [role=radio]:text-is('Someone else')")
+    ray_name.fill("Dale Voss")
+    phone.fill("206 555 0144")
+    check("ra4-1: a reload with a contact typed is still asked about first", page.evaluate(reload_warned) is True)
+    page.go_back()
+    page.wait_for_selector("[data-modal]", state="detached")
+    check("ra4-1: Back does not say that typed words are lost, and stays on the client", "Leave without saving?" not in page.inner_text("body") and page.url.endswith(f"/agent?project={PID}"), page.url)
+    page.click("button:text-is('Add contact')")
+    check("ra4-1: the name and the number are there again", whose() == ["Someone else"] and (ray_name.input_value(), phone.input_value()) == ("Dale Voss", "206 555 0144"))
+    ray_name.fill("")
+    phone.fill("")
+    page.go_back()
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.click("[aria-label='Edit client']")
+    page.fill("[data-modal] label:has-text('Client name') input", "Dana Whitfeld")
+    page.go_back()
+    page.wait_for_selector("text=Leave without saving? What you typed here will be lost.")
+    check("ra4-1: a changed name of the client is not kept, so Back still asks", page.locator("[data-modal]").count() == 1)
+    page.click("[data-modal] button:text-is('Discard')")
+    page.wait_for_selector("[data-modal]", state="detached")
+
     opened()
     page.click("button:text-is('Add contact')")
     page.fill("[data-modal] [aria-label='Phone number']", "206 555 0184")

@@ -445,12 +445,13 @@ export function isTyping(target: EventTarget | null = typeof document === "undef
    page, and asks first where typed text would be thrown away. Only the top dialog answers. */
 const backGuards: { id: number; onBack: () => void; hasText: () => boolean }[] = [];
 
-/** True while the dialog still holds words the user typed. Sent or cleared text does not count. */
-function hasTypedText(root: HTMLElement | null): boolean {
+/** True while the dialog still holds words the user typed. Sent or cleared text does not count. closing: only the dialog goes, and the page stays. */
+function hasTypedText(root: HTMLElement | null, closing = false): boolean {
   if (!root) return false;
   return Array.from(root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")).some((el) => {
     // A field that keeps its words on the device says so. Nothing in it is lost.
-    if (el.dataset.kept !== undefined) return false;
+    // With "page" they are there again when the dialog opens again, and are lost with the page.
+    if (el.dataset.kept !== undefined && (closing || el.dataset.kept !== "page")) return false;
     if (el instanceof HTMLInputElement && !["text", "search", "email", "url", "tel", "number", ""].includes(el.type)) return false;
     return !el.disabled && !el.readOnly && el.value.trim() !== "";
   });
@@ -619,7 +620,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
   const openedAt = useRef(0);
   const [askDiscard, setAskDiscard] = useState(false);
   const [backed, setBacked] = useState(0);
-  const loses = () => !!about.current.losing || (dirty.current && hasTypedText(ref.current));
+  const loses = (byClosing = false) => !!about.current.losing || (dirty.current && hasTypedText(ref.current, byClosing));
   const guard = () => {
     if (guardId.current) return;
     const id = ++guardSeq;
@@ -628,7 +629,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       id,
       hasText: loses,
       onBack: () => {
-        if (!loses()) {
+        if (!loses(true)) {
           closeRef.current();
           setBacked((n) => n + 1);
           return;

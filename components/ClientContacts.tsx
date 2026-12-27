@@ -338,6 +338,8 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     return !failed;
   }
 
+  // Closing the window loses nothing typed about a contact, leaving the page does. While it is being sent, Back still asks.
+  const kept = closing || adding.email || adding.phone ? undefined : "page";
   /** One of this kind is saved already, so another one may follow. */
   const more = (kind: ContactKind) => answered.list.some((c) => c.kind === kind);
 
@@ -405,6 +407,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
             <div className="pt-3">
               <Field label="Name" error={lacks === "name" ? "Enter the name." : null}>
                 <Input
+                  data-kept={kept}
                   ref={personInput}
                   autoFocus
                   value={person}
@@ -469,6 +472,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
               ) : null}
               <div className="flex gap-2">
                 <Input
+                  data-kept={kept}
                   ref={valueInput[k.kind]}
                   className="min-w-0 flex-1"
                   aria-label={k.field}
