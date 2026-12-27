@@ -992,7 +992,10 @@ async function openItemsFor(event: any): Promise<OpenItem[]> {
   const ticked = before.length && stays.length ? await newestIn<Row>(before, stays.length, (part) => read(part).in("section", CHANGING).in("verdict", ["approved", "edited"]).in("id", stays)) : [];
   const free = (r: Row) => !replaced.has(r.id);
   const rows = [...open, ...changing.filter((r) => free(r) && !stays.includes(r.id)).slice(0, MOST_CHANGED), ...ticked.filter(free)];
-  return rows.filter((r) => !r.resolved_at || settles.includes(r.id)).map((r) => ({ id: r.id, section: r.section, statement: r.statement, event_title: titles[r.event_id] ?? "" }));
+  // What a conversation of a later day asks or promises is nothing earlier.
+  const zone = before.length < submitted.length ? (q(await db().from("profiles").select("timezone").eq("id", event.agent_id).maybeSingle()) as { timezone: string } | null)?.timezone ?? "America/Los_Angeles" : null;
+  const later = new Set(zone ? submitted.filter((e) => userDay(e.occurred_at, zone) > userDay(event.occurred_at, zone)).map((e) => e.id) : []);
+  return rows.filter((r) => settles.includes(r.id) || (!r.resolved_at && !later.has(r.event_id))).map((r) => ({ id: r.id, section: r.section, statement: r.statement, event_title: titles[r.event_id] ?? "" }));
 }
 
 async function fetchLines(eventId: string): Promise<any[]> {
@@ -1087,14 +1090,14 @@ async function runExtraction(eventId: string) {
   if (lines.length === 0) throw new PipelineError(NO_TEXT);
 
   // Earlier conversations count whether or not the VA has checked them yet, so a second upload does not repeat the first.
-  const earlier = (await everyRow((from, to) => db().from("events").select("id").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"]).neq("id", eventId).order("id").range(from, to))) as { id: string }[];
-  let prior: { id: string; section: string; statement: string; supersedes_id?: string | null }[] = [];
+  const earlier = (await everyRow((from, to) => db().from("events").select("id,occurred_at").eq("project_id", project.id).in("status", ["submitted", "ready", "in_review"]).neq("id", eventId).order("id").range(from, to))) as { id: string; occurred_at: string }[];
+  let prior: { id: string; event_id: string; section: string; statement: string; supersedes_id?: string | null }[] = [];
   let corrections: { now: string; before: string }[] = [];
   if (earlier.length) {
     prior = await newestIn<(typeof prior)[number] & { created_at: string }>(earlier.map((e) => e.id), 1000, (part) =>
       db()
         .from("facts")
-        .select("id,section,statement,supersedes_id,created_at")
+        .select("id,event_id,section,statement,supersedes_id,created_at")
         .eq("project_id", project.id)
         .in("event_id", part)
         // One that waits for the User's answer stands too, and a newer conversation can replace it.
@@ -1142,9 +1145,23 @@ async function runExtraction(eventId: string) {
   // What was said about each note, for a promise made anew that names no day.
   const told = lines.map((l) => ({ speaker: String(result.speakers?.[l.speaker] ?? l.speaker ?? ""), text: String(l.text) }));
   const heard = sorted.map((f): Heard => ({ ...heardAbout(told, f.lineIdx, agentRow?.name ?? null, project.client_name), condition: f.follow_up_condition }));
+  // What was said on a later day stands, however late this conversation is read. Two of one day keep the order in which they were added.
+  const zone = agentRow?.timezone ?? "America/Los_Angeles";
+  const said = userDay(event.occurred_at, zone);
+  const newer = new Set(earlier.filter((e) => userDay(e.occurred_at, zone) > said).map((e) => e.id));
+  const later = new Map(prior.filter((f) => newer.has(f.event_id)).map((f) => [f.id, f.section]));
+  result.settles = result.settles.filter((id) => !later.has(id));
   const apart = await tieAnew(event, project, agentRow?.name ?? null, sorted.map((f, i) => ({ f, heard: heard[i], speakers: f.lineIdx.map((n) => ({ speaker: lines[n].speaker })) })), prior, result.settles);
-  const said = userDay(event.occurred_at, agentRow?.timezone ?? "America/Los_Angeles");
   const settles = result.settles.filter((id) => !apart.has(id));
+  // Where the model ties a note to a later one, the tie is turned round: by position, the later note that replaces it.
+  const turned = new Map<number, string>();
+  sorted.forEach((f, position) => {
+    const section = later.get(f.supersedes_id ?? "");
+    if (!section) return;
+    // A later question or promise does not take the place of what was only said about it, nor the other way round.
+    if (section === f.section || ![section, f.section].some((s) => OPEN_SECTIONS.includes(s as Section))) turned.set(position, f.supersedes_id as string);
+    Object.assign(f, { supersedes_id: null, change_type: "new", changed_from: null });
+  });
   // The day of the photos or the closing is no day of the promise, also when the model took it for one.
   const promise = (f: ExtractedFact) => f.section === "next_steps" && isWork(f.tag);
   const own = (f: ExtractedFact) => !!f.follow_up_date && !((f.supersedes_id || promise(f)) && dayOfAnEvent(f.statement, f.follow_up_date));
@@ -1193,10 +1210,13 @@ async function runExtraction(eventId: string) {
     const { error } = await db().from("projects").update({ deal_type: result.deal }).eq("id", project.id).eq("deal_type", "other");
     if (error) logDetail("buyer or seller not saved", error);
   }
+  if (ready.length) for (const f of inserted) if (turned.has(f.position)) await putBefore(event, zone, f.id, turned.get(f.position) as string);
+  // The work of a note that a later one replaced is the work of the later one.
+  const untouched = inserted.filter((f) => !turned.has(f.position));
   // A promise made anew keeps the ticket it already has. Only then is it known which notes still need one.
-  const followed = ready.length ? await followPromises(event, inserted.map((f) => ({ ...f, heard: heard[f.position] })), settles, [agentRow?.name ?? "", project.client_name]) : [];
+  const followed = ready.length ? await followPromises(event, untouched.map((f) => ({ ...f, heard: heard[f.position] })), settles, [agentRow?.name ?? "", project.client_name]) : [];
   // Action items open only once the notes are in place, so a ticket never points at a conversation that is not there.
-  const unfollowed = inserted.filter((f) => !followed.some((x) => x.to === f.id)).sort((a, b) => a.position - b.position);
+  const unfollowed = untouched.filter((f) => !followed.some((x) => x.to === f.id)).sort((a, b) => a.position - b.position);
   const work = ready.length ? await openActionItems(event, unfollowed, agentRow?.name ?? null, await doneBefore(event.project_id, unfollowed, said, [agentRow?.name ?? "", project.client_name])) : { opened: 0, suggested: 0 };
   // Work already open on something this conversation changes gets a note at once, before anyone spends time on it.
   const overtaken = (Array.from(new Set([...result.facts.map((f) => f.supersedes_id).filter(Boolean), ...settles])) as string[]).filter((id) => !followed.some((x) => x.from === id));
@@ -1207,6 +1227,41 @@ async function runExtraction(eventId: string) {
     for (const t of [...open, ...loose]) await systemMessage(t.id, doubtLine(event.title));
   }
   await audit(null, "event.extract", "event", eventId, { model: lastModelUsed, facts: rows.length, tickets_opened: work.opened, suggested: work.suggested });
+}
+
+/**
+ * Puts a note of a conversation that was read late before the later one it speaks of: between that one and what that one
+ * had replaced. A later note that counts already closes it at once, as its submit would have done.
+ */
+async function putBefore(event: { occurred_at: string }, zone: string, id: string, later: string): Promise<void> {
+  type Link = { id: string; event_id: string; supersedes_id: string | null; events: { occurred_at: string } };
+  const read = async (note: string) => q(await db().from("facts").select("id,event_id,supersedes_id,events!inner(occurred_at)").eq("id", note).maybeSingle()) as unknown as Link | null;
+  const put = async () => {
+    let at = await read(later);
+    if (!at) return;
+    for (const seen = new Set([at.id]); at.supersedes_id && !seen.has(at.supersedes_id); seen.add(at.id)) {
+      const before = await read(at.supersedes_id);
+      if (!before || userDay(before.events.occurred_at, zone) <= userDay(event.occurred_at, zone)) break;
+      at = before;
+    }
+    const { id: over, supersedes_id: was } = at;
+    if (over === id) return;
+    if (was !== id) {
+      wrote(await db().from("facts").update({ supersedes_id: was }).eq("id", id).select("id"));
+      await whileOpen([at.event_id], async () => {
+        const write = db().from("facts").update({ supersedes_id: id }).eq("id", over);
+        const done = wrote(await (was ? write.eq("supersedes_id", was) : write.is("supersedes_id", null)).select("id")) as { id: string }[];
+        // Another conversation that is read at the same moment took this place.
+        if (done.length === 0) throw new Error("the later note was changed meanwhile");
+      });
+    }
+    const [by] = await newerAccepted([{ id }]);
+    if (!by) return;
+    wrote(await db().from("facts").update({ resolved_at: new Date().toISOString() }).eq("id", id).select("id"));
+    await audit(null, CLOSES, "fact", by.id, { resolved: [id] });
+  };
+  // The conversation is read by now, and its tickets still have to open.
+  await put().catch(put).catch((err) => logDetail("an older note was not put before the later one", err));
 }
 
 /**
@@ -3778,8 +3833,8 @@ async function buildProject(project: Project, forAgent: boolean, withUnverified 
     const unseen = new Map(uncheckedRows.filter((r) => !r.resolved_at && guessed(r)).map((r) => [r.id as string, r]));
     const before = (r: any): string[] => { const ids: string[] = []; for (let id = r.supersedes_id; id && !ids.includes(id); id = unseen.get(id)?.supersedes_id) ids.push(id); return ids; };
     const waits = new Set([...unseen.values()].flatMap((r) => before(r).map((id) => `${r.event_id} ${id}`)));
-    // A new note that updates an older one takes its place, so the user never reads two versions side by side.
-    const replaced = new Set<string>([...drafts.map((f) => f.supersedes_id as string).filter(Boolean), ...rawEvents.filter((e) => e.status === "ready" || e.status === "in_review").flatMap((e) => ((Array.isArray(e.settles) ? e.settles : []) as string[]).filter((id) => !waits.has(`${e.id} ${id}`)))]);
+    // A new note that updates an older one takes its place, so the user never reads two versions side by side. One that was thrown out stands between no two.
+    const replaced = new Set<string>([...(await earlierNotes(drafts.map((f) => ({ supersedes_id: f.supersedes_id ?? null })))), ...rawEvents.filter((e) => e.status === "ready" || e.status === "in_review").flatMap((e) => ((Array.isArray(e.settles) ? e.settles : []) as string[]).filter((id) => !waits.has(`${e.id} ${id}`)))]);
     // Once it is answered itself, nothing waits for it any more.
     for (const r of unseen.values()) if (replaced.has(r.id)) for (const id of before(r)) replaced.add(id);
     facts = [...drafts.filter((f) => !replaced.has(f.id)).sort((a, b) => (b.event_occurred_at ?? "").localeCompare(a.event_occurred_at ?? "")), ...facts.filter((f) => !replaced.has(f.id))];

@@ -143,9 +143,9 @@ const as = (profile: Profile) => (name: string, args: Row) => handlers[name]({ p
 const [user, va] = [as(USER), as(VA)];
 
 /** Adds a conversation and waits until it has been read. facts and settles are what the model makes of it. */
-async function add(who: typeof user, title: string, source: string, facts: Row[], settles: string[] = [], text = "Diane: some words that are long enough to be read"): Promise<string> {
+async function add(who: typeof user, title: string, source: string, facts: Row[], settles: string[] = [], text = "Diane: some words that are long enough to be read", at = "2026-12-23T20:00:00-07:00"): Promise<string> {
   answer = { summary: "A summary.", settles, speakers: {}, facts: facts.map((f) => ({ lines: [1], confidence: 0.9, change_type: "new", ...f })) };
-  const { id } = await who("createEvent", { project_id: PROJECT, title, source, event_type: source, text, occurred_at: "2026-12-23T20:00:00-07:00" });
+  const { id } = await who("createEvent", { project_id: PROJECT, title, source, event_type: source, text, occurred_at: at });
   for (let i = 0; i < 200 && ["processing", "extracting"].includes(tables.events.find((e) => e.id === id)?.status); i += 1) await new Promise((r) => setTimeout(r, 5));
   // The tickets open just after the conversation is ready. The last thing a read writes is its line in the log.
   for (let i = 0; i < 200 && !tables.audit_log.some((a) => a.action === "event.extract" && a.object_id === id); i += 1) await new Promise((r) => setTimeout(r, 5));
@@ -1370,6 +1370,107 @@ test("move: a promise a later conversation made anew stays there with its ticket
   eventOf(second).status = "ready";
   tables.events.at(-1)!.status = "submitted";
   await assert.rejects(user("moveEvent", { event_id: second, project_id: GIL }), { message: '"Ray called" changed a note from this conversation. Ask Patrick to move it.' });
+});
+
+const TALK = "Connie: some words that are long enough to be read";
+const [DEC10, DEC21, DEC23, DEC26] = ["10", "21", "23", "26"].map((d) => `2026-12-${d}T11:00:00-07:00`);
+const budget = (amount: string, old?: Row, was?: string): Row => ({ section: "budget", tag: "Budget", statement: `Connie's budget is ${amount}.`, ...(old ? { supersedes_id: old.id, change_type: "changed", changed_from: was ?? null } : {}) });
+const readsNow = async (who = user) => (await who("getProject", { project_id: PROJECT })).facts.map((f: Row) => f.statement);
+
+for (const order of ["the newer is submitted first", "the older is submitted first", "the newer was submitted before the older came", "nothing is submitted"]) {
+  test(`hm3-1: what was said later stands when an older conversation is read after it, ${order}`, async () => {
+    const newer = await add(user, "Saturday", "text_upload", [budget("$550,000")], [], TALK, DEC26);
+    const b = factOf(newer);
+    if (order.startsWith("the newer was")) await submit(newer);
+    const older = await add(user, "Monday", "text_upload", [budget("$500,000", b, "$550,000")], [b.id], TALK, DEC21);
+    const a = factOf(older);
+    assert.deepEqual([a.supersedes_id, a.change_type, a.changed_from, b.supersedes_id], [null, "new", null, a.id]);
+    assert.deepEqual(tables.events.find((e) => e.id === older)?.settles ?? [], []);
+    assert.deepEqual([await readsNow(), await readsNow(va)], [["Connie's budget is $550,000."], order.startsWith("the newer was") ? ["Connie's budget is $550,000."] : []]);
+    if (order.startsWith("nothing")) return;
+    if (order.startsWith("the older")) await submit(older);
+    if (!order.startsWith("the newer was")) await submit(newer);
+    assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
+    if (!order.startsWith("the older")) await submit(older);
+    assert.deepEqual([await readsNow(), await readsNow(va)], [["Connie's budget is $550,000."], ["Connie's budget is $550,000."]]);
+    assert.equal(tables.events.find((e) => e.id === newer)?.status, "submitted");
+    // The one that says the newer amount is opened again, and then gone: the older one stands.
+    await va("reopenEvent", { event_id: newer });
+    assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
+    await va("deleteEvent", { event_id: newer });
+    assert.deepEqual(await readsNow(), ["Connie's budget is $500,000."]);
+  });
+}
+
+test("hm3-1: an older conversation takes its place between the two it lies between, whoever falls", async () => {
+  const first = await add(user, "First", "text_upload", [budget("$480,000")], [], TALK, DEC10);
+  await submit(first);
+  const last = await add(user, "Last", "text_upload", [budget("$550,000", factOf(first), "$480,000")], [], TALK, DEC26);
+  const two = await add(user, "Two of one day", "text_upload", [budget("$500,000", factOf(last), "$550,000"), { ...budget("$510,000", factOf(last), "$550,000"), statement: "Connie's budget is $510,000 at the most." }], [], TALK, DEC21);
+  const between = await add(user, "Between", "text_upload", [budget("$530,000", factOf(last), "$550,000")], [], TALK, DEC23);
+  const chain: string[] = [];
+  for (let id = factOf(last).id; id; id = tables.facts.find((f) => f.id === id)?.supersedes_id) chain.push(tables.facts.find((f) => f.id === id)?.statement);
+  assert.deepEqual(chain.map((x) => /\d+/.exec(x)?.[0]), ["550", "530", "510", "500", "480"]);
+  assert.equal(factOf(last).changed_from, "$480,000");
+  assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
+  // The VA throws the ones between out: what they replaced does not come back beside the newest.
+  for (const f of [factOf(two), factOf(two, 1), factOf(between)]) await va("setVerdict", { fact_id: f.id, verdict: "declined" });
+  assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
+  for (const e of [two, between]) await va("submitEvent", { event_id: e, checks: CHECKS });
+  await submit(last);
+  assert.deepEqual([await readsNow(), !!factOf(first).resolved_at], [["Connie's budget is $550,000."], true]);
+});
+
+test("hm3-1: a conversation of a later day, and one of the same day that is added later, replace as before", async () => {
+  for (const [one, two] of [[DEC21, DEC26], [DEC26, "2026-12-26T07:00:00-07:00"]]) {
+    Object.assign(tables, { events: [], facts: [], audit_log: [], transcript_lines: [] });
+    const first = await add(user, "First", "text_upload", [budget("$500,000")], [], TALK, one);
+    const second = await add(user, "Second", "text_upload", [budget("$550,000", factOf(first), "$500,000")], [], TALK, two);
+    assert.deepEqual([factOf(second).supersedes_id, factOf(second).changed_from, factOf(first).supersedes_id], [factOf(first).id, "$500,000", null]);
+    assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
+  }
+});
+
+test("hm3-1: an older conversation settles no later question, and the VA is not asked whether it does", async () => {
+  const newer = await add(user, "Saturday", "text_upload", [{ section: "questions", statement: "What can Connie spend at the most?" }], [], TALK, DEC26);
+  const asks = factOf(newer);
+  await submit(newer);
+  const older = await add(user, "Monday", "text_upload", [budget("$500,000", asks, null as unknown as string)], [asks.id], TALK, DEC21);
+  // The question stands, and so does what was said before it.
+  assert.deepEqual([factOf(older).supersedes_id, asks.supersedes_id], [null, null]);
+  const seen = await va("getEvent", { event_id: older });
+  assert.deepEqual([seen.event.settles, seen.openItems], [[], []]);
+  await submit(older);
+  assert.equal(asks.resolved_at, null);
+  assert.deepEqual((await readsNow()).sort(), ["Connie's budget is $500,000.", "What can Connie spend at the most?"].sort());
+});
+
+test("hm3-1: a promise that a later conversation made anew opens no second ticket when the older one is read", async () => {
+  const newer = await add(user, "Saturday", "text_upload", [{ ...COMPS, statement: "Diane will send Connie the sales by Thursday, December 31.", follow_up_date: "2026-12-31", suggested_task: SALES }], [], TALK, DEC26);
+  const [ticket] = tables.tasks;
+  const was = { ...ticket };
+  const older = await add(user, "Monday", "text_upload", [{ ...COMPS, statement: "Diane will send Connie the sales by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: SALES, supersedes_id: factOf(newer).id, change_type: "changed" }], [factOf(newer).id], TALK, DEC21);
+  assert.equal(factOf(newer).supersedes_id, factOf(older).id);
+  assert.deepEqual([tables.tasks.length, tables.tasks[0]], [1, was]);
+  assert.equal(threadOf(ticket).length, 1);
+  await submit(older);
+  await submit(newer);
+  assert.deepEqual([tables.tasks.length, ticket.status, ticket.origin_fact_id], [1, "received", factOf(newer).id]);
+});
+
+test("hm3-1: moved to a client whose newer conversation says otherwise, the older one stays behind it", async () => {
+  const other = randomUUID();
+  tables.projects.push({ ...tables.projects[0], id: other, client_name: "Dana Whitfield" });
+  const newer = await add(user, "Saturday", "text_upload", [budget("$550,000")], [], TALK, DEC26);
+  const older = await add(user, "Monday", "text_upload", [budget("$500,000")], [], TALK, DEC21);
+  tables.projects.reverse();
+  await user("moveEvent", { event_id: older, project_id: other });
+  await new Promise((r) => setTimeout(r, 100));
+  answer = { summary: "A summary.", settles: [], speakers: {}, facts: [{ lines: [1], confidence: 0.9, ...budget("$500,000", factOf(newer), "$550,000") }] };
+  await user("moveEvent", { event_id: older, project_id: PROJECT });
+  for (let i = 0; i < 200 && factOf(newer).supersedes_id !== factOf(older)?.id; i += 1) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(factOf(newer).supersedes_id, factOf(older).id);
+  assert.deepEqual(await readsNow(), ["Connie's budget is $550,000."]);
 });
 
 test("move: a doubt it had raised is over, and one that is read or held by the VA waits", async () => {
