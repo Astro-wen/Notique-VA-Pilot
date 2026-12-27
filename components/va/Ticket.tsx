@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
-import { rpc, uploadFile } from "@/lib/client/api";
+import { SEND_MS, rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr, withoutHour } from "@/lib/client/format";
 import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { REASON_MAX } from "@/lib/cancelled";
@@ -9,6 +9,7 @@ import { SEVERAL } from "@/lib/several";
 import { lastWord } from "@/lib/lastWord";
 import { NONE, NO_CLIENT } from "@/lib/ownCard";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
+import { sameTry, type Try } from "@/lib/client/tries";
 import { TASK_CATEGORIES, type FileRow, type Task, type TaskDetail, type TaskMessage } from "@/lib/types";
 import { AddFile, FileItem, fileTitle } from "../FileList";
 import { Amounts } from "../Amounts";
@@ -38,13 +39,15 @@ interface KeptRequest {
   category: string;
   via: string;
   day: string;
+  /** The last try to create it, so that the same words sent again are the same ticket. */
+  tried?: Try | null;
 }
 const requestKey = (scope: string) => `notique.request.${scope}`;
 function readRequest(scope: string): KeptRequest | null {
   try {
     const kept = JSON.parse(window.sessionStorage.getItem(requestKey(scope)) ?? "null") as Partial<KeptRequest> | null;
-    const of = (key: keyof KeptRequest) => (typeof kept?.[key] === "string" ? (kept[key] as string) : "");
-    return kept ? { pid: of("pid"), title: of("title"), description: of("description"), category: of("category") || "Research", via: of("via"), day: of("day") } : null;
+    const of = (key: Exclude<keyof KeptRequest, "tried">) => (typeof kept?.[key] === "string" ? (kept[key] as string) : "");
+    return kept ? { pid: of("pid"), title: of("title"), description: of("description"), category: of("category") || "Research", via: of("via"), day: of("day"), tried: kept.tried } : null;
   } catch {
     return null;
   }
@@ -76,6 +79,7 @@ export function NewTicketDialog({ open, suggest = false, onClose, projectId, age
   const [checked, setChecked] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const proofRef = useRef<HTMLInputElement>(null);
+  const tried = useRef<Try | null>(null);
   const scope = `${agentId}.${projectId}${suggest ? ".suggest" : ""}`;
   useEffect(() => {
     if (!open) return;
@@ -89,6 +93,7 @@ export function NewTicketDialog({ open, suggest = false, onClose, projectId, age
     setVia(kept?.via ?? "");
     setDay(kept?.day ?? "");
     setRestored(!!kept);
+    tried.current = kept?.tried ?? null;
     setChecked(false);
     setFailed(null);
   }, [open, projectId, scope]);
@@ -124,7 +129,10 @@ export function NewTicketDialog({ open, suggest = false, onClose, projectId, age
     setBusy(true);
     setFailed(null);
     try {
-      const task = await rpc<Task>("createTask", { project_id: pid, agent_id: agentId, title, description, category, ...(suggest ? { suggest } : { requested_via: via, needed_by: day || null }) });
+      const ask = { project_id: pid, agent_id: agentId, title, description, category, ...(suggest ? { suggest } : { requested_via: via, needed_by: day || null }) };
+      tried.current = sameTry(tried.current, ask);
+      keepRequest(scope, { pid, title, description, category, via, day, tried: tried.current });
+      const task = await rpc<Task>("createTask", { id: tried.current.id, ...ask }, { limitMs: SEND_MS });
       keepRequest(scope, null);
       let lost = 0;
       for (const file of proof) {
