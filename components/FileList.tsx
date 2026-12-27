@@ -1,10 +1,13 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, FileText, Link2, Share, Trash2, Upload } from "lucide-react";
-import { ApiError, openFile, rpc, uploadFile } from "@/lib/client/api";
+import { ApiError, SEND_MS, openFile, rpc } from "@/lib/client/api";
+import { addedGoing, addedHere, didNotGo, keepAdded } from "@/lib/client/filesLeft";
 import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
+import { useKeepOpen } from "@/lib/client/keepOpen";
 import { fileMark } from "@/lib/client/requestFiles";
+import { Dropped, sendFileOnce } from "@/lib/client/upload";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
@@ -132,6 +135,8 @@ const MOST = 10;
 /** Upload a file or attach a link. */
 export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, title, quiet }: { projectId: string; taskId?: string; kind: "project" | "attachment" | "deliverable"; onAdded: () => void; allowLink?: boolean; label?: string; /** The heading the buttons stand beside. A message then gets a line of its own under both. */ title?: React.ReactNode; /** A line of text to press, for an action few need. */ quiet?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const toast = useToast();
   const { me } = useSession();
   const [busy, setBusy] = useState<"file" | "link" | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -148,18 +153,46 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
     return id;
   };
 
+  useKeepOpen(busy === "file");
+  // Files that did not go, while that stands under the button. What was kept about them goes a moment later: a page that is on its way out must not take it along.
+  const seen = useRef<string[]>([]);
+  function forget() {
+    for (const id of seen.current.splice(0)) {
+      keepAdded(id, null);
+      addedGoing(id, false);
+    }
+  }
+
   async function upload(list: FileList | null) {
     if (!list || list.length === 0) return;
+    forget();
     setFileError(null);
     setBusy("file");
+    const chosen = Array.from(list).slice(0, MOST);
+    // What the User adds to a request is kept on the device until it is there. The page can go away meanwhile.
+    const kept = taskId && me?.profile.role === "agent" ? { user: me.profile.id, task: taskId } : null;
+    const ids = chosen.map((f) => idOf(fileMark(f)));
+    if (kept)
+      chosen.forEach((f, i) => {
+        keepAdded(ids[i], { ...kept, name: f.name });
+        addedGoing(ids[i], true);
+      });
     let at: File | null = null;
+    let up: Awaited<ReturnType<typeof sendFileOnce>> | null = null;
     let added = 0;
     try {
-      for (const file of Array.from(list).slice(0, MOST)) {
+      for (const file of chosen) {
         at = file;
-        const up = await uploadFile(projectId, file);
-        await rpc("addFile", { id: idOf(fileMark(file)), project_id: projectId, task_id: taskId, kind, name: up.name, path: up.path, size: up.size, mime: up.mime });
+        up = null;
+        const id = ids[added];
+        up = await sendFileOnce(projectId, file);
+        if (kept) keepAdded(id, { ...kept, name: file.name, path: up.path });
+        await rpc("addFile", { id, project_id: projectId, task_id: taskId, kind, name: up.name, path: up.path, size: up.size, mime: up.mime }, { limitMs: SEND_MS });
         tried.current.delete(fileMark(file));
+        if (kept) {
+          addedGoing(id, false);
+          addedHere(kept.user, kept.task, id, file.name);
+        }
         added += 1;
       }
       if (list.length > MOST) setFileError(`Up to ${MOST} at a time. Add the rest now.`);
@@ -167,7 +200,23 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
     } catch (err) {
       const status = (err as { status?: number }).status;
       // The user reads who can help, not how to convert a recording.
-      setFileError(me?.profile.role === "agent" && status === 413 && at ? tooBigFor(firstName(me.assistant), at.name) : (err as Error).message);
+      const why = me?.profile.role === "agent" && status === 413 && at ? tooBigFor(firstName(me.assistant), at.name) : err instanceof Dropped ? "The upload did not finish. Check your connection and try again." : (err as Error).message;
+      setFileError(why);
+      if (root.current && !root.current.closest("[inert]")) {
+        if (kept) {
+          seen.current = ids.slice(added);
+          window.setTimeout(forget, 2000);
+        }
+      } else {
+        // The request was closed, or another page is there, so nobody reads it under the button.
+        for (const id of ids) addedGoing(id, false);
+        const names = chosen.slice(added).map((f) => f.name);
+        // Uploaded, and only the answer that it is there was lost.
+        const maybe = up && status === 0 ? `Check that "${names.shift()}" arrived.` : "";
+        toast(status === 413 ? why : [maybe, names.length ? didNotGo(names) : ""].filter(Boolean).join(" "), { tone: "error" });
+        onAdded();
+        return;
+      }
       // The ones before it went in, and with a lost answer maybe this one too.
       if (added || status === 409 || status === 0) onAdded();
     } finally {
@@ -227,7 +276,7 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
   );
 
   return (
-    <div>
+    <div ref={root}>
       <input ref={ref} type="file" hidden multiple onChange={(e) => upload(e.target.files)} />
       {title ? (
         <div className="flex items-center justify-between gap-3">

@@ -49,10 +49,63 @@ export function keepFilesLeft(user: string, task: string, files: FilesLeft | nul
   }
 }
 
+/** A file the User adds to a request that is there already, until it has arrived. Each is kept under the id its row will have. */
+export interface Added {
+  user: string;
+  task: string;
+  name: string;
+  /** It is uploaded, and only the answer that it stands on the request is missing. */
+  path?: string;
+  /** The request was opened since, and said so. */
+  told?: boolean;
+}
+const ADDED_KEY = "notique.request.added";
+function allAdded(): Record<string, Added & { at: number }> {
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(ADDED_KEY) ?? "{}") as Record<string, Added & { at: number }>;
+    return Object.fromEntries(Object.entries(kept ?? {}).filter(([, x]) => typeof x?.name === "string" && Date.now() - x.at < KEEP_MS));
+  } catch {
+    return {};
+  }
+}
+function storeAdded(all: Record<string, Added & { at: number }>) {
+  try {
+    if (Object.keys(all).length) window.localStorage.setItem(ADDED_KEY, JSON.stringify(all));
+    else window.localStorage.removeItem(ADDED_KEY);
+  } catch {
+    /* Storage can be full or switched off. Then only a message says it. */
+  }
+}
+export function keepAdded(id: string, file: Added | null) {
+  const all = allAdded();
+  delete all[id];
+  if (file) all[id] = { ...file, at: Date.now() };
+  storeAdded(all);
+}
+export function addedGoing(id: string, on: boolean) {
+  if (on) going.add(id);
+  else going.delete(id);
+}
+/** Those that are not on their way and are not known to have arrived. */
+export const addedLeft = (user: string, task: string): (Added & { id: string })[] =>
+  Object.entries(allAdded())
+    .filter(([id, a]) => a.user === user && a.task === task && !going.has(id))
+    .map(([id, a]) => ({ ...a, id }));
+
+/** One arrived. It takes the place of one of that name, or else of those the User has read about. */
+export function addedHere(user: string, task: string, id: string, name: string) {
+  const all = allAdded();
+  delete all[id];
+  const others = addedLeft(user, task).filter((a) => a.id !== id);
+  const same = others.find((a) => a.name === name);
+  for (const a of same ? [same] : others.filter((x) => x.told)) delete all[a.id];
+  storeAdded(all);
+}
+
 /** What the row of a request says until the User opens it. Of one that was uploaded already only the request itself knows. */
 export function untold(user: string, task: string): string[] {
   const kept = readFilesLeft(user, task);
-  return kept && !kept.told ? kept.left.filter((l) => !l.path).map((l) => l.name) : [];
+  return [...(kept && !kept.told ? kept.left : []), ...addedLeft(user, task).filter((a) => !a.told)].filter((l) => !l.path).map((l) => l.name);
 }
 
 /** Which of them are still missing, held against what stands on the request. Whatever the User added since takes the place of one. */

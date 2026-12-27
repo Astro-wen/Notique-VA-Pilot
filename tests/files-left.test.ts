@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
-import { didNotGo, filesGoing, keepFilesLeft, readFilesLeft, stillLeft, untold } from "@/lib/client/filesLeft";
+import { addedGoing, addedHere, addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft, untold } from "@/lib/client/filesLeft";
 import { addToRequest, filesLeft, type FilesSent } from "@/lib/client/requestFiles";
 import { Dropped, sendFileOnce, type Uploaded } from "@/lib/client/upload";
 
@@ -104,4 +104,50 @@ test("hu2-04: an upload of which nothing moves is given up, a slow one is not, a
   stop.abort();
   await assert.rejects(going, { name: "AbortError" });
   await assert.rejects(sendFileOnce("p", file("a.jpg"), stop.signal, { sendFile: never, stallMs: 5000 }), { name: "AbortError" });
+});
+
+test("hu3-01: a file added to an open request is known until it has arrived, beside what was left of the request itself", () => {
+  const added = (name: string) => ({ user: "u", task: "t", name });
+  const names = () => addedLeft("u", "t").map((a) => a.name);
+  keepFilesLeft("u", "t", { left: [{ name: "old.jpg" }], here: [] });
+  addedGoing("1", true);
+  keepAdded("1", added("a.jpg"));
+  // On its way nothing is missing, and after a reload it is.
+  assert.deepEqual([names(), untold("u", "t")], [[], ["old.jpg"]]);
+  addedGoing("1", false);
+  assert.deepEqual([names(), untold("u", "t")], [["a.jpg"], ["old.jpg", "a.jpg"]]);
+  assert.deepEqual([untold("v", "t"), untold("u", "other")], [[], []]);
+  // Uploaded, with the answer lost: only the request itself can say.
+  keepAdded("1", { ...added("a.jpg"), path: "x/a" });
+  assert.deepEqual([names(), untold("u", "t")], [["a.jpg"], ["old.jpg"]]);
+  // The request said so, so its row is quiet.
+  keepAdded("1", { ...added("a.jpg"), told: true });
+  assert.deepEqual([names(), untold("u", "t")], [["a.jpg"], ["old.jpg"]]);
+  assert.deepEqual(readFilesLeft("u", "t")?.left, [{ name: "old.jpg" }]);
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 15 * 24 * 3600 * 1000 });
+  assert.deepEqual(names(), []);
+  mock.timers.reset();
+  kept.set("notique.request.added", "{");
+  assert.deepEqual(names(), []);
+});
+
+test("hu3-01: what arrives takes the place of what did not, and of nothing the User has not read about", () => {
+  const added = (name: string, told = false) => ({ user: "u", task: "t", name, told });
+  const names = () => addedLeft("u", "t").map((a) => a.name);
+  keepAdded("1", added("a.jpg", true));
+  keepAdded("2", added("b.jpg", true));
+  keepAdded("9", { user: "u", task: "other", name: "a.jpg", told: true });
+  // Chosen again after a reload it has another id.
+  addedHere("u", "t", "3", "a.jpg");
+  assert.deepEqual(names(), ["b.jpg"]);
+  // Under another name.
+  keepAdded("4", added("c.jpg"));
+  addedHere("u", "t", "5", "IMG_4.jpg");
+  assert.deepEqual(names(), ["c.jpg"]);
+  // One still on its way is not touched by the one before it.
+  addedGoing("6", true);
+  keepAdded("6", added("d.jpg", true));
+  addedHere("u", "t", "4", "c.jpg");
+  addedGoing("6", false);
+  assert.deepEqual([names(), addedLeft("u", "other").length], [["d.jpg"], 1]);
 });

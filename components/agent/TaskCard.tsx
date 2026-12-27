@@ -8,7 +8,7 @@ import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
 import { DETAILS_MAX, readRequestDraft, splitRequest, withRest, writeRequestDraft } from "@/lib/client/requestDraft";
 import { addToRequest, fileMark, filesLeft, notThrough, type FilesSent } from "@/lib/client/requestFiles";
-import { didNotGo, filesGoing, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
+import { addedLeft, didNotGo, filesGoing, keepAdded, keepFilesLeft, readFilesLeft, stillLeft } from "@/lib/client/filesLeft";
 import { useKeepOpen } from "@/lib/client/keepOpen";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { firstName, sendTo, sentTo } from "@/lib/client/who";
@@ -612,10 +612,16 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
   const canAttach = !preview && !!task && !CLOSED.includes(task.status);
   // A photo that was to go with it and never arrived. The page went away, or the form was closed.
   const kept = !preview && data && OPEN_WORK.includes(data.task.status) ? readFilesLeft(reader, data.task.id) : null;
-  const left = kept ? stillLeft(kept, attachments) : [];
+  // And one that was added here since.
+  const added = canAttach && data ? addedLeft(reader, data.task.id) : [];
+  const hasCome = (a: (typeof added)[number]) => attachments.some((f) => f.id === a.id || (!!a.path && f.path === a.path));
+  const left = [...(kept ? stillLeft(kept, attachments) : []), ...added.filter((a) => !hasCome(a)).map((a) => a.name)];
   useEffect(() => {
-    if (kept && data && (!left.length || !kept.told)) {
-      keepFilesLeft(reader, data.task.id, left.length ? { ...kept, told: true } : null);
+    const news = added.filter((a) => !a.told || hasCome(a));
+    for (const a of news) keepAdded(a.id, hasCome(a) ? null : { user: a.user, task: a.task, name: a.name, path: a.path, told: true });
+    if (news.length) onChanged();
+    if (kept && data && (!stillLeft(kept, attachments).length || !kept.told)) {
+      keepFilesLeft(reader, data.task.id, stillLeft(kept, attachments).length ? { ...kept, told: true } : null);
       onChanged();
     }
     // Once for each time this was loaded.
