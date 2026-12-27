@@ -5885,10 +5885,13 @@ export const handlers: Record<string, Handler> = {
   async deliverTask(ctx, args): Promise<Task> {
     const p = staff(ctx);
     const task = await loadTask(p, args.task_id);
+    const deliverables = () => db().from("files").select("status").eq("task_id", task.id).eq("kind", "deliverable");
+    const files = CLOSED.includes(task.status) && task.status !== "delivered" ? [] : (q(await deliverables()) as { status: string }[]);
+    // Closed by a try that broke off before its files were published: this one finishes it.
+    const cut = task.status === "delivered" && files.some((f) => f.status === "draft");
     // Pressed again after a lost answer, or by a second VA: the screen closes the dialog on a 409 and shows the ticket as it is.
-    if (CLOSED.includes(task.status)) throw new RpcError(alreadyClosed(p, task), 409);
-    if (!OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is not open, so it cannot be delivered.", 409);
-    const files = q(await db().from("files").select("status").eq("task_id", task.id).eq("kind", "deliverable")) as { status: string }[];
+    if (CLOSED.includes(task.status) && !cut) throw new RpcError(alreadyClosed(p, task), 409);
+    if (!cut && !OPEN_WORK.includes(task.status)) throw new RpcError("This ticket is not open, so it cannot be delivered.", 409);
     // Notes about several clients are done once each part is with its client.
     const several = task.requested_via === SEVERAL;
     // What is about no client can need only an answer. Once a VA wrote one, that is the work.
@@ -5905,14 +5908,31 @@ export const handlers: Record<string, Handler> = {
     if (closed.length === 0) throw new RpcError(JUST_CHANGED, 409);
     const row = closed[0];
     await logTime(p, task, row.logged_ms);
-    const sent = wrote(await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").eq("status", "draft").select("id")) as any[];
-    if (sent.length === 0 && !without) {
-      // The last deliverable was removed while this was running. Put the ticket back.
-      await db().from("tasks").update({ status: task.status, delivered_at: null }).eq("id", task.id).eq("status", "delivered");
-      throw new RpcError("The last file was removed. Add one and deliver again.", 409);
+    const out = (list: { status: string }[] | null) => (list ?? []).filter((f) => f.status === "delivered").length;
+    const published = await db().from("files").update({ status: "delivered" }).eq("task_id", task.id).eq("kind", "deliverable").eq("status", "draft").select("id");
+    let sent = published.data?.length ?? 0;
+    if (published.error || (sent === 0 && !without)) {
+      const now = await deliverables();
+      const drafts = !!now.data?.some((f) => f.status === "draft");
+      // Nothing went out, so the ticket is open as before. When that cannot be known it stays, and the next press finishes it.
+      const back = () => db().from("tasks").update({ status: task.status, delivered_at: null, agent_feedback: task.agent_feedback }).eq("id", task.id).eq("status", "delivered");
+      if (published.error && (now.error || drafts)) {
+        if (!cut && drafts) await back();
+        wrote(published);
+      }
+      const more = out(now.data) - out(files);
+      if (published.error) sent = more;
+      // Another VA finished it in this moment, and that try says so in the thread and tells the User.
+      else if (more > 0) return (await decorateTasks([row]))[0];
+      if (sent <= 0 && !without) {
+        if (cut) throw new RpcError(alreadyClosed(p, task), 409);
+        // The last deliverable was removed while this was running. Put the ticket back.
+        await back();
+        throw new RpcError("The last file was removed. Add one and deliver again.", 409);
+      }
     }
-    await systemMessage(task.id, several ? partsPut(p.name.split(" ")[0]) : answered && sent.length === 0 ? finishedLine(p.name.split(" ")[0]) : `${p.name} delivered ${sent.length === 1 ? "the work" : `${sent.length} items`}.`);
-    await audit(p, "task.deliver", "task", task.id, { files: sent.length, ...(await readTo(task.id, args)) });
+    await systemMessage(task.id, several ? partsPut(p.name.split(" ")[0]) : answered && sent === 0 ? finishedLine(p.name.split(" ")[0]) : `${p.name} delivered ${sent === 1 ? "the work" : `${sent} items`}.`);
+    await audit(p, "task.deliver", "task", task.id, { files: sent, ...(await readTo(task.id, args)) });
     await notify({ agent_id: task.agent_id, kind: "delivered", by: p.id, task_id: task.id });
     return (await decorateTasks([row]))[0];
   },

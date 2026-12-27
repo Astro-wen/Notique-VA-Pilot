@@ -12,6 +12,8 @@ const tables = new Map<string, Row[]>();
 const rows = (table: string) => tables.get(table) ?? tables.set(table, []).get(table)!;
 /** Runs once before the next insert into this table, to play the first try that is still on its way. */
 let meanwhile: { table: string; run: () => void } | null = null;
+/** Calls that fail. done: the database did it and only its answer was lost. run: nothing fails, and this happens just before. skip: so many go well first. */
+let broken: { table: string; method: string; done?: boolean; run?: () => void; skip?: number }[] = [];
 /** What was deleted from storage. */
 let removed: string[] = [];
 
@@ -51,13 +53,32 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   const method = init?.method ?? "GET";
   const one = String(new Headers(init?.headers).get("accept")).includes("vnd.pgrst.object");
   const said = (found: Row[]) => (one ? (found.length === 1 ? answer(200, found[0]) : answer(406, { code: "PGRST116", message: "no rows", details: "", hint: null })) : answer(200, found));
+  const fault = broken.find((b) => b.table === table && b.method === method);
+  if (fault?.skip) fault.skip -= 1;
+  else if (fault) {
+    broken.splice(broken.indexOf(fault), 1);
+    if (fault.run) {
+      fault.run();
+      return standIn(input, init);
+    }
+    const held = broken;
+    broken = [];
+    if (fault.done) await standIn(input, init);
+    broken = held;
+    return answer(500, { code: "57014", message: "canceling statement due to statement timeout", details: null, hint: null });
+  }
   if (method === "POST") {
     if (meanwhile?.table === table) {
       const { run } = meanwhile;
       meanwhile = null;
       run();
     }
-    const row: Row = { id: randomUUID(), created_at: new Date().toISOString(), at: new Date().toISOString(), ...(JSON.parse(String(init?.body)) as Row) };
+    const sent = JSON.parse(String(init?.body)) as Row | Row[];
+    if (Array.isArray(sent)) {
+      rows(table).push(...sent.map((r) => ({ id: randomUUID(), ...r })));
+      return answer(201, sent.slice(0, 1));
+    }
+    const row: Row = { id: randomUUID(), created_at: new Date().toISOString(), at: new Date().toISOString(), ...sent };
     if (rows(table).some((r) => r.id === row.id)) return answer(409, { code: "23505", message: "duplicate key value violates unique constraint", details: null, hint: null });
     rows(table).push(row);
     return one ? answer(201, row) : answer(201, [row]);
@@ -91,6 +112,7 @@ beforeEach(() => {
   rows("projects").push(...[client, second].map((id) => ({ id, agent_id: ruth.id, client_name: "Dana Whitfield", is_own: false, archived_at: null })));
   rows("tasks").push(task(request), task(other, { title: "Book the stager" }));
   meanwhile = null;
+  broken = [];
   removed = [];
 });
 
@@ -297,4 +319,72 @@ test("the service that writes a recording out is not waited for longer than the 
   t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => (init.signal?.aborted ? Promise.reject(init.signal.reason) : Response.json({ id: "hung" })));
   await assert.rejects(startTranscription("https://files.invalid/talk.m4a"), { name: "TimeoutError" });
   assert.ok(limit < SEND_MS);
+});
+
+/* ---------- a write that fails in the middle ---------- */
+
+const draft = (over: Row = {}): Row => ({ id: randomUUID(), task_id: request, project_id: client, name: "Net sheet", kind: "deliverable", status: "draft", created_at: "2026-12-20T11:00:00Z", ...over });
+const phone = () => {
+  Object.assign(process.env, { RESEND_API_KEY: "unit-test", EMAIL_FROM: "Notique <n@example.invalid>" });
+  rows("contact_prefs").push({ agent_id: ruth.id, phone: null, notify: "email", brief: "off" });
+};
+const queued = (kind: string) => rows("notifications").filter((n) => n.kind === kind).length;
+
+test("hn2-1: when the files cannot be published nothing is delivered, and the next press delivers once", async () => {
+  phone();
+  Object.assign(rows("tasks")[0], { status: "in_progress", agent_feedback: "revision_requested" });
+  rows("files").push(draft({ status: "delivered" }), draft());
+  const deliver = () => as(grace, "deliverTask", { task_id: request });
+  const now = () => [rows("tasks")[0].status, ...rows("files").map((f) => f.status), queued("delivered"), rows("audit_log").filter((r) => r.action === "task.deliver").length];
+  broken = [{ table: "files", method: "PATCH" }];
+  await assert.rejects(deliver(), { status: 500, message: "That was not saved. Try again." });
+  assert.deepEqual([now(), rows("tasks")[0].delivered_at, rows("tasks")[0].agent_feedback], [["in_progress", "delivered", "draft", 0, 0], null, "revision_requested"]);
+  assert.equal((await deliver()).status, "delivered");
+  assert.deepEqual(now(), ["delivered", "delivered", "delivered", 1, 1]);
+  await assert.rejects(deliver(), { status: 409, message: "This ticket was already delivered." });
+  assert.deepEqual(now(), ["delivered", "delivered", "delivered", 1, 1]);
+});
+
+test("hn2-1: files that went out although the answer was lost are delivered with that press", async () => {
+  phone();
+  rows("tasks")[0].status = "waiting";
+  rows("files").push(draft(), draft());
+  broken = [{ table: "files", method: "PATCH", done: true }];
+  assert.equal((await as(grace, "deliverTask", { task_id: request })).status, "delivered");
+  assert.deepEqual([queued("delivered"), rows("task_messages").map((m) => m.body)], [1, ["Grace Lim delivered 2 items."]]);
+});
+
+test("hn2-1: a ticket that was closed and whose files stayed behind is finished by the next press, whoever presses", async () => {
+  phone();
+  rows("tasks")[0].status = "in_progress";
+  rows("files").push(draft());
+  // Closing it was done and the answer was lost, so nobody could put it back.
+  broken = [{ table: "tasks", method: "PATCH", done: true }];
+  await assert.rejects(as(grace, "deliverTask", { task_id: request }), { status: 500 });
+  assert.deepEqual([rows("tasks")[0].status, rows("files")[0].status], ["delivered", "draft"]);
+  // It fails once more: the ticket is not opened by a press that found it closed.
+  broken = [{ table: "files", method: "PATCH" }];
+  await assert.rejects(as(grace, "deliverTask", { task_id: request }), { status: 500 });
+  assert.equal(rows("tasks")[0].status, "delivered");
+  await as(grace, "deliverTask", { task_id: request });
+  assert.deepEqual([rows("files")[0].status, queued("delivered")], ["delivered", 1]);
+  // Cancelled is never finished so.
+  rows("tasks")[0].status = "cancelled";
+  rows("files")[0].status = "draft";
+  await assert.rejects(as(grace, "deliverTask", { task_id: request }), { status: 409, message: "This ticket was already cancelled." });
+});
+
+test("hn2-1: two at the same moment deliver once, and a file removed in that moment opens the ticket again", async () => {
+  phone();
+  rows("tasks")[0].status = "in_progress";
+  rows("files").push(draft());
+  // The other press found the ticket closed and published the file first.
+  broken = [{ table: "files", method: "PATCH", run: () => (rows("files")[0].status = "delivered") }];
+  assert.equal((await as(grace, "deliverTask", { task_id: request })).status, "delivered");
+  assert.deepEqual([rows("tasks")[0].status, queued("delivered"), rows("task_messages").length], ["delivered", 0, 0]);
+  Object.assign(rows("tasks")[0], { status: "in_progress", delivered_at: null });
+  rows("files").push(draft());
+  broken = [{ table: "files", method: "PATCH", run: () => rows("files").pop() }];
+  await assert.rejects(as(grace, "deliverTask", { task_id: request }), { status: 409, message: "The last file was removed. Add one and deliver again." });
+  assert.equal(rows("tasks")[0].status, "in_progress");
 });
