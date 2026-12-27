@@ -98,6 +98,18 @@ test("va3-F5: a question of the VA that names the client goes alone in place of 
   const OWN = "Is the earnest money 10 or 15 thousand dollars? Megan and Tom wanted to look at it again.";
   assert.equal(put(NOTE, OWN), OWN);
   assert.equal(put(NOTE, "Did Megan and Tom say 10 or 15"), "Did Megan and Tom say 10 or 15?");
+  // va32-F2: also when the note says something behind its question, quoted or not.
+  const MORE = "How much earnest money will Megan and Tom put down? Tom said maybe 5 or maybe 10, and they still have to talk it over.";
+  assert.equal(put(MORE, OWN), OWN);
+  assert.equal(put("How much earnest money will Megan put down? Tom said maybe 5.", OWN), OWN);
+  assert.equal(put("Will the seller let Carol in? Dana said maybe.", "Will the seller of Dana let you in on Friday?", true, "Dana Whitfield"), "Will the seller of Dana let you in on Friday?");
+  assert.equal(put("Will Tom offer 1.2 million? Tom said maybe.", OWN), OWN);
+  assert.equal(put("Is the price firm? Nobody said.", "Will the Vances pay the full price?", true, "Mr. and Mrs. Vance"), `A question about Mr. and Mrs. Vance: is the price firm? Nobody said. Will the Vances pay the full price?`);
+  assert.equal(put("Is the price firm? Nobody said.", "Will Mr. and Mrs. Vance pay the full price?", true, "Mr. and Mrs. Vance"), "Will Mr. and Mrs. Vance pay the full price?");
+  assert.equal(put(MORE, "Is it 10 or 15?"), `${MORE} Is it 10 or 15?`);
+  // A question behind a statement is not what the note asks, and one in the words of a statement is none.
+  assert.equal(put('Megan asked "how much?" and Tom said 15.', OWN, false), `I noted this about Megan and Tom Price: "Megan asked 'how much?' and Tom said 15." ${OWN}`);
+  assert.equal(put("The amount is open. Will Tom decide? He was not sure.", OWN), `Still open about Megan and Tom Price: The amount is open. Will Tom decide? He was not sure. ${OWN}`);
   // Without the note in front nobody knows whose money it is.
   assert.equal(put(NOTE, "Is it 10 or 15?"), `${NOTE} Is it 10 or 15?`);
   // A statement is what the question is about.

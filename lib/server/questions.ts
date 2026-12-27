@@ -64,6 +64,9 @@ export async function readOnNotes(ids: string[], fail: (error: unknown) => Error
   return onNotes(await everyOf<NoteRow>(ids, (part) => db().from("audit_log").select("object_id,action,detail,at").in("action", [ASK, SETTLED, "fact.answer", "fact.answer_undo"]).in("object_id", part).order("at").order("id"), fail));
 }
 
+/** The note asks something itself: it ends in its question, or begins with it and says more behind it. "I noted this about ..." is a statement, whatever it quotes. */
+const isQuestion = (note: string): boolean => /\?"?$/.test(note) || (!/^I noted this about |^About [^:]+: you said /.test(note) && /^(?:[^.!?]|\.(?=\d))*\?"?\s/.test(note.replace(/^(?:A question|An open question|Still open) about [^:]+: /, "")));
+
 const asked = (line: string) => (/[.?!]$/.test(line) ? line : `${line}?`);
 
 /**
@@ -73,5 +76,5 @@ const asked = (line: string) => (/[.?!]$/.test(line) ? line : `${line}?`);
 export function askWith(ask: string, question: string | null | undefined, alone = false): string {
   if (!question) return ask;
   const note = ask.replace(/\s*(?:Is that still right|Do you know yet)\?$/, "");
-  return alone && /\?"?$/.test(note) ? asked(question) : `${note} ${asked(question)}`;
+  return alone && isQuestion(note) ? asked(question) : `${note} ${asked(question)}`;
 }
