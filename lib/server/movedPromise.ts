@@ -102,7 +102,7 @@ export const wordsOf = (thing: DayThing): string[] => Array.from(new Set([...(th
 export const alsoOf = (thing: DayThing): string[] => (thing.word && one(thing.word) === "photo" && [thing.word, ...thing.all].some((w) => /^(?:photo|picture|shoot)/.test(w)) ? ["photo", "picture", "shoot", "session", "photographer"] : []);
 
 /** What a sentence can say of the one who comes, or of the visit, without telling which visit it is. */
-const NOTHING_OF_IT = new Set("the and for with from will has have who that this her his their our its your are was were been does doing done home house property place condo townhouse listing licensed certified general same new now also there over here still inspect inspects inspecting inspector inspectors inspection inspections appraise appraises appraising appraiser appraisers appraisal appraisals photo photos photograph photographs photographer photographers photography picture pictures shoot session visit appointment company name named uses hired booked set scheduled come comes coming meet meets meeting take takes taking attend attends".split(" "));
+const NOTHING_OF_IT = new Set("the and for with from will has have who that this her his their our its your are was were been does doing done home house property place condo townhouse listing licensed certified general same new now also there over here still let inspect inspects inspecting inspector inspectors inspection inspections appraise appraises appraising appraiser appraisers appraisal appraisals photo photos photograph photographs photographer photographers photography picture pictures shoot session visit appointment company name named uses hired booked set scheduled come comes coming meet meets meeting take takes taking attend attends".split(" "));
 /** The whole home, behind "inspect". Anything else there is a visit of its own. */
 const WHOLE_HOME = /^(?:the|this|that|her|his|their|our|its|your|whole|entire|home|house|property|place|condo|unit|townhouse|townhome|building|everything|it)$/;
 const PART_OF_A_HOME = "(?:roof(?:er|ing)?|furnaces?|boiler|hvac|chimney|septic|sewer|pests?|termites?|radon|mold|asbestos|pool|plumb(?:er|ing)|electric(?:al|ian)|wiring|foundation|structural|gutters?|deck|windows?|fireplace|crawl-?\\s?space|attic|basement|garage|drains?|drainage|pipes?|heat(?:er|ing)|permits?|city|county|drone|video|aerial|twilight)";
@@ -164,6 +164,10 @@ export function eachOfItsOwn(things: { thing: DayThing | null; now: string | nul
   return found.every((x) => x) ? (found as { of: string[]; but: string[]; also: string[] }[]) : null;
 }
 
+/** "Is the home inspector and will inspect 62 Quarry Lane": who somebody is, and what this very person does. */
+const WHO_AND_WHAT = /\bis\s+(?:the|a|an|her|his|their|our)\s+(?:\p{Ll}+\s+)?(?:inspector\s+and\s+(?=(?:will\s+)?inspects?\b)|appraiser\s+and\s+(?=(?:will\s+)?appraises?\b)|photographer\s+and\s+(?=(?:will\s+)?photographs?\b))/iu;
+/** A promise to be there for somebody who comes: "will let the photographer in at 62 Quarry Lane on". The day is that of the visit. */
+export const LETS_IN = /\bwill\s+let\s+the\s+(?:home\s+)?(?:photographer|inspector|appraiser)\s+in\b/i;
 /** With this in it a sentence about a person tells of the day itself, and not only when the thing is: "cannot make", "moved the inspection to", "asked for". */
 const OF_THE_DAY = /\b(?:not|no|never|cannot|only|both|either|or|unless|if|until|instead|away|free|available|moved|changed|cancell?ed|asked|wants?|wanted|prefers?|hoped)\b|n['\u2019]t\b/i;
 /** What left this day by a change. A newer conversation often keeps only "Tuesday, January 5" of what stood before: then what its own sentence speaks of. */
@@ -194,7 +198,7 @@ export function personParts(statement: string, read: string, changes: ChangedSin
       if (!mine?.word || !theirs?.word || otherThing(theirs, mine) || anotherOne(statement, mine, d, c.before!, newer)) continue;
       // Any word that nobody knows here may say that it is another visit.
       if (!(withoutPlaces(statement.slice(0, d.start)).match(/(?<![\p{L}'\u2019-])\p{Ll}[\p{L}'\u2019-]{2,}/gu) ?? []).every((w) => NOTHING_OF_IT.has(w) || `${c.before} ${newer}`.includes(w))) continue;
-      if (DEADLINE.test(front) || AHEAD_OF.test(front) || /\band\b/i.test(front) || OF_THE_DAY.test(front)) continue;
+      if (DEADLINE.test(front) || AHEAD_OF.test(front) || /\band\b/i.test(front.replace(WHO_AND_WHAT, " ")) || OF_THE_DAY.test(front)) continue;
       return [{ text: statement.slice(0, d.start) }, { text: statement.slice(d.start, d.end), now: newer.slice(come.start, come.end) }, { text: statement.slice(d.end) }].filter((p) => p.text);
     }
   }

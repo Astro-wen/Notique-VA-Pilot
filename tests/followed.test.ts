@@ -5394,6 +5394,24 @@ stillDay("re-1 ed2-1: only the visit that moved gets the new day, and a day some
   assert.deepEqual(await struckNotes(), ["Ann Wu will inspect the roof on ~Tuesday, January 5~Friday, January 8."]);
 });
 
+stillDay("ed2-3: one day for one inspection, also where the newer note names the day it moved from", async () => {
+  const check: Row = { ...CHECKUP, statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
+  const be: Row = { section: "next_steps", tag: "User", statement: "Diane will be at 62 Quarry Lane for the home inspection on Tuesday, January 5 at 9 AM." };
+  const forms: Row = { ...be, statement: "Diane will send Connie the forms by Tuesday, January 5." };
+  const [dale, grace] = ["Dale Voss is the home inspector and will inspect 62 Quarry Lane on Tuesday, January 5 at 9 AM.", "Grace Lee is the appraiser and will appraise 62 Quarry Lane on Tuesday, January 5 at 9 AM."].map(visitor);
+  const day = (s: string, now: string) => s.replace(/Tuesday, January 5 at 9 AM/, (was) => `~${was}~${now}`);
+  for (const [now, when] of [["is moved from Tuesday, January 5 to Friday, January 8 at 2 PM.", "Friday, January 8 at 2 PM"], ["is on Friday, January 8 at 2 PM instead of Tuesday, January 5.", "Friday, January 8 at 2 PM"], ["is on Friday, January 8 at 2 PM.", "Friday, January 8 at 2 PM"]]) {
+    await movedIn([check, be, forms, dale, grace], [[check, `The home inspection at 62 Quarry Lane ${now}`]]);
+    assert.deepEqual((await struckNotes()).sort(), [be, dale].map((n) => day(n.statement, when)).sort(), now);
+  }
+  // Whoever is let in comes on the day of the photos. A dinner on that day stays, and so does the photographer of another day.
+  const shoot: Row = { ...SHOOT, statement: "The photo session at 62 Quarry Lane is on Wednesday, December 30 at 11 AM." };
+  const lets = "Diane will let the photographer in at 62 Quarry Lane on Wednesday, December 30 at 11 AM.";
+  const more = ["Diane will have dinner with Connie on Wednesday, December 30.", "Diane will let the plumber in on Wednesday, December 30 at 11 AM.", "Diane will let the photographer in at 9 Elm Court on Wednesday, December 30."];
+  await movedIn([shoot, ...[lets, ...more].map((statement) => ({ ...be, statement }))], [[shoot, "The photo session at 62 Quarry Lane is on Saturday, January 2 at 11 AM instead of Wednesday, December 30."]]);
+  assert.deepEqual(await struckNotes(), ["Diane will let the photographer in at 62 Quarry Lane on ~Wednesday, December 30 at 11 AM~Saturday, January 2 at 11 AM."]);
+});
+
 stillDay("also-p6: what comes up leaves out a note about a person whose day moved, and a promise names the new day of another thing", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };
   const RULE: Row = { section: "people", tag: "Vendor", statement: "Dale Voss will do the home inspection on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };
