@@ -5455,6 +5455,22 @@ stillDay("re-4: the day of a reason belongs to what the reason speaks of", async
   const movers = other("The movers come on Sunday, January 31.");
   const lease = await movedIn([movers], [[movers, "The movers come on Thursday, January 28, because the lease ends January 31."]]);
   assert.deepEqual(await lease("Your lease ends January 31."), []);
+  // A day the reason gives to another thing, also with a word such as "not" in it.
+  for (const [why, right] of [
+    ["the stager is booked for Tuesday, January 5", "The stager comes on Tuesday, January 5."],
+    ["the photographer is busy with the photos on Tuesday, January 5", "The photos are on Tuesday, January 5."],
+    ["the painters are not done until Tuesday, January 5", "The painters are done on Tuesday, January 5."],
+    ["the house is not empty before Tuesday, January 5", "The house is empty on Tuesday, January 5."],
+    ["Connie does not get the keys until Tuesday, January 5", "You get the keys on Tuesday, January 5."],
+    ["the lender could not move the appraisal from Tuesday, January 5", "The appraisal is on Tuesday, January 5."],
+  ]) {
+    const note = `The home inspection is on Friday, January 8 at 2 PM because ${why}.`;
+    const told = await movedIn([CHECKUP], [[CHECKUP, note]]);
+    assert.deepEqual(await told(right), [], note);
+    // The older day is not without a line: the note itself stands there.
+    (tables.task_drafts.find((d) => d.task_id === tables.tasks[0].id) as Row).body = "The home inspection is on Tuesday, January 5 at 9 AM.";
+    assert.deepEqual((await va("getTask", { task_id: tables.tasks[0].id })).draft.changed.map((c: Row) => c.statement), [note]);
+  }
   for (const why of ["because Dale cannot make Tuesday, January 5", "since Dale is away on Tuesday, January 5", "because Tuesday, January 5 does not work for Dale"]) {
     const told = await movedIn([CHECKUP], [[CHECKUP, `The home inspection is on Friday, January 8 at 2 PM, ${why}.`]]);
     assert.deepEqual(await told("The home inspection is on Tuesday, January 5 at 9 AM."), [["Tuesday, January 5", "Friday, January 8"]], why);
