@@ -59,7 +59,7 @@ function partAround(text: string, start: number, end: number): string {
 }
 
 /** Which one of several is meant: "the second showing". "First Bank" is a name. */
-const WHICH = [/\b(?:first|1st|initial)\b|^\s*First\s+(?=\p{Ll})/u, /\b(?:second|2nd)\b|^\s*Second\s+(?=\p{Ll})/u, /\b(?:third|3rd)\b/, /\b(?:other|another|neighbou?r(?:s|ing|['\u2019]s)?|comps?|comparables?|similar|nearby|next\s+door)\b/i, /\bcounter[- ]?offer/i, /\b(?:old|current|former)\s+(?:house|home|place|condo)\b/i, /\bnew\s+(?:house|home|place|condo)\b/i];
+const WHICH = [/\b(?:first|1st|initial)\b|^\s*First\s+(?=\p{Ll})/u, /\b(?:second|2nd)\b|^\s*Second\s+(?=\p{Ll})/u, /\b(?:third|3rd)\b/, /\b(?:other|another|neighbou?r(?:s|ing|['\u2019]s)?|comps?|comparables?|similar|nearby|next\s+door|across\s+the\s+street|down\s+the\s+(?:street|road)|back-?up|rentals?|re-?inspections?)\b/i, /\bcounter[- ]?offer/i, /\b(?:old|current|former)\s+(?:house|home|place|condo)\b/i, /\bnew\s+(?:house|home|place|condo)\b/i];
 /** What the bank approved is no budget, a counter is no offer, and what is left for the seller is no price. */
 const WHICH_AMOUNT = [...WHICH, /approv/i, /\bcounter/i, /\bnet(?:s|ted|ting)?\b/i];
 const differs = (a: string, b: string, which: RegExp[]) => which.some((w) => w.test(a) !== w.test(b));
@@ -176,6 +176,23 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
   return whereNamed(text, c).map((p) => ({ start: p.start, end: p.end, about: about(p) })).map((p) => ({ ...p, sure: p.about === "same" && certain(p) }));
 }
 
+/** What a client has at more than one home, so that an address tells which one it is. */
+const SEVERAL_HOMES = /\b(?:tours?|showings?|open\s+houses?)\b/i;
+/**
+ * Whether what the summary says around a place fits another note better than the corrected one: it names a word, a person or a home
+ * that this note has and the corrected one lacks, "The backup offer is", or the corrected one names one that neither has.
+ */
+function fitsBetter(summary: string, p: Place, other: string, before: string, c: CorrectedAway, read: string): boolean {
+  const at = whereNamed(other, c)[0];
+  if (!at) return false;
+  const [here, there] = [partAround(summary, p.start, p.end), other];
+  const words = (text: string) => [...(typeof c.was === "string" ? dayTellsOf : tellsOf)(text), ...namesOf(text)];
+  const own = whereNamed(before, c)[0];
+  const mine = own ? partAround(before, own.start, own.end) : "";
+  const mayBeIts = placesOf(summary, other, c, read).some((o) => o.start === p.start && (o.about === "same" || o.about === "unsure"));
+  return words(here).some((w) => words(there).includes(w) && !words(before).includes(w)) || (mayBeIts && (words(mine).some((w) => !words(here).includes(w) && !words(there).includes(w)) || (SEVERAL_HOMES.test(mine) && addresses(mine).length > 0 && !addresses(here).length && !addresses(there).length))) || addresses(here).some((a) => addresses(there).some((b) => samePlace(a, b)) && !addresses(before).some((b) => samePlace(a, b)));
+}
+
 /** Whether words behind an amount take it from there: "and the bank has approved Dana for that amount". */
 const sameAmount = (text: string, p: Place) => /\b(?:that|the\s+same|this)\s+(?:amount|price|figure|number|much)\b/i.test(text.slice(p.end));
 
@@ -244,10 +261,11 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
       const ofAnother = (p: Place) => others.some((o) => o.includes(p.start));
       // A note that stands and gives it to another thing: whose the place in the summary is cannot be known for certain.
       const rival = notes.some((x) => x !== n && x.verdict !== "declined" && namesGone(x.statement, [c]) && !placesOf(x.statement, before, c, read).every((p) => p.sure));
+      const better = (p: Place) => notes.some((x) => x !== n && x.verdict !== "declined" && fitsBetter(summary, p, rewordedSince(x) ? (x.corrected_from as string) : x.statement, before, c, read));
       const only = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start))).length === 1;
       const reach = (p: Place) => (typeof c.was === "string" ? dayWithHour(summary, p, c.was, before, n, c.now ?? "", read) : { end: p.end, now: c.now ?? "" });
       // A strike is drawn only where all of it is certain. In every other case the line stands.
-      const sure = (p: Place) => p.sure && c.now !== null && !holdsNew && only && !rival && !ofAnother(p) && !(typeof c.was === "string" ? sameDay : sameAmount)(summary, p) && reach(p) !== null;
+      const sure = (p: Place) => p.sure && c.now !== null && !holdsNew && only && !rival && !better(p) && !ofAnother(p) && !(typeof c.was === "string" ? sameDay : sameAmount)(summary, p) && reach(p) !== null;
       // What the summary itself calls the older one is right as it stands, and so is what it surely says of another note.
       const places = named.filter((p) => !WAS_BEFORE.test(summary.slice(0, p.start)) && !(p.about === "other" && ofAnother(p)));
       if (places.length ? !places.every(sure) : !named.length && (typeof c.was === "number" ? numbers(summary).some((x) => same((c.was as number) / 100, x)) : mayMean(summary, c.was, read))) older = true;

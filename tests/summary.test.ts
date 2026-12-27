@@ -327,6 +327,37 @@ test("d1g 1 (R36): a day to close by is not the day of the closing", () => {
   }
 });
 
+test("d1g 2 (R36): a place that fits a note that stands better than the corrected one is not struck", () => {
+  for (const [other, before] of [
+    [`The backup offer is ${P}.`, `The offer is ${P}.`],
+    [`The Kims offered ${P}.`, `The offer is ${P}.`],
+    [`The cash offer is ${P}.`, `The offer is ${P}.`],
+    [`The rental is listed at ${P}.`, `The list price is ${P}.`],
+    [`Her mother has a budget of ${P}.`, `The budget is ${P}.`],
+    [`The budget for the rental is ${P}.`, `The budget is ${P}.`],
+    [`The house across the street is listed at ${P}.`, `The list price is ${P}.`],
+    [`The tour of 9 Oak Street is on ${J4}.`, `The tour is on ${J4}.`],
+    [`The open house at 9 Oak Street is on ${J4}.`, `The open house is on ${J4}.`],
+    [`The showing for the Kims is on ${J4}.`, `The showing is on ${J4}.`],
+    [`Dana's appraisal is on ${J4}.`, `The appraisal is on ${J4}.`],
+    [`Walter will send the condo net sheet by ${J4}.`, `Walter will send the net sheet by ${J4}.`],
+  ]) {
+    const [was, is] = before.includes(P) ? [P, Q] : [J4, J6];
+    // The summary says it in the words of the note that stands, whichever of the two was corrected.
+    assert.deepEqual(seen([other, before, was, is, other])[0], LINE, other);
+    assert.deepEqual(seen([before, other, was, is, before])[0], LINE, other);
+    // The other way: in the words of the corrected one, with nothing beside it.
+    assert.deepEqual(seen([other, other, was, is])[0], [[`${was} > ${is}`], false], other);
+  }
+  // The note of the backup offer is right as it stands.
+  assert.deepEqual(seen([`The offer is ${P}.`, `The offer is ${P}.`, P, Q, `The backup offer is ${P}.`]), [LINE, [null]]);
+  // Both corrected, each to its own: the summary gets the one it names.
+  const both = [fact(`The offer is ${Q}.`, `The offer is ${P}.`), fact("The backup offer is $590,000.", `The backup offer is ${P}.`)];
+  for (const notes of [both, [...both].reverse()]) assert.ok(!(now(`The backup offer is ${P}.`, ...notes)[0] as string[]).includes(`${P} > ${Q}`));
+  // A second note of the same thing in other words changes nothing.
+  assert.deepEqual(seen([`The inspection is on ${J4}.`, `The inspection is on ${J4}.`, J4, J6, `Dana will be home for the inspection on ${J4}.`]), [[[`${J4} > ${J6}`], false], [J4]]);
+});
+
 test("ed3-3 (R36): a day and its hour are struck together, or nothing is", () => {
   const IS = "The home inspection is on";
   const moved = (from: string, to: string) => fact(`${IS} ${to}.`, `${IS} ${from}.`);
