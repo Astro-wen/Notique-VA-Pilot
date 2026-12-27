@@ -729,7 +729,14 @@ function AdminPage() {
         {u.id === myId ? <span className="font-normal text-ink-3"> (you)</span> : null}
         {u.role === "agent" && u.company ? <span className="font-normal text-ink-3">, {u.company}</span> : null}
       </div>
-      <div className="text-[13px] text-ink-3 [overflow-wrap:anywhere]">{u.email}</div>
+      <div className="text-[13px] text-ink-3 [overflow-wrap:anywhere]">
+        {/* Too long for one line, it breaks before the @ and nowhere else. */}
+        {u.email.split(/(?=@)/).map((part) => (
+          <span key={part} className="inline-block max-w-full">
+            {part}
+          </span>
+        ))}
+      </div>
     </div>
   );
 
