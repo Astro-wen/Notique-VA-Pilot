@@ -582,7 +582,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const reading = data.pendingEvents - data.events.filter((e) => e.status === "ready" || e.status === "in_review").length;
   const hasNotes = data.facts.length > 0 || !!data.userAnswered?.length;
   // Her own words while a note is being read, so it is plain on this tab too that they were kept.
-  const beingRead = data.pendingList?.map((e) => (e.text ? <p key={e.id} className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{e.text}</p> : null));
+  const beingRead = data.pendingList?.map((e) => (e.text ? <p key={e.id} className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{e.text.replace(/\n\s*\n/g, "\n")}</p> : null));
   // What waits on the user in other places. Notes to confirm are answered right below, so they are not repeated here.
   const attention: { text: string; asks?: string; action: string; go: () => void; primary?: boolean }[] = [];
   const toConfirm = [...(data.needsInput ?? [])].sort((a, b) => Number(b.id === show) - Number(a.id === show));
