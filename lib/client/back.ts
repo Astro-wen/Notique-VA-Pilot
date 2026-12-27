@@ -12,6 +12,14 @@ function dayAhead(ymd: string, today: string): string {
   return days > 1 && days < 7 ? new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" }).format(new Date(ymd)) : dayName(ymd);
 }
 
+/** What is wrong with a day somebody chooses, with its hour, or null. `now` is that person's time as the fields hold it: "2026-12-26T21:24". */
+export function dayGone(day: string, hour: string, now: string): string | null {
+  const today = now.slice(0, 10);
+  if (!day || day > today) return null;
+  if (day < today) return "That day has passed. Choose another one.";
+  return hour && hour < now.slice(11, 16) ? "That hour has passed. Choose another one." : null;
+}
+
 /** The last day on which work for this day is still in time: the day itself, or the one in front of it for "before Sunday". */
 const lastDay = (day: string, kind?: DayWord | null) => (kind === "before" ? new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10) : day);
 

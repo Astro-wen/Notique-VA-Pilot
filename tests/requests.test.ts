@@ -174,7 +174,7 @@ test("the form says that the request went and which file did not", () => {
 const { hourChanged, hourSaid, withHour } = await import("@/lib/server/hour");
 const { firstOpened } = await import("@/lib/server/opened");
 const { NEEDED_BY, dayKinds, daysSet, actsIn } = await import("@/lib/server/needed");
-const { notStarted, notStartedBack, whatComes, withBack } = await import("@/lib/client/back");
+const { dayGone, notStarted, notStartedBack, whatComes, withBack } = await import("@/lib/client/back");
 const { hourOf } = await import("@/lib/client/format");
 
 test("an hour is kept as a sentence writes it, and the field reads it back", () => {
@@ -247,6 +247,14 @@ test("uc2j-3, ud2j-4: a request nobody has started says when the assistant is ba
   assert.equal(next(), "Toby will give you a time and send the finished work here.");
   for (const over of [{ status: "in_progress" }, { status: "suggested" }, { status: "delivered" }, { eta: "2026-12-28T20:00:00Z" }, { maybe_dropped: "Call" }, { requested_via: "several" }]) assert.equal(next(over as never), null);
   assert.equal(next({}, null), null);
+});
+
+test("hd2-5: an hour of today that has passed is no day to need something by", () => {
+  const now = "2026-12-26T21:24";
+  assert.equal(dayGone("2026-12-26", "08:00", now), "That hour has passed. Choose another one.");
+  assert.equal(dayGone("2026-12-25", "22:00", now), "That day has passed. Choose another one.");
+  // Later today, this very minute, today without an hour, an early hour of another day, and no day.
+  for (const [day, hour] of [["2026-12-26", "22:00"], ["2026-12-26", "21:24"], ["2026-12-26", ""], ["2026-12-27", "08:00"], ["", ""]]) assert.equal(dayGone(day, hour, now), null);
 });
 
 /* ---------- one note about several clients ---------- */

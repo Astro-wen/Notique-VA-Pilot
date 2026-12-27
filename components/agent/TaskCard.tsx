@@ -3,7 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { SEND_MS, rpc } from "@/lib/client/api";
 import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, openedLine, requestParts, taskState, toLocalInput } from "@/lib/client/format";
-import { backLine, notStartedBack, whatComes, withBack } from "@/lib/client/back";
+import { backLine, dayGone, notStartedBack, whatComes, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
 import { hourSaid } from "@/lib/server/hour";
 import { readRequestDraft, writeRequestDraft } from "@/lib/client/requestDraft";
@@ -45,12 +45,13 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
   const was = task?.promised ?? "";
   // A day that has passed can stand on an old request. It cannot be chosen anew.
   const today = toLocalInput(null, me?.profile.timezone).slice(0, 10);
-  const dayGone = !!needed && needed !== was && needed < today ? "That day has passed. Choose another one." : undefined;
   // Its hour, as the field holds it. The day of a showing and the day before one keep what their sentence says.
   const timed = !task || (task.day_kind ?? "by") === "by";
   const wasHour = (task && timed && hourOf(task.day_time)) || "";
   const [hour, setHour] = useState("");
   const dayMoved = needed !== was || (!!needed && hour !== wasHour);
+  /** With the hour as it is when Send is pressed. A day that stays may have passed. */
+  const gone = () => (dayMoved ? dayGone(needed === was && needed < today ? "" : needed, hour, toLocalInput(null, me?.profile.timezone)) : null) ?? undefined;
   // The field has just been asked for, so the hand goes there.
   const [byHand, setByHand] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -185,19 +186,22 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
     setFailed(notThrough(missing, assistant));
   }
   async function save() {
+    const marks = files.map(fileMark);
+    // The same again after a lost answer may have arrived in time, so its hour is not asked for anew.
+    const next = task ? null : sameTry(tried.current, { pid, title, description, marks, needed, hour });
+    const again = !!next && next.id === tried.current?.id && needed >= today;
     const gaps = {
       client: !task && !pid ? "Choose a client." : undefined,
       title: title.trim() ? undefined : "Say what you need.",
       details: !theirs && (task ? details() : description).trim().length > 2000 ? "This is too long. Put the rest in a file or a message." : undefined,
-      day: dayGone,
+      day: again ? undefined : gone(),
     };
     setMissing(gaps);
     if (Object.values(gaps).some(Boolean)) return;
     setFailed(null);
     setBusy(true);
-    const marks = files.map(fileMark);
-    if (!task) {
-      tried.current = sameTry(tried.current, { pid, title, description, marks, needed, hour });
+    if (next) {
+      tried.current = next;
       keepDraft();
       // The page can go away before the answer is here, with the request made all the same.
       if (files.length) keepFilesLeft(user, tried.current.id, filesLeft(files, sent.current));
@@ -223,8 +227,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
   const canMessage = !!task && !!locked && !/delivered|cancelled|dismissed/.test(locked);
   async function sendAsMessage() {
     if (!task) return;
-    setMissing({ day: dayGone });
-    if (dayGone) return;
+    const day = gone();
+    setMissing({ day });
+    if (day) return;
     const parts = [title.trim() !== task.title ? `New title: ${title.trim()}` : "", !theirs && details().trim() !== task.description.trim() ? details().trim() || "Leave out the details." : "", dayMoved ? (needed ? `Needed by ${dayName(needed)}${hour ? ` at ${hourSaid(hour)}` : ""}` : "No day it is needed by.") : ""].filter(Boolean);
     if (!parts.length) {
       onClose();
@@ -393,7 +398,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, update, 
               </Field>
               {needed && timed ? (
                 <Field label="Hour (optional)">
-                  <Input type="time" className="!w-32 tabular-nums" value={hour} onChange={(e) => setHour(e.target.value)} />
+                  <Input type="time" className="!w-32 tabular-nums" value={hour} onChange={(e) => {
+                      setHour(e.target.value);
+                      setMissing((m) => ({ ...m, day: undefined }));
+                    }} />
                 </Field>
               ) : null}
             </div>
