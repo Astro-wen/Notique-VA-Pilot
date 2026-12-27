@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
-import { MOST_ASKED, asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, nothingOpen, toAsk, withLine, withoutLine, type Heard, type TookUp } from "./checkinWords";
+import { MOST_ASKED, asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, mailTo, nothingOpen, sendStep, toAsk, withLine, withoutLine, type Heard, type TookUp } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
@@ -57,8 +57,8 @@ const asking = (message: string, items: CheckinItem[]) => ({ message, asked: mes
 /** The VA put a note to her with a question of their own. */
 const asksOwn = (item: CheckinItem) => item.kind === "confirm" && !!item.question;
 
-/** Her phone and her email, as far as they are stored. */
-const contact = (phone: string | null, email: string | null) => (
+/** Her phone and her email, as far as they are stored. The email opens with the message in it. */
+const contact = (phone: string | null, email: string | null, message = "", onMail?: () => void) => (
   <>
     {phone ? (
       <a className="text-[13px] tabular-nums text-accent hover:underline" href={`tel:${phone}`}>
@@ -66,7 +66,7 @@ const contact = (phone: string | null, email: string | null) => (
       </a>
     ) : null}
     {email ? (
-      <a className="min-w-0 break-all text-[13px] text-accent hover:underline" href={`mailto:${email}`}>
+      <a className="min-w-0 break-all text-[13px] text-accent hover:underline" href={mailTo(email, message)} onClick={onMail}>
         {email}
       </a>
     ) : null}
@@ -232,6 +232,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   }
 
   async function log() {
+    if (!message.trim()) return;
     setBusy("log");
     setFail(null);
     try {
@@ -520,7 +521,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
             ) : null}
 
             <div className={cx(canSend && "border-t border-line pt-4")}>
-              <p className="mb-2 text-[13px] text-ink-2">Send it yourself, then log it.</p>
+              {/* Under the buttons that send, it is the other way to do it. */}
+              <p className="mb-2 text-[13px] text-ink-2">{canSend ? "Send it yourself, then log it." : sendStep(first, !!data.reach.smsTo, !!data.reach.emailTo)}</p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <CopyButton
                   label="Copy message"
@@ -535,7 +537,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   }}
                 />
                 {/* What the send buttons above already name is not repeated. */}
-                {contact(data.reach.sms ? null : data.reach.smsTo, data.reach.email ? null : data.reach.emailTo)}
+                {contact(data.reach.sms ? null : data.reach.smsTo, data.reach.email ? null : data.reach.emailTo, message, () => message.trim() && edit(message))}
               </div>
               {copyFailed ? (
                 <p role="alert" className="mt-1.5 text-xs text-bad">
@@ -553,7 +555,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   <option value="email">I sent it by email</option>
                   <option value="call">I called instead</option>
                 </Select>
-                <Button size="sm" className="pointer-coarse:!h-11" variant={data.doneToday || canSend ? "outline" : "primary"} busy={busy === "log"} onClick={log}>
+                <Button size="sm" className="pointer-coarse:!h-11" variant={data.doneToday || canSend ? "outline" : "primary"} busy={busy === "log"} disabled={!message.trim() && flashed !== "log"} onClick={log}>
                   <Swap a={data.doneToday ? "Log another check-in" : "Log check-in"} b="Logged" second={flashed === "log"} />
                 </Button>
               </div>

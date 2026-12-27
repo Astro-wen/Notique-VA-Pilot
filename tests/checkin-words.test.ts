@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, nothingOpen, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
+import { asksIn, compose, firstToAsk, heardOn, heardWith, keyOf, mailTo, nothingOpen, sendStep, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
 import { askAboutNote, askedFrom, hereToday, questionToUser, reachedAt, waitFromQuestion, saysWho } from "@/lib/server/checkin";
 import { askWith } from "@/lib/server/questions";
 import type { CheckinItem } from "@/lib/types";
@@ -102,6 +102,17 @@ test("hv3-2: held words whose question has left the list are said to be settled,
   assert.equal(over(compose([SHED, RATE], "Morgan", "Patrick"), [SHED, RATE], [RATE]), false);
   assert.equal(over(`${said} Thanks`, [SHED], [HOA]), false);
   assert.equal(over("", [], [HOA]), false);
+});
+
+test("va33-F2: the line names the step by what is on file, and the address opens a mail with the message in it", () => {
+  assert.equal(sendStep("Janet", false, true), "Email this to Janet, then log it.");
+  assert.equal(sendStep("Janet", true, false), "Text this to Janet, then log it.");
+  assert.equal(sendStep("Janet", true, true), "Text or email this to Janet, then log it.");
+  assert.equal(sendStep("Janet", false, false), "Send it yourself, then log it.");
+  const link = mailTo("janet+homes@oak.example", "Hi Janet, it's Ruth.\n1. Fees & taxes: 50%?\n2. Is it #4?");
+  assert.equal(link.split("?")[0], "mailto:janet%2Bhomes@oak.example");
+  assert.equal(new URL(link).searchParams.get("body"), "Hi Janet, it's Ruth.\r\n1. Fees & taxes: 50%?\r\n2. Is it #4?");
+  assert.equal(mailTo("janet@oak.example", " "), "mailto:janet@oak.example");
 });
 
 test("rc3-1: said to be a call right after its answer was written down, the message is the one that was asked", () => {

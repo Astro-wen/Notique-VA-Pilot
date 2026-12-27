@@ -134,3 +134,9 @@ export function heardWith(last: Heard | null, item: CheckinItem, picked: Checkin
 
 /** What was asked on the call that the VA now says they made. Null when nothing was answered just before. */
 export const heardOn = (last: Heard | null, at = Date.now()): CheckinItem[] | null => (last && at - last.at <= SAME_CALL_MS ? last.items : null);
+
+/** Opens the VA's own mail with the message in it. */
+export const mailTo = (address: string, message: string): string => `mailto:${encodeURIComponent(address).replace(/%40/g, "@")}${message.trim() ? `?body=${encodeURIComponent(message.replace(/\r?\n/g, "\r\n"))}` : ""}`;
+
+/** The step beside the message that the VA takes themselves, by what is on file for the User. */
+export const sendStep = (userFirst: string, phone: boolean, email: boolean): string => (phone || email ? `${phone && email ? "Text or email" : phone ? "Text" : "Email"} this to ${userFirst}, then log it.` : "Send it yourself, then log it.");
