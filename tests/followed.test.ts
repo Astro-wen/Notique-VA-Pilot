@@ -6007,7 +6007,7 @@ stillDay("rf3-1: an inspection that moved within the week stands under its new d
   }
 });
 
-stillDay("rf3-1: an inspection that moved is on a list whatever else its note says, and a move that is only recommended is under no new day", async () => {
+stillDay("rf3-1: an inspection that moved is on a list whatever else its note says, and a move that is only on its way is under no new day", async () => {
   const [A, B] = ["Monday, December 28", "Thursday, December 31 at 2 PM"];
   const promise: Row = { ...HER_WORD, statement: `Diane will meet Dale for the home inspection on ${A} at 10 AM.`, follow_up_date: "2026-12-28" };
   const lists = async (now: string) => {
@@ -6018,7 +6018,19 @@ stillDay("rf3-1: an inspection that moved is on a list whatever else its note sa
     const [hers, vas] = await lists(now);
     assert.deepEqual([hers.map((x: string) => x.slice(0, 27)), vas.map((x: string) => x.slice(0, 28))], [["2026-12-31 Diane will meet "], ["Thu, Dec 31 Diane will meet "]], now);
   }
-  for (const now of [`The lender recommends that the home inspection be moved from ${A} to ${B}.`, `Ruth will get the home inspection moved from ${A} to ${B}.`]) assert.deepEqual(await lists(now), [[], []], now);
+  assert.deepEqual(await lists(`Ruth will get the home inspection moved from ${A} to ${B}.`), [[], []]);
+});
+
+stillDay("rf3-1: a move that is only recommended or possible strikes no day on the client's page, and the appointment keeps its own", async () => {
+  const [A, B] = ["Monday, December 28", "Thursday, December 31 at 2 PM"];
+  const promise: Row = { ...HER_WORD, statement: `Diane will meet Dale for the home inspection on ${A} at 10 AM.`, follow_up_date: "2026-12-28" };
+  const struck = async (now: string) => {
+    await movedIn([MONDAYS, promise], [[MONDAYS, now]]);
+    const note = (await user("getProject", { project_id: PROJECT })).facts.find((f: Row) => f.statement === promise.statement);
+    return [!!note.statement_parts, (await herCard()).coming.some((c: Row) => c.text === promise.statement && c.day === "2026-12-28")];
+  };
+  for (const now of [`The lender recommends that the home inspection be moved from ${A} to ${B}.`, `The home inspection may be moved from ${A} to ${B}.`, `Dale asked for the home inspection to be moved from ${A} to ${B}.`]) assert.deepEqual(await struck(now), [false, true], now);
+  for (const now of [`The home inspection had to be moved from ${A} to ${B}.`, `Since Dale cannot make it the home inspection moved from ${A} to ${B}.`, `Dale asked for a new day, and the home inspection moved from ${A} to ${B}.`]) assert.deepEqual(await struck(now), [true, false], now);
 });
 
 stillDay("re-6: a day set by hand after another note moved it is the day Deal status, the User's page, the shared page and the lists give", async () => {

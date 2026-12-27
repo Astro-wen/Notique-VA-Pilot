@@ -68,7 +68,7 @@ import { asNow, keptDayIsOver, promiseParts, withDayNow, withoutOlderDay } from 
 import { hasFigures, saidDays, saysAgain } from "@/lib/client/figures";
 import { bareYears, ownThings, thingsIn, yearReplaced } from "@/lib/client/years";
 import { DAY_LINE, afterLine, changeLine, corrected as correctedNote, correctionIn, correctionLine, cutTitle, cutWords, dayChanged, dayRemoved, daySet, kept, lineForDraft, longDay, sameWork, titleFrom, withCorrection, withoutCorrection, type Changed } from "./work";
-import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, namesMore, onlyThere, promisedDay, worklistHandlers, type TicketNote } from "./worklist";
+import { byVerify, checkBy, datedWork, dayOf, earlyWork, localDay, namesMore, onlyThere, promisedDay, worklistHandlers, notMovedYet, type TicketNote } from "./worklist";
 import { ANSWERED, ASKED, asNew, asWaiting, askerIn, firstWords, newMessagesOn, questionIn, withAsks, type Said } from "./unread";
 import { NOT_YOURS, USER_CLOSED } from "@/lib/words";
 import { FEEDBACK, answersSince, keepOpened, knownFromStart, marksOn, newsFrom, placeOf } from "./news";
@@ -3350,7 +3350,8 @@ async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | 
   const changes = await changesOn(asked);
   const hosts = await hostsOf(named.filter((f, i) => changes.get(asked[i].id)?.length).map((f) => ({ project_id: f.project_id, agent_id: of(f).agent_id })));
   const struck = named.flatMap((f, i) => {
-    const [found, { tz }] = [changes.get(asked[i].id) ?? [], of(f)];
+    // A move that is only recommended or possible strikes nothing: the older day still stands.
+    const [found, { tz }] = [(changes.get(asked[i].id) ?? []).filter((c) => !notMovedYet(c.statement)), of(f)];
     const read = userDay(new Date(f.event_occurred_at ?? f.created_at), tz);
     // Either note can name the day it moved from. Only the one it gives counts.
     const parts = f.section === "people" ? personParts(f.statement, read, found, hosts(f.project_id)) : promiseParts(f, ofItsThings(f.statement, read, found).map((c) => ({ ...c, statement: withoutLeftDay(c.statement), before: c.before && withoutLeftDay(c.before) })), tz) ?? (LETS_IN.test(f.statement) ? personParts(f.statement, read, found, hosts(f.project_id)) : null);

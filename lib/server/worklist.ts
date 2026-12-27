@@ -394,18 +394,29 @@ export function withoutDayLeft(text: string): string | null {
 
 const A_MOVE = new RegExp(`\\b(?:mov(?:e[ds]?|ing)|reschedul(?:e[ds]?|ing)|push(?:e[ds]|ing)?|chang(?:e[ds]?|ing)|postpon(?:e[ds]?|ing))\\b(?=[^.;]*\\b(?:from|to)\\s+${DATE})|\\bon\\s+${WITH_HOUR},?\\s+instead\\s+of\\b`);
 /** In the words in front of a move: it is only wanted, asked for, possible or denied. "Will be moved" is none of these. */
-const MOVE_IN_DOUBT = new RegExp(`\\b(?:${MAYBE}|must|needs?|recommend\\w*|insist\\w*|demand\\w*|request (?:to|for|that)|open to|agreed to|accept\\w*|expect\\w*|trying|option|offer(?! deadline)|counter\\w*|ha(?:ve|s) the|to (?:have|get|be|move)|(?<!will )be|gets?|getting|not|never|cannot|can)\\b|n['\u2019]t\\b`, "i");
+const MOVE_IN_DOUBT = new RegExp(`\\b(?:${MAYBE}|must|needs?|recommend\\w*|insist\\w*|demand\\w*|request (?:to|for|that)|open to|agreed to|accept\\w*|expect\\w*|trying|option|offer(?! deadline)|counter\\w*|ha(?:ve|s) the|to (?:have|get|move)|(?<!will |had to )be|gets?|getting|not|never|cannot|can)\\b|n['\u2019]t\\b`, "i");
+/** Of these, the ones by which the thing certainly has not moved yet. */
+const NOT_MOVED = new RegExp(`\\b(?:${MAYBE}|must|needs?|recommend\\w*|insist\\w*|demand\\w*|request (?:to|for|that)|(?<!will |had to )be|not|never|cannot|can)\\b|n['\u2019]t\\b`, "i");
 /** Behind it: "if Dale agrees", "then back to December 29", "and was cancelled". */
 const MOVE_TAKEN_BACK = new RegExp(`${WITH_HOUR},?\\s+(?:if|unless|pending|subject to)\\b|\\b(?:then|and|but|moved)\\s+back\\s+(?:to|on)\\s+${DATE}|\\b(?:then|later|now)\\s+to\\b|\\b(?:error|typo|incorrect|is off)\\b|\\b(?:and|but|then|it)\\s+(?:(?:was|is|has|been|then|now|later|since)\\s+)*(?:cancel\\w*|postpon\\w*|moved|called off|fell through|on hold|off)\\b`);
-/** Whether the sentence speaks of a move that nobody has settled. Why a thing moved ("because Dale asked"), and what else is said beside it, puts it in no doubt. */
-export function moveInDoubt(text: string): boolean {
+/** The move a sentence speaks of: the words in front of it, those of its own clause, and the ones behind. */
+function moveIn(text: string): { front: string; clause: string; behind: string; asks: boolean } | null {
   const m = A_MOVE.exec(text);
-  if (!m) return false;
+  if (!m) return null;
   // 12 May Street is no "may".
   const front = text.slice(0, m.index).replace(WRITTEN_DATE, " ").replace(/(?<=\S\s)May\b/g, " ");
   const behind = text.slice(m.index);
-  const clause = front.split(/[.;,!?]\s|\sso\s|\sand\s(?=the\s)/).pop() as string;
-  return MOVE_IN_DOUBT.test(clause) || /\b(?:if|unless|whether|once)\b/i.test(front) || /^(?:[^.!?]|\.(?!\s+[A-Z]))*\?/.test(behind) || MOVE_TAKEN_BACK.test(behind);
+  return { front, clause: front.split(/[.;,!?]\s|\sso\s|\sand\s(?=the\s)/).pop() as string, behind, asks: /^(?:[^.!?]|\.(?!\s+[A-Z]))*\?/.test(behind) };
+}
+/** Whether the sentence speaks of a move that nobody has settled. Why a thing moved ("because Dale asked"), and what else is said beside it, puts it in no doubt. */
+export function moveInDoubt(text: string): boolean {
+  const m = moveIn(text);
+  return !!m && (m.asks || MOVE_IN_DOUBT.test(m.clause) || /\b(?:if|unless|whether|once)\b/i.test(m.front) || MOVE_TAKEN_BACK.test(m.behind));
+}
+/** Whether the move is only recommended, wanted, asked for or possible, so the older day still stands. "Since Dale cannot come the inspection moved" says why it did. */
+export function notMovedYet(text: string): boolean {
+  const m = moveIn(text);
+  return !!m && (m.asks || (NOT_MOVED.test(m.clause) && !/^\s*(?:since|because|as|after|when)\b/i.test(m.clause)));
 }
 
 /* ------------------------------------------------------------------ */
