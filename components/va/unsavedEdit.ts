@@ -17,13 +17,14 @@ export interface KeptEdit<T> {
 
 const keyOf = (userId: string, noteId: string) => `notique.edit.${userId}:${noteId}`;
 
-/** The kept words. moved: the note has another day since. Then the form gets that day, so the words never bring the old one back. */
+/** The kept words. moved: the note has another day since, and not the typed one. Then the form gets that day, so the words never bring the old one back. */
 export function readEdit<T>(userId: string, note: Made): { draft: T; moved: boolean } | null {
   try {
     const kept = JSON.parse(window.sessionStorage.getItem(keyOf(userId, note.id)) ?? "null") as KeptEdit<T> | null;
     if (!kept || kept.statement !== note.statement) return null;
     const day = note.follow_up_date ?? null;
-    return (kept.day ?? null) === day ? { draft: kept.draft, moved: false } : { draft: { ...kept.draft, follow_up_date: day ?? "" }, moved: true };
+    // The day that was typed can be the one the note has by now: a save that arrived though its answer was lost.
+    return (kept.day ?? null) === day || (kept.draft as { follow_up_date?: string }).follow_up_date === (day ?? "") ? { draft: kept.draft, moved: false } : { draft: { ...kept.draft, follow_up_date: day ?? "" }, moved: true };
   } catch {
     return null;
   }

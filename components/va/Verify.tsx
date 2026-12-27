@@ -558,7 +558,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const context = useMemo<NoteContext>(() => ({ own: [nav.agent.name, detail?.project.client_name ?? ""], lines: detail?.lines ?? [] }), [nav.agent.name, detail?.project.client_name, detail?.lines]);
   const saidOn = event ? toLocalInput(event.occurred_at, tz).slice(0, 10) : "";
   const clear = useMemo(() => facts.filter((f) => !saidNotTrue(f) && isConfident(f, context, saidOn)).map((f) => f.id), [facts, context, saidOn]);
-  const confident = clear.length;
+  // One with words that wait to be saved is not approved in its old ones. The words are not in the state, so this is read each time.
+  const unsaved = (f: Fact) => {
+    const kept = f.verdict === "declined" ? null : readEdit<Draft>(typist, f);
+    return !!kept && (kept.moved || JSON.stringify(kept.draft) !== JSON.stringify(toDraft(f)));
+  };
+  const ready = clear.filter((id) => id !== editId && !facts.some((f) => f.id === id && unsaved(f)));
+  const confident = ready.length;
   const checks = event?.checks ?? {};
   const shownChecks = CHECKS.filter((c) => checksFor(event?.source).includes(c.key));
   const checksLeft = shownChecks.filter((c) => !checks[c.key]).length;
@@ -730,8 +736,9 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     return mine;
   }
 
-  function startEdit(fact: Fact) {
-    if (readOnly) return;
+  /** Opens the edit form. Answers what the VA has to know first: that the note has another day now. */
+  function startEdit(fact: Fact): string | null {
+    if (readOnly) return null;
     setFocusId(fact.id);
     setEditId(fact.id);
     editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)), day: fact.follow_up_date ?? null };
@@ -740,7 +747,16 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setDraft(kept ?? plain);
     // What the note already carries is shown, and what was typed. The rest opens on demand.
     setMore(fillsMore(plain) || (!!kept && (fillsMore(kept) || kept.section !== plain.section || kept.tag !== plain.tag || kept.subject !== plain.subject)));
-    say(fact.id, back?.moved ? `${dayNow(fact.follow_up_date ?? null)} Check it again.` : null);
+    const news = back?.moved ? `${dayNow(fact.follow_up_date ?? null)} Check it again.` : null;
+    say(fact.id, news);
+    return news;
+  }
+
+  /** Before Submit: a note with words that were not saved opens with them. A save that is on its way is waited for. */
+  function openUnsaved(): boolean {
+    const note = facts.find((f) => !(f.id in saving.current) && unsaved(f));
+    if (note) say(note.id, startEdit(note) ?? "Save or cancel this first.");
+    return !!note;
   }
 
   /** Opens the note with a ticket already filled in from its words. */
@@ -1005,6 +1021,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   async function submit() {
     if (!detail || !event) return;
+    // A save that failed while this box was open has brought its form back, or left its words waiting.
+    if (!quiet || openUnsaved()) {
+      setConfirm(false);
+      return quiet ? undefined : openEdit();
+    }
     setBusy(true);
     say("submit", null);
     try {
@@ -1072,7 +1093,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   /** Approves every undecided note that is clear, in one step. Undo is offered in the same place. */
   function approveConfident() {
-    const ids = clear;
+    const ids = ready;
     if (readOnly || ids.length === 0) return;
     say("bulk", null);
     for (const id of ids) say(id, null);
@@ -1164,6 +1185,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
       return;
     }
     if (!quiet) return openEdit();
+    if (openUnsaved()) return;
     if (!checksDone) {
       setNudge(true);
       window.setTimeout(() => setNudge(false), 2200);

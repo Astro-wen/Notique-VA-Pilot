@@ -31,6 +31,8 @@ test("rc-2: kept words never bring back the day the note had before the User mov
   // A day the VA typed comes back with the words while the note still has the day it was typed over.
   keepEdit("lorna", promise, { ...draft, follow_up_date: "2027-01-08" });
   assert.equal(readEdit<typeof draft>("lorna", promise)?.draft.follow_up_date, "2027-01-08");
+  // That save arrived though its answer was lost: nothing was moved by anybody else.
+  assert.equal(readEdit("lorna", { ...promise, follow_up_date: "2027-01-08" })?.moved, false);
   dropEdit("lorna", promise.id);
 });
 
