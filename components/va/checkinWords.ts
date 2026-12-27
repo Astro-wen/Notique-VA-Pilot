@@ -69,6 +69,22 @@ function numbered(lines: string[]): { lines: string[]; last: number; next: numbe
   return { lines: out, last, next };
 }
 
+/** The words in the box as the VA took them up, with what they ask. */
+export interface TookUp {
+  message: string;
+  items: CheckinItem[];
+}
+
+/**
+ * What the words in the box ask: what is picked, and what they asked when the VA took them up, also once the User has
+ * answered it. One whose sentence the VA takes out of the words is no longer asked. took: before the last change.
+ */
+export function asksIn(text: string, picked: CheckinItem[], took: TookUp | null): CheckinItem[] {
+  if (!text.trim()) return [];
+  const before = (took?.items ?? []).filter((it) => picked.some((p) => keyOf(p) === keyOf(it)) || text.includes(askLine(it)) || !took?.message.includes(askLine(it)));
+  return [...before, ...picked.filter((p) => !before.some((it) => keyOf(it) === keyOf(p)))];
+}
+
 /** Words the VA wrote, with one more thing asked behind the last question. asked: what the message asks about already. */
 export function withLine(text: string, item: CheckinItem, asked: CheckinItem[] = []): string {
   const { lines, last, next } = numbered(text.trimEnd().split("\n"));

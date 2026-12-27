@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compose, firstToAsk, keyOf, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
+import { asksIn, compose, firstToAsk, keyOf, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
 import { askAboutNote, askedFrom, hereToday, questionToUser, reachedAt, waitFromQuestion, saysWho } from "@/lib/server/checkin";
 import { askWith } from "@/lib/server/questions";
 import type { CheckinItem } from "@/lib/types";
@@ -71,6 +71,25 @@ test("hv2-2: a newer question does not take the place of the one that stands in 
   assert.deepEqual(ids([b], [keyOf(a)], null), ["b"]);
   assert.deepEqual(toAsk([b], [keyOf(a)], null, true), []);
   assert.deepEqual(ids([a], [keyOf(a), keyOf(b)], null), ["a"]);
+});
+
+test("hv2-2: a question that was answered during the call is still what the words ask, until its sentence is taken out", () => {
+  const ids = (items: CheckinItem[]) => items.map((i) => i.id);
+  const said = compose([SHED], "Morgan", "Patrick");
+  const took = { message: said, items: [SHED] };
+  // Answered, so it is no longer picked: copied, with a word added, and with another one asked behind it.
+  assert.deepEqual(ids(asksIn(said, [], took)), [SHED.id]);
+  assert.deepEqual(ids(asksIn(`${said} Thanks`, [], took)), [SHED.id]);
+  assert.deepEqual(ids(asksIn(withLine(said, HOA, []), [HOA], took)), [SHED.id, HOA.id]);
+  // In the VA's own words from the start.
+  assert.deepEqual(ids(asksIn("Does the shed stay? Thanks", [], { message: "Does the shed stay?", items: [SHED] })), [SHED.id]);
+  // Taken out of the words, or no words at all: not asked. Another question in the box is no trace of it.
+  assert.deepEqual(asksIn("Hi Morgan.", [], took), []);
+  assert.deepEqual(asksIn("", [HOA], took), []);
+  assert.deepEqual(ids(asksIn(compose([HOA], "Morgan", "Patrick"), [HOA], took)), [HOA.id]);
+  // Nobody answered: it is asked once, and nothing is asked that was not picked.
+  assert.deepEqual(ids(asksIn(said, [SHED], took)), [SHED.id]);
+  assert.deepEqual(ids(asksIn(said, [SHED], null)), [SHED.id]);
 });
 
 test("a question waits from the VA's first message since the User last wrote, in the User's days", () => {

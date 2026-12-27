@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
-import { MOST_ASKED, compose, keyOf, toAsk, withLine, withoutLine } from "./checkinWords";
+import { MOST_ASKED, asksIn, compose, keyOf, toAsk, withLine, withoutLine, type TookUp } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
@@ -22,7 +22,7 @@ const NEWS = 3;
 /* The message being written survives a look at a ticket and back. It is kept per user, for the day. */
 const draftKey = (agentId: string) => `notique.checkin.${agentId}`;
 const today = () => new Date().toDateString();
-/** The words are kept only once the VA has changed them. Without them the message follows what it asks. */
+/** The words are kept once the VA has changed them or said how they go. Without them the message follows what it asks. */
 interface Draft {
   text: string | null;
   asks: string[] | null;
@@ -30,12 +30,14 @@ interface Draft {
   how?: string | null;
   /** The last try to log or send it, so that the same words sent again are the same check-in. */
   tried?: Try | null;
+  /** What those words ask, as the VA took them up. */
+  took?: CheckinItem[] | null;
 }
 function readDraft(agentId: string): Draft | null {
   try {
     const raw = window.sessionStorage.getItem(draftKey(agentId));
-    const kept = raw ? (JSON.parse(raw) as { day?: string; text?: unknown; asks?: unknown; how?: unknown; tried?: Try | null }) : null;
-    return kept && kept.day === today() ? { text: typeof kept.text === "string" ? kept.text : null, asks: Array.isArray(kept.asks) ? kept.asks.filter((k) => typeof k === "string") : null, how: typeof kept.how === "string" ? kept.how : null, tried: kept.tried ?? null } : null;
+    const kept = raw ? (JSON.parse(raw) as { day?: string; text?: unknown; asks?: unknown; how?: unknown; tried?: Try | null; took?: unknown }) : null;
+    return kept && kept.day === today() ? { text: typeof kept.text === "string" ? kept.text : null, asks: Array.isArray(kept.asks) ? kept.asks.filter((k) => typeof k === "string") : null, how: typeof kept.how === "string" ? kept.how : null, tried: kept.tried ?? null, took: Array.isArray(kept.took) ? kept.took.filter((it) => typeof it?.id === "string" && typeof it.title === "string") : null } : null;
   } catch {
     return null;
   }
@@ -98,7 +100,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
   // Logged or sent again after a lost answer, the same message is one check-in.
   const tried = useRef<Try | null>(null);
   // What the words in the box ask, as they stood when the VA took them up. A question that is answered during the call was asked all the same.
-  const took = useRef<ReturnType<typeof asking> | null>(null);
+  const took = useRef<TookUp | null>(null);
   // The question that stands in the message by itself.
   const shown = useRef<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -130,6 +132,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setAsks(kept?.asks ?? null);
     setHow(kept?.how ?? null);
     tried.current = kept?.tried ?? null;
+    took.current = kept?.text && kept.took ? { message: kept.text, items: kept.took } : null;
     setFail(null);
     setSent(null);
     setLeaving([]);
@@ -143,21 +146,26 @@ export function Checkin({ nav }: { nav: VaNav }) {
       </div>
     );
 
-  function edit(next: string) {
-    took.current = asking(next, picked);
+  const asked = () => (took.current?.message === message ? took.current.items : picked);
+
+  /** The words in the box, what they ask, and how they go, kept for a look elsewhere and back. */
+  function keep(text: string, items: CheckinItem[], way: string | null) {
+    took.current = { message: text, items };
     setTouched(true);
-    setTyped(next);
+    setTyped(text);
     setAsks(pickedKeys);
-    setSent(null);
-    keepDraft(nav.agent.id, { text: next, asks: pickedKeys, how, tried: tried.current });
+    keepDraft(nav.agent.id, { text, asks: pickedKeys, how: way, tried: tried.current, took: items });
   }
 
-  /** From here on the words in the box are the ones that go out, whatever a refresh brings: the VA has said how they go, or they are on their way. */
-  function hold() {
-    took.current = asked();
-    setTouched(true);
-    setTyped(message);
-    setAsks(pickedKeys);
+  function edit(next: string) {
+    keep(next, asksIn(next, picked, { message, items: asked() }), how);
+    setSent(null);
+  }
+
+  /** From here on the words in the box are the ones that go out, whatever a refresh brings: the VA has said how they go, or they are on their way. Where nothing is asked there are none to hold. */
+  function hold(way = how) {
+    if (message.trim()) keep(message, asked(), way);
+    else keepDraft(nav.agent.id, { text: touched ? typed : null, asks, how: way, tried: tried.current });
   }
 
   /** Puts this item in the message as well, or takes it out. Words the VA wrote stay. */
@@ -168,12 +176,14 @@ export function Checkin({ nav }: { nav: VaNav }) {
     const own = touched && message.trim() && message !== compose(picked, first, mine);
     const held = (how !== null || (touched && message.trim())) && next.length ? compose(next, first, mine) : null;
     const text = own ? (into ? withLine(message, item, picked) : withoutLine(message, item)) : held;
-    took.current = null;
+    // What was answered meanwhile and still stands in the words is asked with the rest.
+    const items = text === null ? [] : asksIn(text, next, { message, items: asked().filter((it) => keyOf(it) !== key) });
+    took.current = text === null ? null : { message: text, items };
     setTouched(text !== null);
     setTyped(text ?? "");
     setAsks(next.map(keyOf));
     setSent(null);
-    keepDraft(nav.agent.id, { text: own ? text : null, asks: next.map(keyOf), how, tried: tried.current });
+    keepDraft(nav.agent.id, { text, asks: next.map(keyOf), how, tried: tried.current, took: items });
   }
 
   /** What the message asked is on record. The next item is up, and its message is ready. */
@@ -186,14 +196,12 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setAsks(null);
     keepDraft(forUser, null);
   }
-  const asked = () => (took.current?.message === message ? took.current : asking(message, picked));
 
   /** The same words the same way are the same check-in, also when a question in them was answered since the first try. */
   function again<T extends { agent_id: string; channel: string; message: string }>(fn: string, what: T): T & { id: string } {
     tried.current = sameTry(tried.current, { fn, agent_id: what.agent_id, channel: what.channel, message: what.message });
-    hold();
     // The answer may be lost and the page left: the next press has to find the same words and the same try.
-    if (what.message.trim()) keepDraft(what.agent_id, { text: what.message, asks: pickedKeys, how, tried: tried.current });
+    hold();
     return { ...what, id: tried.current.id };
   }
 
@@ -202,7 +210,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setFail(null);
     try {
       const forUser = nav.agent.id;
-      const next = await rpc<CheckinResult>("logCheckin", again("log", { agent_id: forUser, channel, ...asked() }));
+      const next = await rpc<CheckinResult>("logCheckin", again("log", { agent_id: forUser, channel, ...asking(message, asked()) }));
       // Ignore the answer if the VA has switched to another user in the meantime.
       if (current.current !== forUser) return;
       setData(next);
@@ -226,7 +234,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setSent(null);
     try {
       const forUser = nav.agent.id;
-      const next = await rpc<CheckinResult & { delivery: { sent: string[]; failed: string[] } }>("sendCheckin", again("send", { agent_id: forUser, channel: via, ...asked() }));
+      const next = await rpc<CheckinResult & { delivery: { sent: string[]; failed: string[] } }>("sendCheckin", again("send", { agent_id: forUser, channel: via, ...asking(message, asked()) }));
       if (current.current !== forUser) return;
       setData(next);
       // A load that was on its way before this would bring back what was just asked.
@@ -332,7 +340,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
         }
       />
 
-      {answered.list.length === 0 ? (
+      {answered.list.length === 0 && !message.trim() ? (
         <>
           <Card className="mt-4">
             <Empty icon={<MessagesSquare className="h-5 w-5" />} title={`Nothing is waiting on ${first}`} action={data.reach.smsTo || data.reach.emailTo ? <div className="flex flex-wrap justify-center gap-x-4 gap-y-1.5">{contact(data.reach.smsTo, data.reach.emailTo)}</div> : undefined} />
@@ -344,6 +352,11 @@ export function Checkin({ nav }: { nav: VaNav }) {
         <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
           <div className="space-y-5">
             {answers}
+            {answered.list.length === 0 ? (
+              <Card>
+                <Empty icon={<MessagesSquare className="h-5 w-5" />} title={`Nothing is waiting on ${first}`} />
+              </Card>
+            ) : null}
             {GROUPS.map((kinds, at) => {
               const rows = answered.list.filter((it) => kinds.includes(it.kind));
               if (rows.length === 0) return null;
@@ -497,7 +510,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                   value={channel}
                   onChange={(e) => {
                     setHow(e.target.value);
-                    hold();
+                    hold(e.target.value);
                   }}
                 >
                   <option value="text">I sent it by text</option>
