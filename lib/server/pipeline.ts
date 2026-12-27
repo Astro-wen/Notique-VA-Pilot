@@ -210,11 +210,20 @@ export async function docxToText(buffer: Buffer): Promise<string> {
   }
 }
 
-/** The text of a file, also of one that Windows saved as Unicode. A PDF, or anything else that is no text, fails like a broken document. */
+/** The text of a file, also of one that Windows saved as Unicode or in its older form. A PDF, or anything else that is no text, fails like a broken document. */
 export function textOf(buffer: Buffer): string {
   if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString("utf16le");
   if (buffer.subarray(0, 4).toString("latin1") === "%PDF" || buffer.subarray(0, 1000).includes(0)) throw failed("a file could not be read", "it holds no text", UNREADABLE);
-  return buffer.toString("utf8");
+  const text = buffer.toString("utf8");
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    return text;
+  } catch {
+    // The older form of Windows: "Iñaki" and curly quotes in single bytes. Not a Unicode text with one broken letter, and not one in another alphabet.
+    const lost = text.match(/\ufffd/g)?.length ?? 0;
+    const whole = text.match(/[^\x00-\x7f\ufffd]/g)?.length ?? 0;
+    return whole > lost || lost * 4 > buffer.length ? text : new TextDecoder("windows-1252").decode(buffer);
+  }
 }
 
 /* ------------------------------------------------------------------ */

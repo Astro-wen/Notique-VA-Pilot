@@ -270,6 +270,16 @@ test("a document that cannot be opened says so, and nothing about trying again",
   assert.equal(conversationProblem("This file could not be read. Ask for another copy."), "This file could not be read. Ask for another copy.");
 });
 
+test("hd2-4: a text saved in the older form of Windows keeps its letters", () => {
+  const old = (text: string) => Buffer.from([...text].map((c) => (c === "’" ? 0x92 : c === "“" ? 0x93 : c === "”" ? 0x94 : c.charCodeAt(0))));
+  for (const text of ["Mañana llamo al inspector Iñaki. ¿Cómo están?", "Dana: I’ll call Peña, the “good” one."]) assert.equal(textOf(old(text)), text);
+  assert.equal(textOf(Buffer.from("Mañana llamo a Iñaki, I’ll wait")), "Mañana llamo a Iñaki, I’ll wait");
+  // One broken letter in a Unicode text costs that letter only. Chinese in its own older form was never read.
+  assert.equal(textOf(Buffer.concat([Buffer.from("李丽：下周五"), Buffer.from([0xe5])])), "李丽：下周五\ufffd");
+  assert.ok(textOf(Buffer.from([0xc0, 0xee, 0xc0, 0xf6, 0xa3, 0xba, 0xcf, 0xc2, 0xd6, 0xdc])).includes("\ufffd"));
+  assert.equal(textOf(Buffer.from("A sign that was lost before: \ufffd")), "A sign that was lost before: \ufffd");
+});
+
 test("hd-5: a file that is no text says so, and a text saved as Unicode is read", () => {
   const talk = "Dana: Can we see it on Friday?";
   for (const bytes of [Buffer.from(talk), Buffer.from(`\ufeff${talk}`), Buffer.from(`\ufeff${talk}`, "utf16le")]) assert.deepEqual(parseTranscriptText(textOf(bytes)).map((l) => [l.speaker, l.text]), [["Dana", "Can we see it on Friday?"]]);
