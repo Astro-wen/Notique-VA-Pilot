@@ -750,3 +750,18 @@ test("va13j-6 (R32), again: a next Friday written as another weekday keeps its l
   assert.equal(line("Harriet calls on Monday, December 28.", `I call on Monday. ${F}`), null);
   assert.equal(line("Harriet calls on Monday, December 28.", `I call on the 28th. ${F}`), null);
 });
+
+test("va23j-1 (R32), again: we is nobody who only comes along", () => {
+  const line = (statement: string, speaker: string, quote: string, ...more: [string, string][]) => reasonOf(statement, [{ speaker, quote }], talk(["Harriet Sloane", "Leonard Buckley"], [speaker, quote], ...more, ["Harriet", "Thanks."]));
+  const MEET = "Harriet will meet Leonard and Curtis at the house.";
+  const missing = "The quote does not name Curtis.";
+  assert.equal(line(MEET, "Harriet", "We will meet at the house."), missing);
+  assert.equal(line(MEET, "Leonard", "We will meet you at the house.", ["Leonard", "Curtis Bell is the inspector."]), missing);
+  assert.equal(line(MEET, "Leonard", "We will meet you at the house.", ["Leonard", "My inspector, Curtis, comes too."]), missing);
+  assert.equal(line(MEET, "Harriet", "We will meet at the house.", ["Harriet", "I see Leonard and Curtis then."], ["Leonard", "Curtis is our roofer."]), missing);
+  assert.equal(line("Curtis wants the furnace replaced.", "Leonard", "We want the furnace replaced.", ["Leonard", "Me and Curtis looked at the attic."]), missing);
+  // The two who sell are still we, also when only the note names both.
+  assert.equal(line("Leonard and Dottie want to sell.", "Leonard", "We want to sell."), null);
+  assert.equal(line("Dottie wants to sell.", "Leonard", "We want to sell.", ["Leonard", "My wife Dottie met the inspector."]), null);
+  assert.equal(line("Dottie wants to sell.", "Leonard", "We want to sell.", ["Leonard", "Dottie and I bought it in 1993."]), null);
+});

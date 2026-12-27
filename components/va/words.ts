@@ -448,8 +448,8 @@ function notCarried(note: Quoted, context: NoteContext): string | null {
   const time = noteTimes(note.statement).find((t) => !elsewhere && !times.some((q) => sameTime(t, q)));
   if (time) return `${does} ${time.hour}${time.minute || !time.half ? `:${String(time.minute).padStart(2, "0")}` : ""}${time.half ? ` ${time.half.toUpperCase()}M` : ""}.`;
   const found = `${text}\n${quotes.map((q) => `${q.speaker} ${context.names?.[q.speaker] ?? ""}`).join("\n")}\n${context.own.join("\n")}`;
-  const we = /\b(?:[Ww]e|[Oo]urs?|[Uu]s)\b/.test(text);
-  const person = foreign || OTHER_LETTERS.test(text) ? undefined : peopleIn(note.statement, namesOf(context)).find((p) => !p.words.some((w) => holdsWord(found, w)) && !(we && isWith(p.words, note.statement, context)));
+  const we = quotes.filter((q) => /\b(?:[Ww]e|[Oo]urs?|[Uu]s)\b/.test(q.quote)).map((q) => speakerOf(q.speaker, context));
+  const person = foreign || OTHER_LETTERS.test(text) ? undefined : peopleIn(note.statement, namesOf(context)).find((p) => !p.words.some((w) => holdsWord(found, w)) && !(we.length && isWith(p.words, note.statement, we, context)));
   return person ? `${name} ${person.name}.` : null;
 }
 
@@ -463,16 +463,20 @@ function namesDayOf(text: string, statement: string, said?: string): boolean {
   return on.some((d) => new RegExp(`\\b${WEEKDAYS[d].slice(0, 3)}(?:s|nes|rs?|ur)?(?:day)?s?\\b`, "i").test(plain)) || (!!said && daysNamed(plain, said).some((d) => days.includes(d))) || days.some((d) => new RegExp(`\\b(?:${Number(d.slice(8))}(?:st|nd|rd|th)|0?${Number(d.slice(5, 7))}/0?${Number(d.slice(8))})\\b`).test(plain));
 }
 
-/** Whether a person decides with the client: "Tom and Karen", "my wife Karen". Then "we" is Karen as well. */
-function isWith(words: string[], statement: string, context: NoteContext): boolean {
+/** Whether a person decides with the client: "Tom and Karen", "my wife Karen". Then "we" is Karen as well. The note itself tells it only where the client says "we" (`we` has who says it). */
+function isWith(words: string[], statement: string, we: string[], context: NoteContext): boolean {
   const client = (context.own[1] ?? "").split(/[^\p{L}'’-]+/u).filter((w) => /^\p{Lu}/u.test(w)).map(bareName);
   const [who, theirs] = [words, client].map((of) => `(?:${of.map((w) => w.replace(/[^\p{L}'-]/gu, "").replace(/'/g, "['’]")).join("|")})`);
   if (!client.length || words.some((w) => client.some((c) => w === `${c}s` || w === `${c}es`))) return !!client.length;
   const last = "(?:\\s+[\\p{L}'’-]+)?";
   const pair = new RegExp(`(?<!\\p{L})(?:${theirs}${last}\\s+(?:and|&)\\s+${who}|${who}${last}\\s+(?:and|&)\\s+${theirs})(?!\\p{L})`, "iu");
-  const mine = new RegExp(`(?<!\\p{L})(?:my\\s+(?:wife|husband|partner|spouse|fianc[eé]e?),?\\s+${who}|${who}\\s+and\\s+I|(?:me|I)\\s+and\\s+${who})(?!\\p{L})`, "iu");
-  const same = (text: string) => bareLetters(text);
-  return pair.test(same(statement)) || context.lines.some((l) => pair.test(same(l.text)) || (l.speaker.split(/\s+/).some((w) => client.includes(bareName(w))) && mine.test(same(l.text))));
+  const mine = new RegExp(`(?<!\\p{L})(?:my\\s+(?:wife|husband|partner|spouse|fianc[eé]e?),?\\s+${who}|(?:${who}${last}\\s+and\\s+I|(?:me|I)\\s+and\\s+${who})\\s+(?:(?:both|really|would|also|just|have|had)\\s+){0,2}(?:want|own|buy|bought|sell|sold|decide|live|like|love)[ds]?)(?!\\p{L})`, "iu");
+  // "Curtis Bell is the inspector": somebody with a trade does not decide with the client.
+  const trade = "(?:inspector|lender|agent|realtor|broker|banker|contractor|builder|roofer|plumber|electrician|painter|mason|photographer|stager|appraiser|attorney|lawyer|neighbou?r|tenant|landlord|mover|cleaner|handyman|gardener|loan\\s+officer)(?!\\p{L})";
+  const works = new RegExp(`(?<!\\p{L})(?:${who}(\\s+(?!(?:is|was|at|from|with)\\b)[\\p{L}'’-]+)?(?:,|\\s+(?:is|was)|['’]s)?\\s+(?:(?:the|my|our|your|an?|home|house)\\s+){1,2}${trade}|${who}(\\s+(?!(?:is|was|at|from|with)\\b)[\\p{L}'’-]+)?(?:,|\\s+(?:is|was))?\\s+(?:at|from|with)\\s+the\\s+(?:bank|title|lender|office)|${trade},?\\s+(?:is\\s+|named\\s+|called\\s+)?${who})(?!\\p{L})`, "giu");
+  const isClient = (speaker: string) => speaker.split(/\s+/).some((w) => client.includes(bareName(w)));
+  const lines = context.lines.map((l) => ({ client: isClient(speakerOf(l.speaker, context)), text: bareLetters(l.text) }));
+  return !lines.some((l) => [...l.text.matchAll(works)].some((m) => !/^\s+\p{Ll}/u.test(m[1] ?? m[2] ?? ""))) && ((we.some(isClient) && pair.test(bareLetters(statement))) || lines.some((l) => pair.test(l.text) || (l.client && mine.test(l.text))));
 }
 
 const WEEKDAY = /(?<!\b(?:next|every|each|any|most|an?)\s)(?<!\b(?:every|each|any|most)\s(?:\w+day(?:,|\sand|\sor)*\s)+)\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b/;
