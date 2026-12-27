@@ -1945,7 +1945,9 @@ async function readAgain(event: { id: string; audio_path: string | null; raw_tex
   } else if (event.source_path) {
     // A screenshot thread or an uploaded file that could not be read the first time.
     const kept = await screenshotsOf(event.id);
-    const images = kept.length ? kept : IMAGE.test(event.source_path) ? [event.source_path] : [];
+    // The first picture alone would pass for the whole of it.
+    if (!kept && IMAGE.test(event.source_path)) throw new PipelineError(FILE_MISSING);
+    const images = kept?.length ? kept : IMAGE.test(event.source_path) ? [event.source_path] : [];
     await setEventStatus(event.id, "extracting", { error: null });
     await ingestSource(event.id, images.length ? { imagePaths: images } : { filePath: event.source_path });
   } else {
@@ -1960,10 +1962,10 @@ async function movedTo(p: Profile, eventId: string): Promise<string | null> {
   return last?.actor_id === p.id ? last.detail?.to ?? null : null;
 }
 
-/** The screenshots a conversation was read from. Its own row names only the first. */
-async function screenshotsOf(eventId: string): Promise<string[]> {
-  const made = (await db().from("audit_log").select("detail").eq("action", "event.create").eq("object_id", eventId).limit(1)).data as { detail: { image_paths?: string[] } | null }[] | null;
-  return made?.[0]?.detail?.image_paths ?? [];
+/** The screenshots a conversation was read from. Its own row names only the first. Null when there is no record of how it was made. */
+async function screenshotsOf(eventId: string): Promise<string[] | null> {
+  const [made] = q(await db().from("audit_log").select("detail").eq("action", "event.create").eq("object_id", eventId).limit(1)) as { detail: { image_paths?: string[] } | null }[];
+  return made ? made.detail?.image_paths ?? [] : null;
 }
 
 /** On a note: these older ones stay closed because of it, since the conversation that closed them is open again or gone. */
@@ -4531,7 +4533,8 @@ export const handlers: Record<string, Handler> = {
     if (twin) return stripEvent(twin, p.role === "agent");
     const event = wrote(res) as any;
     // The screenshot paths are kept here so a failed read can be retried later.
-    await audit(p, "event.create", "event", event.id, { source, image_paths: imagePaths.length ? imagePaths : undefined });
+    const record = () => db().from("audit_log").insert({ actor_id: p.id, action: "event.create", object_type: "event", object_id: event.id, detail: { source, image_paths: imagePaths.length ? imagePaths : undefined } });
+    if ((await record()).error && imagePaths.length) await record();
 
     if (audioPath) {
       try {
@@ -4626,7 +4629,7 @@ export const handlers: Record<string, Handler> = {
         await cancelWith(p, event, leaving.open);
         await withdraw(p.name.split(" ")[0], notes, didWith(p, event.title, "deleted"));
       }
-      const paths = Array.from(new Set([event.audio_path, event.source_path, ...(await screenshotsOf(event.id))].filter(Boolean))) as string[];
+      const paths = Array.from(new Set([event.audio_path, event.source_path, ...((await screenshotsOf(event.id).catch(() => null)) ?? [])].filter(Boolean))) as string[];
       const files = paths.length ? await db().storage.from(BUCKET).remove(paths) : null;
       if (files?.error) logDetail("recording not deleted", files.error);
       wrote(await db().from("events").delete().eq("id", event.id).select("id"));

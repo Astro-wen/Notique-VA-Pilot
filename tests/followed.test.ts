@@ -1491,6 +1491,58 @@ test("hm3-3: a recording that is not written out after two hours has failed, who
   }
 });
 
+test("hm3-4: Try again reads every screenshot, or says that they are missing", async () => {
+  const paths = [1, 2, 3].map((n) => `${USER.id}/${PROJECT}/s${n}.png`);
+  const [inner, seen] = [globalThis.fetch, [] as number[]];
+  let refuse: string | null = null;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes("/storage/v1/object/sign/")) return Response.json({ signedURL: "/object/sign/x?token=t" });
+    if (url.includes("/audit_log") && (init?.method ?? "GET") === refuse) {
+      if (refuse === "POST") refuse = null;
+      return Response.json({ message: "down" }, { status: 503 });
+    }
+    if (url.startsWith("http://model.invalid")) {
+      const content = JSON.parse(String(init?.body)).messages.at(-1).content;
+      if (Array.isArray(content)) {
+        seen.push(content.filter((c: Row) => c.type === "image_url").length);
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ messages: [{ sender: "Me", text: "Our tour is at three tomorrow." }] }) } }] });
+      }
+    }
+    return inner(input, init);
+  };
+  try {
+    answer = { summary: "A summary.", settles: [], speakers: {}, facts: [] };
+    const failed = (over: Row = {}) => {
+      const row: Row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title: "Texts", source: "text_upload", event_type: "messages", status: "failed", audio_path: null, source_path: paths[0], raw_text: null, error: "x", occurred_at: DEC21, created_at: DEC21, status_changed_at: DEC21, ...over };
+      tables.events.push(row);
+      return row;
+    };
+    const made = (row: Row, detail: Row) => tables.audit_log.push({ id: randomUUID(), at: DEC21, action: "event.create", object_type: "event", object_id: row.id, detail });
+    const again = async (row: Row) => (await va("retryEvent", { event_id: row.id }), [row.status, row.error, seen.splice(0)]);
+    const [three, one, lost] = [failed(), failed(), failed()];
+    made(three, { image_paths: paths });
+    made(one, { image_paths: [paths[0]] });
+    assert.deepEqual([await again(three), await again(one)], [["ready", null, [3]], ["ready", null, [1]]]);
+    // No record of how many there were.
+    assert.deepEqual(await again(lost), ["failed", "The file is missing. Delete this and add it again.", []]);
+    // The record is there and cannot be read now: it can be tried again.
+    const down = failed();
+    made(down, { image_paths: paths });
+    refuse = "GET";
+    assert.deepEqual(await again(down), ["failed", "We could not read this conversation.", []]);
+    refuse = null;
+    assert.deepEqual(await again(down), ["ready", null, [3]]);
+    // A record that is not written the first time is written the second.
+    refuse = "POST";
+    const { id } = await user("createEvent", { project_id: PROJECT, title: "Texts", source: "text_upload", event_type: "messages", image_paths: paths.map((p) => p.replace("/s", "/t")), occurred_at: DEC21 });
+    assert.equal(tables.audit_log.find((a) => a.action === "event.create" && a.object_id === id)?.detail.image_paths.length, 3);
+    for (let i = 0; i < 200 && !tables.audit_log.some((a) => a.action === "event.extract" && a.object_id === id); i += 1) await new Promise((r) => setTimeout(r, 5));
+  } finally {
+    globalThis.fetch = inner;
+  }
+});
+
 test("move: a doubt it had raised is over, and one that is read or held by the VA waits", async () => {
   gil();
   const { second, cleaners } = await connie();
