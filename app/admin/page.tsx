@@ -718,7 +718,8 @@ function AdminPage() {
         <PageHeader
           title="People"
           right={
-            <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => add.show("agent")}>
+            // Not before the VAs are known: the window offers them when it opens.
+            <Button variant="primary" icon={<Plus className="h-4 w-4" />} disabled={!data} onClick={() => add.show("agent")}>
               Add person
             </Button>
           }
