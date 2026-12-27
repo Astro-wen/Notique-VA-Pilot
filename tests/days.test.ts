@@ -126,6 +126,15 @@ test("o21: a promise the model wrote down as well opens one ticket", async () =>
   // Two promises in one line are two.
   both[1].statement = "Diane will book the photographer for 14 Birch Lane.";
   const two = await extractFacts({ lines: [{ start_ms: null, speaker: "Diane", text: "I will write the offer for 14 Birch Lane. And I will book the photographer" }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Phoenix", priorFacts: [], ...CAROL, fromEmail: false });
+  // rd-3: the verb alone makes them no twins, and where nothing else is named it still does.
+  const pair = async (decision: string, promise: string, text: string) => {
+    both[0].statement = decision;
+    both[1].statement = promise;
+    return (await extractFacts({ lines: [{ start_ms: null, speaker: "Diane", text }], eventTitle: "Call", eventType: "call", occurredAt: "2026-12-24T10:00:00-07:00", timezone: "America/Phoenix", priorFacts: [], ...CAROL, fromEmail: false })).facts.map((f) => f.section);
+  };
+  assert.deepEqual(await pair("Diane will send the offer to the sellers.", "Diane will send Carol three comps by Monday, December 28.", "I will send the offer to the sellers tonight and I will send you three comps on Monday."), ["next_steps", "next_steps"]);
+  assert.deepEqual(await pair("Diane will email the lender about the rate.", "Diane will email Carol the comps.", "I will email the lender and I will email you the comps."), ["next_steps", "next_steps"]);
+  assert.deepEqual(await pair("Diane will email Teri.", "Diane will email Teri about the rate.", "I will email Teri about the rate."), ["decisions", "next_steps"]);
   globalThis.fetch = real;
   assert.deepEqual(out.facts.map((f) => f.section), ["decisions", "next_steps"]);
   assert.deepEqual(two.facts.map((f) => [f.section, f.tag, f.suggested_task?.title]), [["next_steps", "User", "Diane will write the offer at $450,000"], ["next_steps", "User", undefined]]);

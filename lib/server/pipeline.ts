@@ -659,8 +659,11 @@ ${transcript}`;
   const guessedParty = onlyThey(input.lines.map((l) => l.text), `${input.agentFullName ?? ""} ${input.agentName ?? ""} ${input.project.client_name}`);
   const rightDate = (text: string) => withoutWrongDate(text, eventDay, heard);
   const plain = (text: string) => onlySaid(withoutOnFile(rightDate(withoutPassing(asCalled(text)))), given, year);
-  // What is done to what, without names, streets and numbers.
+  // What is done to what, without names, streets and numbers. Two are the same work by the thing, because "send" is in many promises (the verbs of saysWork).
   const plainWords = (text: unknown) => (String(text ?? "").match(/(?<![\p{L}\p{N}])\p{Ll}{4,}/gu) ?? []).filter((w) => !/^(?:will|with|from|that|this)$/.test(w));
+  const things = (words: string[]) => words.filter((w) => !/^(?:write|send|draft|prepare|email|call|find|look|book|order)$/.test(w));
+  // One that names no thing in plain words, "Walter will email Teri", is told by its verb as before.
+  const sameWork = (a: string[], b: string[]) => (things(a).length && things(b).length ? things(a).some((w) => things(b).includes(w)) : a.some((w) => b.includes(w)));
   const herOwnWords = (line: RawLine) =>
     (input.fromEmail ? citesUser([line], input.agentFullName) : [input.agentFullName, input.agentName, "Me"].includes(line.speaker)) && /\b(?:I|we)(?:['’]ll|\s+will)\b/i.test(line.text);
   for (const f of rawFacts) {
@@ -680,7 +683,7 @@ ${transcript}`;
     const statement = section === "questions" && /\bmeant?\b/.test(found) ? found : later.write(found, unique);
     const fromHer = !input.fromEmail || unique.every((n) => citesUser([input.lines[n]], input.agentFullName));
     // "I will write the offer for 14 Birch Lane", filed as a decision, is the User's promise. Not where the model wrote the promise down as well.
-    const moved = section === "decisions" && fromHer && saysWork(statement) && unique.some((n) => herOwnWords(input.lines[n])) && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement) && !rawFacts.some((g) => g.section === "next_steps" && Array.isArray(g.lines) && g.lines.some((n) => unique.includes(Number(n) - 1)) && plainWords(g.statement).some((w) => plainWords(statement).includes(w)));
+    const moved = section === "decisions" && fromHer && saysWork(statement) && unique.some((n) => herOwnWords(input.lines[n])) && promisedBy(input.agentFullName ?? input.agentName, input.project.client_name, f.subject, statement) && !rawFacts.some((g) => g.section === "next_steps" && Array.isArray(g.lines) && g.lines.some((n) => unique.includes(Number(n) - 1)) && sameWork(plainWords(g.statement), plainWords(statement)));
     if (moved) section = "next_steps";
     const conf = Number(f.confidence);
     const st = f.suggested_task as Record<string, unknown> | undefined;
