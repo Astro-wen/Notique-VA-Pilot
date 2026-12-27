@@ -305,7 +305,7 @@ test("rb3-4: whatever call fails once while changes are asked for, the same pres
             assert.equal(said.filter((b) => b === words).length, 1, where);
             // A line of the product that is not stored is missed by nobody.
             if (table !== "task_messages") assert.deepEqual(said, [words, "Ruth asked for changes."], where);
-            await assert.rejects(as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note: "And shorter." }), undefined, where);
+            await assert.rejects(as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note: "And shorter." }), where);
           }
     assert.ok(faults > 10, String(faults));
   }
