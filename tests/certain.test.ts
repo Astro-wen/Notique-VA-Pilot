@@ -149,7 +149,7 @@ test("rd3-2: the day is only certain where nothing behind it takes it back or na
     "Can you do it the week before?", "Could we do it a week early?", "Let us do January first then.", "New Years works for me too.", "Oh, this one coming is fine too.", "Could you do Wednesday instead?",
     "Can you do it the 30th?", "Make it December 30 please.", "Can you do it tomorrow?", "Monday is better for me.", "That is too late. Can you do it before the holiday?", "Can I have it before New Year's?", "Dec 30 is good.", "The thirtieth would be better.",
     "12/30 works.", "How about Wed?", "Sat at 2?", "I need it within six days.", "Can you do it earlier?", "Let us push it a week.", "Two days before is better.", "Let us do the weekend.", "Can we do it next week?", "The holiday is fine with me.", "I would rather do it before then.", "Mejor el miércoles.",
-    "The photographer can come Wednesday.", "The painter could do Monday.", "I will send it by Tuesday.", "I will email you the offer by Tuesday.", "Jan one is fine.", "OK then, this Friday it is.",
+    "The photographer can come Wednesday.", "The painter could do Monday.", "I will send it by Tuesday.", "I will email you the offer by Tuesday.", "Jan one is fine.", "OK then, this Friday it is.", "Back to the original date.", "I got that wrong, we are home then.", "1st works.", "1-4 works.", "The upcoming one, right?", "Same day as the inspection.", "That is two weeks away!", "So six days from now?", "Can you send it now?",
   ]) {
     open([...OUT, back, "Yes, that works."]);
     open([...OUT, "And the roof?", "It is new.", "Good.", back]);
@@ -163,7 +163,7 @@ test("rd3-2: the day is only certain where nothing behind it takes it back or na
 
   // Nothing takes it back: said again, thanks, a month, a day of something that is certainly another work.
   const sure = (lines: string[]) => assert.equal(laterDays(lines, D).write(NOTE), "Harold will send the offer on Friday, January 8.", lines.join(" / "));
-  for (const more of ["Next Friday is good. I'll take the afternoon off.", "Friday the 8th, good.", "We still move at the end of February.", "I'll send you the disclosures before then.", "Happy New Year!", "This Friday is a holiday anyway.", "We close on January 29.", "I'll call you as soon as I hear."]) sure([...OUT, more]);
+  for (const more of ["Next Friday is good. I'll take the afternoon off.", "Friday the 8th, good.", "We still move at the end of February.", "I'll send you the disclosures before then.", "Happy New Year!", "This Friday is a holiday anyway.", "We close on January 29.", "I'll call you as soon as I hear.", "The painter needs two days.", "It is on 5th Avenue."]) sure([...OUT, more]);
   for (const more of ["The repair man comes Tuesday. It's only a spring.", "The painter comes on Monday. He needs two days.", "I'll email Curtis the address and the gate code by Tuesday.", "Yes, the movers are booked for the 28th."]) sure(["And when does the photographer come?", OUT[0], more]);
 });
 
