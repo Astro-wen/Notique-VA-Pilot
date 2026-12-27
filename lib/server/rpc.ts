@@ -3080,6 +3080,14 @@ function wordsOnlyIn(text: string, other: string): string[] {
   return Array.from(new Set([...mine.filter((w) => !theirs.includes(w)), ...short]));
 }
 
+/** The client and the User of each of these cards, by name. */
+async function hostsOf(rows: { project_id: string; agent_id: string }[]): Promise<(projectId: string) => string[]> {
+  const ids = Array.from(new Set(rows.map((r) => r.project_id)));
+  if (!ids.length) return () => [];
+  const [names, clients] = await Promise.all([nameMap(rows.map((r) => r.agent_id)), inParts(ids, 100, async (part) => q(await db().from("projects").select("id,client_name").in("id", part)) as { id: string; client_name: string }[])]);
+  return (id) => [clients.find((c) => c.id === id)?.client_name, names[rows.find((r) => r.project_id === id)?.agent_id ?? ""]].filter((n): n is string => !!n);
+}
+
 /** The amounts, the days and the years a draft of this request must no longer say: what its User corrected, on its own promise and in the other notes, what a newer checked note replaced, and a promised day that was moved. */
 async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>, moved: MovedPromise[], notes: HandNote[], changes: ChangedSince[], dues: DueMoved[], today: string): Promise<CorrectedAway[]> {
   const { note, fixes } = promise;
@@ -3088,7 +3096,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
   const fix = note && fixes.get(note.id);
   const was = fix && "due" in fix ? fix.was?.follow_up_date : null;
   const due = was && was !== day && !own.some((c) => c.was === was) ? [{ was, now: day && longDay(day), said: note?.statement ?? "" }] : [];
-  const between = await saidBetween(task, today);
+  const [between, hosts] = await Promise.all([saidBetween(task, today), hostsOf([task])]);
   // While a correction waits for the VA, what was older before it still is. The newest checked words are the ones the note keeps.
   const waiting = changes.filter((c) => c.by_user && !c.checked && c.before).flatMap((c) => {
     const kept = notes.find((n) => n.waits && n.statement !== c.before && c.earlier?.includes(n.statement));
@@ -3167,7 +3175,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
       const x = thingOf(said, day, n.created_at.slice(0, 10));
       const other = x?.word && !x.loose ? (otherThing(thing, x) ? [...wordsOf(x), ...(/\bwill\s+call\b/i.test(said) ? ["call"] : [])] : null) : (x?.loose || n.section === "next_steps") && saysNothingOf(thing, said) ? thingsIn(said) : null;
       // Who somebody is stays as it was said when the day moves. Only one that certainly speaks of another thing keeps the day.
-      return other || n.section !== "people" || anotherOne(said, x, saidDays(said, n.created_at.slice(0, 10))?.find((d) => d.day === day), c.by?.before ?? "", [c.by?.statement, c.said].join(" ")) ? [other] : [];
+      return other || n.section !== "people" || anotherOne(said, x, saidDays(said, n.created_at.slice(0, 10))?.find((d) => d.day === day), c.by?.before ?? "", [c.by?.statement, c.said].join(" "), hosts(task.project_id)) ? [other] : [];
     });
     if (theirs.length === 0) return {};
     return theirs.every((x) => x) ? { of: wordsOf(thing), but: theirs.flatMap((x) => x!), also: alsoOf(thing) } : null;
@@ -3331,11 +3339,12 @@ async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | 
     return { id: ticket?.id ?? f.id, project_id: f.project_id, agent_id: of(f).agent_id, title: work?.title ?? f.statement, description: work?.description ?? "", status: "received", created_at: f.created_at, delivered_at: null, origin_fact_id: f.id };
   });
   const changes = await changesOn(asked);
+  const hosts = await hostsOf(named.filter((f, i) => changes.get(asked[i].id)?.length).map((f) => ({ project_id: f.project_id, agent_id: of(f).agent_id })));
   const struck = named.flatMap((f, i) => {
     const [found, { tz }] = [changes.get(asked[i].id) ?? [], of(f)];
     const read = userDay(new Date(f.event_occurred_at ?? f.created_at), tz);
     // Either note can name the day it moved from. Only the one it gives counts.
-    const parts = f.section === "people" ? personParts(f.statement, read, found) : promiseParts(f, ofItsThings(f.statement, read, found).map((c) => ({ ...c, statement: withoutLeftDay(c.statement), before: c.before && withoutLeftDay(c.before) })), tz) ?? (LETS_IN.test(f.statement) ? personParts(f.statement, read, found) : null);
+    const parts = f.section === "people" ? personParts(f.statement, read, found, hosts(f.project_id)) : promiseParts(f, ofItsThings(f.statement, read, found).map((c) => ({ ...c, statement: withoutLeftDay(c.statement), before: c.before && withoutLeftDay(c.before) })), tz) ?? (LETS_IN.test(f.statement) ? personParts(f.statement, read, found, hosts(f.project_id)) : null);
     return parts ? [{ f, parts, found, read }] : [];
   });
   const hands = await (moved ?? Promise.all(Array.from(new Set(struck.filter((x) => x.f.section === "next_steps").map((x) => x.f.project_id))).map((id) => movedPromises(id, undefined, true))).then((all) => all.flat()));

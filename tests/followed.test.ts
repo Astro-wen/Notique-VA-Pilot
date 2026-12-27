@@ -5546,6 +5546,23 @@ stillDay("re-1 ed2-1: only the visit that moved gets the new day, and a day some
   assert.deepEqual(await struckNotes(), ["Ann Wu will inspect the roof on ~Tuesday, January 5~Friday, January 8."]);
 });
 
+stillDay("re3-2: the client or the User who moves a visit is not somebody else who comes, and another inspector is", async () => {
+  const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, January 5 at 9 AM." };
+  const dale = visitor("Dale Voss will do the home inspection on Tuesday, January 5 at 9 AM.");
+  const struck = "Dale Voss will do the home inspection on ~Tuesday, January 5 at 9 AM~Friday, January 8 at 2 PM.";
+  for (const who of ["Connie moved the home inspection to", "Connie rescheduled the home inspection to", "Connie confirmed the home inspection for", "Connie Alvarado prefers the home inspection on", "Diane moved the home inspection to", "Connie and Diane set the home inspection for", "The home inspection for Connie is on"]) {
+    const told = await movedIn([check, dale], [[check, `${who} Friday, January 8 at 2 PM.`]]);
+    assert.deepEqual(await struckNotes(), [struck], who);
+    assert.equal((await told("Dale does the home inspection on Tuesday, January 5 at 9 AM.")).length, 1, who);
+    const { token } = await va("createShareLink", { project_id: PROJECT });
+    assert.ok(!((await va("shareView", { token })) as Row).facts.some((f: Row) => /January 5/.test(f.statement)), who);
+  }
+  for (const now of ["The home inspection is on Friday, January 8 at 2 PM with Rita Sorenson.", "Connie moved the home inspection with Rita Sorenson to Friday, January 8 at 2 PM.", "Rita Sorenson will do the home inspection for Connie on Friday, January 8 at 2 PM."]) {
+    await movedIn([check, dale], [[check, now]]);
+    assert.deepEqual(await struckNotes(), [], now);
+  }
+});
+
 stillDay("ed2-2 re-7: a draft that still names the older day is never without a line over it", async () => {
   const O: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const W = (statement: string): Row => ({ section: "next_steps", tag: "User", statement, follow_up_date: "2027-01-05" });
