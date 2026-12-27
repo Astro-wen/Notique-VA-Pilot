@@ -67,7 +67,24 @@ const closing = (text: string) => text.replace(CLOSES, (word, at: number) => {
   return /\b(?:is|are|be|been|was|were)\s+$/i.test(front) || thingsIn(front.replace(/\b(?:sale|deal|purchase|escrow|condo|townhouse|property|quick|fast|buyers?|able|hopes?|hoping|plans?|planning|ready|expects?|expected|scheduled|set)\b/gi, " ")).length ? word : "closing";
 });
 
-type Place = { start: number; end: number; about: "same" | "other" | "unsure" };
+/** One day for two things: "The inspection and the appraisal are on", "send the comps and the net sheet by". A verb behind "and" begins a part of its own: "and close by", "and the photo visit moved to". */
+const NO_VERB = "(?!(?:is|was|has|had|goes|comes|starts|begins|happens|takes|ends|moves|moved|can|could|should|would|must|may|might|needs?|wants?|close|go|list|sell|send|move|start|finish|sign|visit|meet|see|tour|have|get|buy|be)\\b)";
+const A_THING = `(?:the|an?|his|her|their|its|our|\\p{L}+['\u2019]s)\\s+(?:${NO_VERB}[^\\s,;]+\\s+){1,8}?`;
+const JOINT = new RegExp(`^(.*?)(,)?\\s+(?:and|as\\s+well\\s+as|plus|&)\\s+(${A_THING}|(?:${NO_VERB}\\p{L}+\\s+){1,2})((?:are|were|will)\\s+(?:[^\\s,;]+\\s+){0,4})?(?:(?:on|by|for|before|to|until)\\s+)?$`, "isu");
+/** In front of a comma and "and" only a list: "The inspection, the appraisal, and the photos are on". */
+const A_LIST = /^(?:[^\s,]+\s+){0,5}[^\s,]+(?:,\s+(?:[^\s,]+\s+){0,3}[^\s,]+)+$/;
+/** Whether the words in front of a day give it to two things, of which the corrected sentence names only one. */
+function forTwo(front: string, before: string): boolean {
+  const both = JOINT.exec(front.split(new RegExp(`[.;!?]\\s|\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d{1,2}\\b`)).at(-1)!);
+  if (!both || (both[2] && !A_LIST.test(both[1].trim()))) return false;
+  const [a, b, mine] = [both[1], both[3], before].map(thingsIn);
+  return a.length > 0 && b.length > 0 && !(a.some((w) => !b.includes(w) && mine.includes(w)) && b.some((w) => !a.includes(w) && mine.includes(w)));
+}
+/** "After the inspection Colleen will send the net sheet on": the inspection only says when. */
+const onlyWhen = (front: string, word: string) => new RegExp(`\\b(?:after|before|following|once)\\s+(?:\\p{L}+\\s+){0,3}?${word}(?!\\p{L})`, "iu").test(front);
+
+/** shared: the day is said once for this thing and for another one. */
+type Place = { start: number; end: number; about: "same" | "other" | "unsure" | "shared" };
 /** Where a text says what a correction took out of a sentence, and whether it says it of the same thing there. */
 function placesOf(text: string, before: string, c: CorrectedAway, read: string): Place[] {
   const by = (sentence: string, at: number) => /\b(?:by|due|until|no later than)\s+(?:on\s+)?$/i.test(sentence.slice(0, at));
@@ -83,7 +100,9 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
       // Of a sentence with several parts the one the day stands in says whose it is: "After the inspection, Colleen will send the net sheet on".
       const from = [...text.slice(0, p.start).matchAll(/[,;]\s|\b(?:and|but|while)\s/g)].at(-1);
       const near = from && thing(text.slice(from.index + from[0].length));
+      if (!otherThing(mine, theirs) && forTwo(text.slice(0, p.start), before)) return "shared";
       if (otherThing(mine, theirs) || (near?.words.length && otherThing(mine, near))) return "other";
+      if (mine.word !== theirs.word && onlyWhen(closing(text).slice(0, p.start), mine.word)) return "other";
       if (own && by(before, own.start) === by(text, p.start)) return "same";
       // "The condo inspection on" and "the condo net sheet by": one is due by a day, the other is on it, and only the condo is in both.
       return mine.word.replace(/s$/, "") === theirs.word.replace(/s$/, "") ? "unsure" : "other";
@@ -122,6 +141,8 @@ export function summaryNow(summary: string, notes: Reworded[], read: string): { 
         if (!namesGone(words, [c])) return [];
         const moved = rewordedSince(x) ? correctedAway(words, x.statement, read).find((o) => o.was === c.was) : undefined;
         const theirs = placesOf(words, before, c, read);
+        // One that says it of this thing and of another one leaves open whose a place is.
+        if (!moved && theirs.some((p) => p.about === "shared")) return [[]];
         // One that was given the same new one, or that speaks of the same thing, changes nothing here.
         if (moved ? moved.now === c.now : theirs.length && theirs.every((p) => p.about === "same")) return [];
         return [placesOf(summary, words, c, read).filter((p) => p.about === "same").map((p) => p.start)];
@@ -154,7 +175,7 @@ export function stillSays(note: Reworded, notes: Reworded[], read: string, parts
   for (const n of notes) {
     if (n.id === note.id || n.event_id !== note.event_id || n.verdict === "declined" || !n.corrected_from || n.corrected_from === n.statement) continue;
     for (const c of correctedAway(n.corrected_from, n.statement, read)) {
-      const place = placesOf(said, n.corrected_from, c, read).find((p) => p.about === "same" || (p.about === "unsure" && typeof c.was === "number"));
+      const place = placesOf(said, n.corrected_from, c, read).find((p) => p.about === "same" || p.about === "shared" || (p.about === "unsure" && typeof c.was === "number"));
       if (place && !WAS_BEFORE.test(said.slice(0, place.start))) return said.slice(place.start, place.end);
     }
   }

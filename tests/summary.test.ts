@@ -216,6 +216,22 @@ test("ra-1: what a bank or an office does on a day is not the closing", () => {
   assert.equal(stillSays(bank, [closing, bank], DAY), null);
 });
 
+test("hd2-1, ra-1: one day said for two things is struck for neither, and the line stands", () => {
+  const moved = (thing: string, to: string) => fact(`The ${thing} is on ${to}.`, `The ${thing} is on ${J4}.`);
+  const stays = (thing: string) => fact(`The ${thing} is on ${J4}.`);
+  for (const said of ["The inspection and the appraisal are on", "The inspection and appraisal are both set for", "The inspection, the appraisal, and the photos are on", "Margaret booked the inspection and the appraisal for", "The inspection as well as the appraisal are"])
+    for (const notes of [[moved("inspection", J5), moved("appraisal", J6)], [moved("inspection", J5), stays("appraisal")], [stays("inspection"), moved("appraisal", J6)], [moved("inspection", J5)], [moved("appraisal", J6)]]) assert.deepEqual(now(`${said} ${J4}.`, ...notes), LINE, said);
+  const promise = (what: string, to: string = J4) => fact(`Margaret will send the ${what} by ${to}.`, to === J4 ? undefined : `Margaret will send the ${what} by ${J4}.`);
+  for (const notes of [[promise("comps", J6), promise("net sheet")], [promise("comps"), promise("net sheet", J6)]]) assert.deepEqual(now(`Margaret will send the comps and the net sheet by ${J4}.`, ...notes), LINE);
+  // The inspection only says when.
+  assert.deepEqual(now(`After the inspection Colleen will send the net sheet on ${J4}.`, moved("inspection", J5)), LINE);
+  // A part of its own behind "and", and a note that speaks of both.
+  for (const said of ["The roof is new and the inspection is on", "The stagers are not needed, and the inspection moved to", "Margaret and Tom will do the inspection on", "They toured the condo and booked the inspection for"]) assert.deepEqual(now(`${said} ${J4}.`, moved("inspection", J5)), [[`${J4} > ${J5}`], false], said);
+  assert.deepEqual(now(`The inspection and the appraisal are on ${J4}.`, fact(`The inspection and the appraisal are on ${J5}.`, `The inspection and the appraisal are on ${J4}.`)), [[`${J4} > ${J5}`], false]);
+  const both = fact(`The inspection and the appraisal are on ${J4}.`);
+  assert.equal(stillSays(both, [moved("inspection", J5), both], DAY), J4);
+});
+
 test("es2-1: what is struck in the note is not said any more", () => {
   const WAS = "27 Fernwood Lane is to be listed at $640,000.";
   const fixed = fact(WAS.replace("640", "645"), WAS);
