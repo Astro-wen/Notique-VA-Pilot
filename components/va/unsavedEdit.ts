@@ -1,26 +1,37 @@
 /* The words typed into the edit form of a note, until they are saved or cancelled. They outlive a save that failed and
    a sign in. The key holds who typed them, so nobody else who signs in on this computer is shown them. */
 
-/** statement: the wording of the note the edit was made on. Once the note reads otherwise, the edit is over. */
+/** The note an edit was made on: its wording, and the day it had. */
+interface Made {
+  id: string;
+  statement: string;
+  follow_up_date?: string | null;
+}
+
+/** statement and day: what the note said when the edit was made. Once its wording is another one, the edit is over. */
 export interface KeptEdit<T> {
   statement: string;
+  day?: string | null;
   draft: T;
 }
 
 const keyOf = (userId: string, noteId: string) => `notique.edit.${userId}:${noteId}`;
 
-export function readEdit<T>(userId: string, note: { id: string; statement: string }): T | null {
+/** The kept words. moved: the note has another day since. Then the form gets that day, so the words never bring the old one back. */
+export function readEdit<T>(userId: string, note: Made): { draft: T; moved: boolean } | null {
   try {
     const kept = JSON.parse(window.sessionStorage.getItem(keyOf(userId, note.id)) ?? "null") as KeptEdit<T> | null;
-    return kept && kept.statement === note.statement ? kept.draft : null;
+    if (!kept || kept.statement !== note.statement) return null;
+    const day = note.follow_up_date ?? null;
+    return (kept.day ?? null) === day ? { draft: kept.draft, moved: false } : { draft: { ...kept.draft, follow_up_date: day ?? "" }, moved: true };
   } catch {
     return null;
   }
 }
 
-export function keepEdit<T>(userId: string, note: { id: string; statement: string }, draft: T): void {
+export function keepEdit<T>(userId: string, note: Made, draft: T): void {
   try {
-    window.sessionStorage.setItem(keyOf(userId, note.id), JSON.stringify({ statement: note.statement, draft } satisfies KeptEdit<T>));
+    window.sessionStorage.setItem(keyOf(userId, note.id), JSON.stringify({ statement: note.statement, day: note.follow_up_date ?? null, draft } satisfies KeptEdit<T>));
   } catch {
     /* Storage is off. The words still live in the form. */
   }

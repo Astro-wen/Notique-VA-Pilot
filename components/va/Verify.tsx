@@ -102,6 +102,9 @@ interface Seen {
 }
 const seenOf = (f: Fact): Seen => ({ from_statement: f.statement, from_follow_up_date: f.follow_up_date ?? null });
 
+/** Said when somebody else changed the day of a note while it was being edited. */
+const dayNow = (day: string | null) => (day ? `The follow up is now ${dayName(day)}.` : "The follow up date was removed.");
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** How long Undo for the bulk approval stays on offer. */
@@ -340,7 +343,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // The wording and the day of each note as the server last gave them. A decision says what it was made on.
   const seen = useRef<Record<string, Seen>>({});
   // The same for the note being edited, as it was when the edit began.
-  const editing = useRef<(Seen & { id: string }) | null>(null);
+  // day: the one the form was filled with. When the note has another one by the time the kept words come back, the note's counts.
+  const editing = useRef<(Seen & { id: string; day: string | null }) | null>(null);
+  // What the VA was told a note says now, after a save that was refused. The next save is made on that.
+  const told = useRef<Record<string, Seen>>({});
   // The note whose edit form is open, known to a save that fails after the VA has gone on to another note.
   const openEditId = useRef<string | null>(null);
   useEffect(() => {
@@ -609,7 +615,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const note = editId && draft ? detail?.facts.find((f) => f.id === editId) : null;
     if (!note) return;
     if (JSON.stringify(draft) === JSON.stringify(toDraft(note))) dropEdit(typist, note.id);
-    else keepEdit(typist, note, draft);
+    else {
+      const made = editing.current?.id === note.id ? editing.current : null;
+      keepEdit(typist, made ? { id: note.id, statement: made.from_statement, follow_up_date: made.day } : note, draft);
+    }
   }, [editId, draft, detail?.facts, typist]);
 
   function patchFact(next: Fact) {
@@ -687,7 +696,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
         if (event && isCorrectedBy(saved, event.agent_id)) corrected.current[saved.id] = saved.statement;
         seen.current[saved.id] = seenOf(saved);
         // This VA's own save changed the note under an edit that was already open.
-        if (editing.current?.id === saved.id) editing.current = { id: saved.id, ...seenOf(saved) };
+        if (editing.current?.id === saved.id) editing.current = { id: saved.id, ...seenOf(saved), day: saved.follow_up_date ?? null };
         patchFact(saved);
         if (openEditId.current !== saved.id) dropEdit(typist, saved.id);
         return true;
@@ -703,8 +712,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
           // An open edit covers the note, so the new wording is said beside it.
           if (typeof extra.statement === "string" && now) {
             const words = now.from_statement !== old.from_statement ? `This note now says "${now.from_statement.replace(/\.$/, "")}."` : "";
-            const day = now.from_follow_up_date !== old.from_follow_up_date ? (now.from_follow_up_date ? `The follow up is now ${dayName(now.from_follow_up_date)}.` : "The follow up date was removed.") : "";
-            if (words || day) say(fact.id, [words, day, "Check it again."].filter(Boolean).join(" "));
+            const day = now.from_follow_up_date !== old.from_follow_up_date ? dayNow(now.from_follow_up_date) : "";
+            if (words || day) {
+              told.current[fact.id] = now;
+              say(fact.id, [words, day, "Check it again."].filter(Boolean).join(" "));
+            }
           }
         }
         return false;
@@ -722,12 +734,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (readOnly) return;
     setFocusId(fact.id);
     setEditId(fact.id);
-    editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)) };
-    const [plain, kept] = [toDraft(fact), readEdit<Draft>(typist, fact)];
+    editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)), day: fact.follow_up_date ?? null };
+    const back = readEdit<Draft>(typist, fact);
+    const [plain, kept] = [toDraft(fact), back?.draft];
     setDraft(kept ?? plain);
     // What the note already carries is shown, and what was typed. The rest opens on demand.
     setMore(fillsMore(plain) || (!!kept && (fillsMore(kept) || kept.section !== plain.section || kept.tag !== plain.tag || kept.subject !== plain.subject)));
-    say(fact.id, null);
+    say(fact.id, back?.moved ? `${dayNow(fact.follow_up_date ?? null)} Check it again.` : null);
   }
 
   /** Opens the note with a ticket already filled in from its words. */
@@ -737,7 +750,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     setMore(true);
     // Work for the assistant hangs on her promise: a note about the User that the model filed under somebody else gets her label with its ticket.
     const hers = fact.section === "next_steps" && fact.tag !== "User" && fact.tag !== "Request" && (fact.subject ?? "").trim().split(/\s+/)[0].toLowerCase() === first.toLowerCase();
-    setDraft({ ...(readEdit<Draft>(typist, fact) ?? toDraft(fact)), ...(hers ? { tag: "User" } : {}), withTask: true, task: { title: titleFrom(fact.statement, first), description: fact.statement, category: "Research", est_minutes: null } });
+    setDraft({ ...(readEdit<Draft>(typist, fact)?.draft ?? toDraft(fact)), ...(hers ? { tag: "User" } : {}), withTask: true, task: { title: titleFrom(fact.statement, first), description: fact.statement, category: "Research", est_minutes: null } });
   }
 
   function cancelEdit() {
@@ -770,6 +783,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     const kept = draft;
     const base = editing.current?.id === fact.id ? editing.current : null;
     editing.current = null;
+    delete told.current[fact.id];
     setEditId(null);
     const ok = await decide(fact, approved ? "approved" : "edited", {
       ...(base ? { from_statement: base.from_statement, from_follow_up_date: base.from_follow_up_date } : {}),
@@ -784,13 +798,15 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     if (ok) return;
     // Another note is being edited by now. It is left alone, and what was typed here waits behind Edit.
     if (openEditId.current && openEditId.current !== fact.id) {
-      keepEdit(typist, fact, kept);
-      // A note that was changed meanwhile says so instead.
-      if ((seen.current[fact.id] ?? seenOf(fact)).from_statement === fact.statement) say(fact.id, "Not saved. Press Edit to get your words back.");
+      keepEdit(typist, base ? { id: fact.id, statement: base.from_statement, follow_up_date: base.day } : fact, kept);
+      // A note that was changed meanwhile says so instead. With another day only, the words still wait.
+      const now = told.current[fact.id];
+      if (!now || now.from_statement === fact.statement) say(fact.id, ["Not saved.", now ? dayNow(now.from_follow_up_date) : "", "Press Edit to get your words back."].filter(Boolean).join(" "));
       return;
     }
     // A failed save reopens the editor with what was typed, instead of throwing it away. One that is open again already goes on.
-    editing.current = { id: fact.id, ...(seen.current[fact.id] ?? seenOf(fact)) };
+    // It is made on what it was made on before, unless the VA has just been told what the note says now.
+    editing.current = { id: fact.id, ...(base ?? seen.current[fact.id] ?? seenOf(fact)), ...told.current[fact.id], day: base ? base.day : (fact.follow_up_date ?? null) };
     if (openEditId.current) return;
     setEditId(fact.id);
     setDraft(kept);
