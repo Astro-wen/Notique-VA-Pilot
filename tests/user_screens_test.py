@@ -1728,6 +1728,7 @@ def small_words(browser, session):
     page.wait_for_selector("[data-modal] button:text-is('Remove'):enabled")
     asks = page.inner_text("[data-modal]")
     check("eu2-F6: the question names the file and speaks of no conversation and no notes", 'Remove "broken.docx"?' in asks and "onversation" not in asks and "notes" not in asks and "Delete" not in asks, asks)
+    check("eu3-F7: nothing stands between the title and the buttons", not page.locator("[data-modal] div.overflow-y-auto").is_visible())
     page.click("[data-modal] button:text-is('Remove')")
     page.wait_for_selector("text=Removed.")
     page.locator("[data-modal]").wait_for(state="detached")
