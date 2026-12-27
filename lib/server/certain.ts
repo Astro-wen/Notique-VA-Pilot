@@ -322,11 +322,11 @@ const ADDRESS = new RegExp(`(?<!\\p{L})(\\d{1,5}\\s+(?:[NSEW]\\.?\\s+)?((?:\\p{L
 
 /**
  * Takes the kind of a street off an address that was only said without one: "14 Maple" is not "14 Maple St", and it could be
- * a lane. Any kind said for that name counts, and an address that was never said without its kind is left as it is.
+ * a lane. Chinese has no space beside it: "看14 Maple那套". Any kind said for that name counts, and an address that was never said without its kind is left as it is.
  */
 export const withoutGuessedStreets = (given: string) => (text: string) =>
   text.replace(ADDRESS, (all, address: string, name: string) =>
-    new RegExp(`(?<![\\p{L}\\d])${esc(name)}\\s+${STREET}(?!\\p{L})`, "iu").test(given) || !new RegExp(`(?<![\\p{L}\\d])${esc(address)}(?![\\p{L}\\d])`, "iu").test(given) ? all : address);
+    new RegExp(`(?<![\\p{Script=Latin}\\d])${esc(name)}\\s*(?:(?<=\\s)${STREET}(?!\\p{Script=Latin})|[街路道巷弄])`, "iu").test(given) || !new RegExp(`(?<![\\p{Script=Latin}\\d])${esc(address)}(?![\\p{Script=Latin}\\d])`, "iu").test(given) ? all : address);
 
 /** True when a promise is filed under a name that is the client's: "Desmond" of Desmond Avery. Never when the User has that name too. */
 export function ofClient(subject: unknown, client: string, user: string | null | undefined): boolean {

@@ -188,6 +188,9 @@ test("a street gets no kind that nobody said", () => {
   assert.equal(withoutGuessedStreets("14 Maple next Friday\nshe liked 14 Maple Street")("14 Maple St"), "14 Maple St");
   assert.equal(withoutGuessedStreets("E 14 Maple works")("E 14 Maple St"), "E 14 Maple");
   assert.equal(withoutGuessedStreets("14 E Maple works")("14 E Maple St"), "14 E Maple");
+  // hd2-3: a Chinese talk has no space beside the address, and can say its kind in either language.
+  for (const talk of ["她想下周五下午3点看14 Maple那套房子", "想看14 Maple", "14 Maple 也想看"]) assert.equal(withoutGuessedStreets(talk)("14 Maple St"), "14 Maple", talk);
+  for (const talk of ["看14 Maple Street那套", "看14 Maple街那套", "看14 Mapleton那套", "看114 Maple那套"]) assert.equal(withoutGuessedStreets(talk)("14 Maple St"), "14 Maple St", talk);
   // What follows in the talk belongs to no address: "14 Maple, Court is closed", "14 Maple is on a lane".
   assert.equal(withoutGuessedStreets("I like 14 Maple, it is a street with trees")("14 Maple Street"), "14 Maple");
 });
