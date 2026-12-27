@@ -403,7 +403,7 @@ def main():
 
         # A date put right in the newest conversation
         before = SUMMARY in text()
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the Tustin and Irvine list on Friday, December 18.")
         check("The day under the words follows them", page.input_value("input[type=date]") == "2026-12-18", page.input_value("input[type=date]"))
         page.click("button:has-text('Save')")
@@ -417,7 +417,7 @@ def main():
         check("Undo brings the old day back", (last_call("correctFact") or {}).get("undo") is True and "list on Thursday, December 17" in text() and SUMMARY in text())
 
         # Words for a day that count from today, and words that name none
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the list tomorrow.")
         check("Tomorrow moves the day", page.input_value("input[type=date]") == "2026-12-15", page.input_value("input[type=date]"))
         page.fill("textarea", "Jarvis will send Dana the list by December 18, not Thursday, December 17.")
@@ -439,7 +439,7 @@ def main():
         check("Where nothing can be struck the summary says that it is older", SUMMARY in text())
         undo("Corrected by you")
         page.locator("p", has_text="Written before your correction.").wait_for(state="detached")
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the Tustin and Irvine list on Thursday, December 17, after lunch.")
         page.click("button:has-text('Save')")
         receipt("Corrected by you").wait_for()
@@ -449,8 +449,8 @@ def main():
         showing = next(f for f in S["facts"] if f["statement"].startswith("Jarvis will send Dana"))
         showing.update(day_kind="for", day_time=None)
         page.reload()
-        page.wait_for_selector("button[aria-label^='Correct: Jarvis will send Dana']")
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.wait_for_selector("button[aria-label^='Change: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         check("The day of a showing is not called due", page.locator("label:has(input[type=date])").inner_text().strip() == "Day: Thu, Dec 17", page.locator("label:has(input[type=date])").inner_text())
         page.fill("textarea", "Jarvis will send Dana the list on Saturday.")
         page.click("button:has-text('Save')")
@@ -462,8 +462,8 @@ def main():
         undo("Corrected by you")
         showing.update(day_kind=None)
         page.reload()
-        page.wait_for_selector("button[aria-label^='Correct: Jarvis will send Dana']")
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.wait_for_selector("button[aria-label^='Change: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the list tomorrow.")
         page.click("button:has-text('Save')")
         receipt("Corrected by you").wait_for()
@@ -472,11 +472,11 @@ def main():
         undo("Corrected by you")
 
         # Only the day is changed. The sentence follows, and Save saves.
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         page.fill("input[type=date]", "2026-12-19")
         check("A date that is not a deadline in the sentence stays, and nothing is asked", page.input_value("textarea").endswith("list on Thursday, December 17.") and "The sentence now says" not in text() and "When is it due?" not in text(), page.input_value("textarea"))
         page.click("button:has-text('Cancel')")
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the list by Thursday, December 17.")
         page.fill("input[type=date]", "2026-12-19")
         page.locator("p", has_text='The sentence now says "by Saturday, December 19".').wait_for()
@@ -493,7 +493,7 @@ def main():
         c = last_call("correctFact") or {}
         check("Save saves both", c.get("statement", "").endswith("by Saturday, December 19.") and c.get("follow_up_date") == "2026-12-19", str(c))
         undo("Corrected by you")
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the list by Thursday, December 17.")
         page.fill("input[type=date]", "2026-12-21")
         page.click("button:has-text('Keep my words')")
@@ -506,7 +506,7 @@ def main():
         undo("Corrected by you")
 
         # The same correction once more, seen from the request that came from the note
-        page.click("button[aria-label^='Correct: Jarvis will send Dana']")
+        page.click("button[aria-label^='Change: Jarvis will send Dana']")
         page.fill("textarea", "Jarvis will send Dana the Tustin and Irvine list on Friday, December 18.")
         page.click("button:has-text('Save')")
         receipt("Corrected by you").wait_for()
@@ -615,7 +615,7 @@ def main():
         S["facts"].append(older)
         S["earlier"] = [dict(event("earlier", "Dana called from work", "in_review"), occurred_at="2026-12-10T18:00:00+00:00")]
         page.goto(f"{BASE}/agent?project={PID}")
-        page.click("button[aria-label='Correct: Dana has $430,000 for the purchase.']")
+        page.click("button[aria-label='Change: Dana has $430,000 for the purchase.']")
         page.fill("textarea[aria-label='Correct this note'], label:has-text('Correct this note') textarea", "Dana has $425,000 for the purchase.")
         page.click("main button:text-is('Save')")
         page.wait_for_selector("main li:has-text('Dana has $425,000') >> text=Corrected by you")
@@ -1617,7 +1617,7 @@ def her_requests(browser, session):
     S["facts"] = [dict(fact(9, "budget", "Budget", None, "Dana can go up to $640,000."), event_id=talk)]
     page.goto(f"{BASE}/agent?project={PID}")
     page.wait_for_selector("h3:has-text('Numbers and dates')")
-    check("d83: without its summary a checked conversation shows its numbers and dates", "Price call Numbers and dates Dana can go up to $640,000. Verified by VA1" in main() and page.locator("button[aria-label^='Correct:']").count() == 0, main())
+    check("d83: without its summary a checked conversation shows its numbers and dates", "Price call Numbers and dates Dana can go up to $640,000. Verified by VA1" in main() and page.locator("button[aria-label^='Change:']").count() == 0, main())
     S["facts"] = [dict(fact(9, "needs", "Must have", None, "Dana wants a quiet street."), event_id=talk)]
     page.goto(f"{BASE}/agent?project={PID}")
     page.wait_for_selector("text=Criteria")
@@ -2026,7 +2026,7 @@ def one_client(browser, session):
         S["facts"] = fresh_state()["facts"] + [dict(fact(9, "budget", "Budget", None, "Dana can go up to $640,000.", True), id="price")]
         page_of.pop("events", None)
         opened()
-        page.locator(f"button[aria-label='Correct: {statement}']").click()
+        page.locator(f"button[aria-label='Change: {statement}']").click()
         if words:
             page.fill("[aria-label='Correct this note']", words)
 
@@ -2069,7 +2069,7 @@ def one_client(browser, session):
     page.wait_for_selector("h2:text-is('Not saved')", state="detached")
     # Two boxes begun. The words of both are found again.
     fixing(price, hers)
-    page.locator(f"button[aria-label='Correct: {promise}']").click()
+    page.locator(f"button[aria-label='Change: {promise}']").click()
     page.fill("[aria-label='Correct this note']", "Jarvis will send it on Friday, December 18.")
     submit()
     page.clock.set_fixed_time("2026-12-14T17:11:00+00:00")
