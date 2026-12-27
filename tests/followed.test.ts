@@ -5518,6 +5518,29 @@ stillDay("ed2-3: one day for one inspection, also where the newer note names the
   assert.deepEqual(await struckNotes(), ["Diane will let the photographer in at 62 Quarry Lane on ~Wednesday, December 30 at 11 AM~Saturday, January 2 at 11 AM."]);
 });
 
+stillDay("re-1 ed2-1: words behind the day, another person and another company say that it is another visit", async () => {
+  const [D, F] = ["Tuesday, January 5", "Friday, January 8 at 2 PM"];
+  const check: Row = { ...CHECKUP, statement: `The home inspection is on ${D}.` };
+  const now = `The home inspection is on ${F}.`;
+  const day = (s: string) => s.replace(D, `~${D}~${F}`);
+  const run = async (was: string, is: string, same: string[], others: string[]) => {
+    const note = { ...check, statement: was };
+    await movedIn([note, ...[...same, ...others].map(visitor)], [[note, is]]);
+    assert.deepEqual((await struckNotes()).sort(), same.map(day).sort(), is);
+    const { token } = await va("createShareLink", { project_id: PROJECT });
+    const shared = ((await va("shareView", { token })) as Row).facts.map((f: Row) => f.statement);
+    for (const n of others) assert.ok(shared.includes(n), n);
+  };
+  await run(check.statement, now, [`Dale Voss will inspect the house on ${D}.`, `Walt Dyer of Evergreen Home Inspections will inspect the house on ${D}.`], [
+    ...[", only the well", " for the bank", " for the insurance company", " to quote the paint", " and give a price for the paint"].map((why) => `Tom Reed will inspect the house on ${D}${why}.`),
+    ...["Tom Reed from Well Water Testing", "Tom Reed of Sound Stucco", "Tom Reed, Sound Stucco,", "Tom Reed with Sound Stucco"].map((who) => `${who} will inspect the house on ${D}.`),
+  ]);
+  const luis = [`Luis Ortega will inspect the house on ${D}.`, `Luis Ortega will do the inspection on ${D}.`];
+  for (const [was, is] of [["The home inspection with Dale Voss is on", "The home inspection with Dale Voss is on"], ["The home inspection is on", "The home inspection with Dale is on"], ["Dale Voss will do the home inspection on", "Dale Voss will do the home inspection on"]]) await run(`${was} ${D}.`, `${is} ${F}.`, [`Dale Voss will inspect the house on ${D}.`], luis);
+  // Whose home it is and who opens the door are not the one who comes.
+  for (const who of ["Connie's home inspection is on", "Connie will be home for the home inspection on"]) await run(`${who} ${D}.`, `${who} ${F}.`, [`Dale Voss will inspect the house on ${D}.`], []);
+});
+
 stillDay("ed2-3: what moved twice has its last day everywhere, also where the note in between names the day it left", async () => {
   const [D, F, G] = ["Tuesday, January 5", "Friday, January 8", "Tuesday, January 12"];
   const H = "The home inspection is ";

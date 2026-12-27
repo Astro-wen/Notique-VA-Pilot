@@ -7,7 +7,7 @@ import { carrier, correctedAway, sameThing, withoutPlaces, type AmountPart } fro
 import { saidDays } from "@/lib/client/figures";
 import { ownThings, thingsIn } from "@/lib/client/years";
 import type { ChangedSince } from "@/lib/types";
-import { hours, sameHour, withoutLeftDay } from "./changes";
+import { hours, namesIn, NO_NAME, sameHour, withoutLeftDay } from "./changes";
 import { CLOCK, NOT_HERS, WHICH_ONES, dayKind, sentenceStart, timeBehind } from "./daykind";
 import { addresses, dayForm, longDay, samePlace } from "./work";
 
@@ -120,9 +120,26 @@ function whichOne(sentence: string, until = sentence.length): string[] {
   ].map((w) => w.replace(/s$/, ""));
 }
 
+/** Whose home or visit it is, and who only opens the door, are not the one who comes: "Connie's inspection", "Connie will be home for", "Connie booked". */
+const NOT_THE_VISITOR = /\p{Lu}[\p{L}-]*(?:\s+(?:and\s+)?\p{Lu}[\p{L}-]*)*(?:['\u2019]s?(?=\s)|\s+(?:(?:will\s+be|is|are)\s+(?:home|there)|will\s+let|(?:has\s+|have\s+)?(?:agreed|asked|booked|hired|wants?))\b)/gu;
+/** The people and the companies a sentence names. */
+const whoIn = (text: string): string[][] => namesIn(text.replace(NOT_THE_VISITOR, " . ")).map((run) => run.split(/\s+/).filter((w) => !NO_NAME.has(w))).filter((run) => run.length > 0);
+/** "Dale" and "Dale Voss" are one, "Dale Voss" and "Dale Reed" are two. */
+const samePerson = (a: string[], b: string[]) => a.every((w) => b.includes(w)) || b.every((w) => a.includes(w));
+/** The company somebody comes from: "from Sound Stucco", "Tom Reed, Sound Stucco,". */
+const COMPANY = /(?:\b(?:from|of|with(?=\s+\p{Lu}\S*\s+(?:&\s+)?\p{Lu}))\s+|[,(:]\s*)(?:the\s+)?(\p{Lu}[\p{L}&'\u2019-]*(?:\s+(?:&\s+|and\s+)?\p{Lu}[\p{L}&'\u2019-]*)*)/gu;
+/** A company that says by its name that it does this very work. */
+const OF_THIS_WORK = /\b(?:(?:home|house|property)\s+)?(?:inspect|apprais|photo)/i;
+/** Whether a sentence names somebody else than the change does, or a company the change knows nothing of. Without a name in the change nobody is somebody else. */
+function anotherPerson(sentence: string, words: string): boolean {
+  const [mine, theirs] = [whoIn(sentence), whoIn(words)];
+  if (mine.length > 0 && theirs.length > 0 && !mine.some((a) => theirs.some((b) => samePerson(a, b)))) return true;
+  return [...withoutPlaces(sentence).matchAll(COMPANY)].some(([, name]) => !OF_THIS_WORK.test(name) && whoIn(name).some((a) => !theirs.some((b) => samePerson(a, b))));
+}
+
 /**
  * Whether a sentence may give a day to another one of its kind than the change speaks of: "the septic inspection" beside "the
- * home inspection", "will inspect the roof", the inspection of another house, or one at another hour of that day. In doubt it does.
+ * home inspection", "will inspect the roof", the inspection of another house, one by somebody else, or one at another hour of that day. In doubt it does.
  * before and now: the older words of the change, and the newer.
  */
 export function anotherOne(sentence: string, thing: DayThing | null, day: { start: number } | undefined, before: string, now: string): boolean {
@@ -131,7 +148,7 @@ export function anotherOne(sentence: string, thing: DayThing | null, day: { star
   const [here, there] = [addresses(sentence), addresses(words)];
   const lacks = (which: string[], text: string) => which.some((w) => !text.toLowerCase().includes(w));
   const [mine, theirs] = [hours(sentence), hours(before)];
-  return (!!kind && ownThings(kind).some((w) => !ownThings(words).includes(w)))
+  return anotherPerson(sentence, words) || (!!kind && ownThings(kind).some((w) => !ownThings(words).includes(w)))
     || (here.length > 0 && there.length > 0 && !here.some((x) => there.some((y) => samePlace(x, y))))
     || lacks(whichOne(sentence, day?.start), words) || lacks([before, now].flatMap((x) => whichOne(x)), sentence)
     || (mine.length > 0 && theirs.length > 0 && !mine.some((h) => theirs.some((x) => sameHour(x, h))));
@@ -196,8 +213,8 @@ export function personParts(statement: string, read: string, changes: ChangedSin
       const front = statement.slice(sentenceStart(statement.slice(0, d.start)), d.start);
       const [mine, theirs] = [thingOf(statement, was, read), leftBy(c, was, now)];
       if (!mine?.word || !theirs?.word || otherThing(theirs, mine) || anotherOne(statement, mine, d, c.before!, newer)) continue;
-      // Any word that nobody knows here may say that it is another visit.
-      if (!(withoutPlaces(statement.slice(0, d.start)).match(/(?<![\p{L}'\u2019-])\p{Ll}[\p{L}'\u2019-]{2,}/gu) ?? []).every((w) => NOTHING_OF_IT.has(w) || `${c.before} ${newer}`.includes(w))) continue;
+      // Any word that nobody knows here may say that it is another visit, also behind the day: "only the well", "for the bank".
+      if (!(withoutPlaces(`${statement.slice(0, d.start)} . ${statement.slice(d.end)}`).match(/(?<![\p{L}'\u2019-])\p{Ll}[\p{L}'\u2019-]{2,}/gu) ?? []).every((w) => NOTHING_OF_IT.has(w) || `${c.before} ${newer}`.includes(w))) continue;
       if (DEADLINE.test(front) || AHEAD_OF.test(front) || /\band\b/i.test(front.replace(WHO_AND_WHAT, " ")) || OF_THE_DAY.test(front)) continue;
       return [{ text: statement.slice(0, d.start) }, { text: statement.slice(d.start, d.end), now: newer.slice(come.start, come.end) }, { text: statement.slice(d.end) }].filter((p) => p.text);
     }
