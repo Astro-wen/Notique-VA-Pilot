@@ -147,6 +147,8 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
   const startedEmpty = useRef(false);
   if (draft?.status === "failed" && !hasBody) startedEmpty.current = true;
   else if (draft?.status !== "failed") startedEmpty.current = false;
+  // The service turns everything down until an admin acts, so trying again on the next ticket is lost time.
+  const adminOnly = draft?.error && draft.error !== DRAFT_FAILED ? `${draft.error} You can write it yourself.` : null;
   const byHand = draft?.status === "failed" && startedEmpty.current;
   // A draft that could not be written again still holds the earlier text, and that text stays on screen.
   // When no draft could be written at all, the VA can still write the text by hand.
@@ -519,7 +521,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
       {!writing && byHand && !rewriteFailed ? (
         // Grey once the VA writes it by hand: it keeps its line, so the box does not move under the typing.
         <p role="alert" className={cx("mt-2 text-[13px]", text.trim() ? "text-ink-3" : "text-bad")}>
-          {DRAFT_FAILED}
+          {adminOnly ?? DRAFT_FAILED}
         </p>
       ) : null}
 
@@ -665,7 +667,7 @@ export function DraftPanel({ taskId, title, deliverables, next, draft, changes, 
       {/* Under the button that was pressed: writing again did not work, and nothing was replaced. */}
       {!writing && !problem && rewriteFailed && draft?.status === "failed" ? (
         <p role="alert" className="mt-2 text-[13px] text-bad">
-          The draft could not be written. Try again.
+          {adminOnly ?? "The draft could not be written. Try again."}
         </p>
       ) : null}
       {problem ? (
