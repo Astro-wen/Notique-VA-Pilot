@@ -694,6 +694,22 @@ test("work due before the check brings its conversation forward, and the row say
   assert.equal(placeConversation({ ...late, due_at: la(23, 9).toISOString(), early: { day: "2026-12-22", what: "promise", text: "" } }, NOW, LA)?.tone, "late");
 });
 
+test("va12s-3: a promise due before the day of the check counts for the day before it", () => {
+  // The check is on Monday, December 28.
+  const e = conversation({ due_at: la(28, 9).toISOString() });
+  const on = (day: string, before = true, now = NOW, over = {}) => earlyWork({ ...e, ...over }, [{ day, what: "promise", ...(before ? { before: true as const } : {}) }], now, LA);
+  assert.deepEqual(on("2026-12-28", true, la(26, 9)), { day: "2026-12-27", what: "promise", text: "Has a promise for tomorrow" });
+  const placed = placeConversation({ ...e, early: on("2026-12-28", true, la(26, 9)) }, la(26, 9), LA);
+  assert.deepEqual([placed?.when, placed?.reason], ["Verify by Sun, Dec 27", "Has a promise for tomorrow"]);
+  // For Monday itself, and before Tuesday, the check comes first.
+  assert.equal(on("2026-12-28", false), null);
+  assert.equal(on("2026-12-29"), null);
+  // Added on the very day: it is not late from the start.
+  assert.equal(on("2026-12-23")?.day, "2026-12-23");
+  // The nearest one counts, whichever way it was said.
+  assert.equal(earlyWork(e, [{ day: "2026-12-26", what: "request" }, { day: "2026-12-26", what: "promise", before: true }], NOW, LA)?.text, "Has a promise for Fri, Dec 25");
+});
+
 test("a conversation has one day to be verified by, with the reason when work inside it decides", () => {
   const by = (due_at: string | null, day?: string, now = NOW) => {
     const e = conversation({ due_at });

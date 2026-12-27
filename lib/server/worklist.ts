@@ -7,7 +7,7 @@ import { clockTime, localParts, zonedInstant } from "./mail/dates";
 import { nextWorkDay } from "./time";
 import { attends, namesDay } from "./daykind";
 import { doubtsOn } from "./doubt";
-import { MOST, dayKinds, daysSet, inParts, logRows, ofUsers, ticketDay } from "./needed";
+import { MOST, dayKinds, daysSet, inParts, logRows, noteKinds, ofUsers, ticketDay } from "./needed";
 import { olderEtas } from "./ticketBasis";
 import { logDetail } from "./log";
 import type { ChangeTask } from "./changes";
@@ -127,6 +127,8 @@ export interface ConversationIn {
 export interface DatedWork {
   day: string;
   what: "promise" | "request";
+  /** Promised before that day, so it is due the day before. */
+  before?: true;
 }
 
 export interface NoteIn {
@@ -468,10 +470,12 @@ export function earlyWork(e: Pick<ConversationIn, "due_at" | "created_at">, work
   if (work.length === 0) return null;
   const check = e.due_at ? localDay(new Date(e.due_at), tz) : Infinity;
   const added = localDay(new Date(e.created_at), tz);
-  const first = work.filter((w) => (dayOf(w.day) ?? Infinity) < check && (dayOf(w.day) as number) >= added).sort((a, b) => a.day.localeCompare(b.day) || b.what.localeCompare(a.what))[0];
+  // "Before Monday" is due on Sunday. Added on that Monday, only the day itself is left.
+  const due = work.map(({ day, what, before }) => { const at = dayOf(day); return { what, at: at !== null && before && at > added ? at - 1 : at }; });
+  const first = due.filter((w): w is { what: DatedWork["what"]; at: number } => w.at !== null && w.at < check && w.at >= added).sort((a, b) => a.at - b.at || b.what.localeCompare(a.what))[0];
   if (!first) return null;
-  const [day, today] = [dayOf(first.day) as number, localDay(now, tz)];
-  return { ...first, text: `Has a ${first.what} for ${day === today + 1 ? "tomorrow" : dayWords(day, today)}` };
+  const [day, today] = [first.at, localDay(now, tz)];
+  return { day: new Date(day * DAY_MS).toISOString().slice(0, 10), what: first.what, text: `Has a ${first.what} for ${day === today + 1 ? "tomorrow" : dayWords(day, today)}` };
 }
 
 /** Whether the check itself is due within two hours, or late. These come before everything that is only due some time today. */
@@ -835,7 +839,7 @@ export type PromisesNow = (notes: { id: string; section: string; statement: stri
 export async function datedWork(agentIds: string[], replacedNotes: Replaced): Promise<Map<string, DatedWork[]>> {
   const res = await ofUsers(agentIds, (part) => db()
     .from("facts")
-    .select("id,event_id,tag,follow_up_date,events!inner(agent_id,status),tasks(id,status)")
+    .select("id,event_id,tag,statement,supersedes_id,follow_up_date,events!inner(agent_id,status),tasks(id,status)")
     .in("events.agent_id", part)
     .in("events.status", TO_VERIFY)
     .eq("section", "next_steps")
@@ -845,15 +849,20 @@ export async function datedWork(agentIds: string[], replacedNotes: Replaced): Pr
     .order("follow_up_date", { ascending: true, nullsFirst: false })
     .order("id"));
   if (res.error) logDetail("dated work", res.error);
-  const read = (res.data ?? []) as { id: string; event_id: string; tag: string; follow_up_date: string | null; tasks: { id: string; status: string }[] | null }[];
+  const read = (res.data ?? []) as { id: string; event_id: string; tag: string; statement: string; supersedes_id: string | null; follow_up_date: string | null; tasks: { id: string; status: string }[] | null }[];
   const replaced = await replacedNotes(read.map((f) => f.id)).catch((error) => (logDetail("dated work", error), new Set<string>()));
   const ticketOf = (f: (typeof read)[number]) => f.tasks?.find((t) => !CLOSED.includes(t.status))?.id ?? "";
   const set = await daysSet(read.map(ticketOf).filter(Boolean), (error) => new Error(String((error as Error)?.message))).catch((error) => (logDetail("dated work", error), new Map<string, string | null>()));
+  const dayOn = (f: (typeof read)[number]) => (set.has(ticketOf(f)) ? (set.get(ticketOf(f)) ?? null) : f.follow_up_date);
+  // "Before Monday" is due the day before, as on the ticket.
+  const [held, loose] = [read.filter((f) => ticketOf(f)), read.filter((f) => !ticketOf(f))];
+  const failed = (error: unknown) => new Error(String((error as Error)?.message));
+  const kinds = await Promise.all([dayKinds(held.map((f) => ({ id: ticketOf(f), origin_fact_id: f.id })), new Map(held.map((f) => [ticketOf(f), { day: dayOn(f) }])), failed), noteKinds(loose, failed)]).then(([a, b]) => new Map([...a, ...b])).catch((error) => (logDetail("dated work", error), new Map<string, { day_kind: DayWord }>()));
   const found = new Map<string, DatedWork[]>();
   for (const f of read) {
-    const day = set.has(ticketOf(f)) ? (set.get(ticketOf(f)) ?? null) : f.follow_up_date;
+    const day = dayOn(f);
     if (!day || replaced.has(f.id) || (f.tasks?.length && f.tasks.every((t) => FINISHED.includes(t.status)))) continue;
-    found.set(f.event_id, [...(found.get(f.event_id) ?? []), { day, what: f.tag === "Request" ? "request" : "promise" }]);
+    found.set(f.event_id, [...(found.get(f.event_id) ?? []), { day, what: f.tag === "Request" ? "request" : "promise", ...(kinds.get(ticketOf(f) || f.id)?.day_kind === "before" ? { before: true as const } : {}) }]);
   }
   return found;
 }

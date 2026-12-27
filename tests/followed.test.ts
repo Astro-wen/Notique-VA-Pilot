@@ -913,6 +913,30 @@ test("a note with a question is a question on home, and only the other ones are 
   assert.deepEqual([(await home()).waiting.map((r: Row) => r.id), (await home()).to_confirm], [[price.id], 0]);
 });
 
+test("va12s-3: a promise due before Monday has its conversation checked by Sunday, on Today, in the queue and with its ticket", async () => {
+  const words = "Diane will email Connie the carpenter's name before Monday, December 28.";
+  const open = async (over: Row = {}) => {
+    clean();
+    const id = await add(user, "Texts", "text_upload", [{ section: "next_steps", tag: "User", subject: "Diane", statement: words, follow_up_date: "2026-12-28", suggested_task: { title: "Look up the carpenter", description: "Name and number.", category: "Research" }, ...over }]);
+    Object.assign(tables.events.find((e) => e.id === id) as Row, { created_at: "2026-12-26T17:00:00Z", due_at: "2026-12-28T16:00:00Z" });
+    const queue = (await va("vaQueue", { agent_id: USER.id })).events.find((e: Row) => e.id === id);
+    return [queue.verify_by.reason?.slice(0, 13), queue.early?.day ?? null];
+  };
+  assert.deepEqual(await open(), ["Has a promise", "2026-12-27"]);
+  // Without a ticket, the note says the same.
+  assert.deepEqual(await open({ suggested_task: null }), ["Has a promise", "2026-12-27"]);
+  // Due on Monday itself, as is the check.
+  assert.deepEqual(await open({ statement: words.replace("before", "by") }), [undefined, null]);
+  // With another day by hand the queue goes by what the ticket says: a promise "before" stays one.
+  await open();
+  for (const [needed_by, day] of [["2026-12-29", null], ["2026-12-27", "2026-12-26"]]) {
+    await user("updateTask", { task_id: tables.tasks[0].id, needed_by });
+    const [t] = (await va("getProject", { project_id: PROJECT })).tasks;
+    assert.deepEqual([t.promised, t.day_kind], [needed_by, "before"]);
+    assert.equal((await va("vaQueue", { agent_id: USER.id })).events[0].early?.day ?? null, day);
+  }
+});
+
 test("rule 5: the queue goes by the day of the ticket, not by the one its note arrived with", async () => {
   const { datedWork } = await import("@/lib/server/worklist");
   const none = async () => new Set<string>();
