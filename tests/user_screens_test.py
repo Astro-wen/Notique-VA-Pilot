@@ -967,7 +967,7 @@ def notices(browser, session):
     page.goto(f"{BASE}/agent")
     page.wait_for_selector("[data-tour='project-list']")
     check("Turned off in the phone's settings there is no card, and the window says so", page.locator(CARD).count() == 0 and window(page) == "Notices are turned off in this phone's settings." and page.locator("[data-modal] button:has-text('Turn')").count() == 0)
-    check("udj-1: and it names the steps to allow them again", page.locator("[data-modal] li").all_inner_texts() == ["Tap the icon to the left of the web address.", "Tap Permissions, then Notifications, and allow them.", "Open Notique again and tap Turn on notices."])
+    check("udj-1: and it names the steps to allow them again", page.locator("[data-modal] li").all_inner_texts() == ["Tap the icon to the left of the web address.", "Tap Permissions, then Notifications, and allow them.", "Come back to this window. The button Turn on notices shows here once notices are allowed."] and "Get a notice on this phone when there is a question or finished work." in page.inner_text("[data-modal]"))
     page.evaluate("Object.defineProperty(Notification, 'permission', { get: () => 'default', configurable: true }); window.dispatchEvent(new Event('focus'))")
     page.wait_for_selector("[data-modal] button:text-is('Turn on notices')")
     check("udj-1: once allowed, the button is there by itself", page.locator("[data-modal] li").count() == 0)

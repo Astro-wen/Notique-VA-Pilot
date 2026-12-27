@@ -32,6 +32,8 @@ function usePress(refresh: () => Promise<void>) {
 /** On an iPhone they work only once Notique is opened from the home screen. */
 const addSteps = () => [shareStep(), "Open Notique from there and sign in.", "Tap Turn on notices."];
 
+const whatFor = () => `Get a notice on this ${deviceWord()} when there is a question or finished work.`;
+
 function Steps({ of }: { of: string[] }) {
   return (
     <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-2 pointer-coarse:text-[15px]">
@@ -61,7 +63,7 @@ function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
       <div className="pt-5">
         <Card className="p-4" data-tour="notices">
           <h2 className="text-[15px] font-semibold">Know when {assistant} needs you</h2>
-          <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">Get a notice on this {deviceWord()} when there is a question or finished work.</p>
+          <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">{whatFor()}</p>
           {state === "add" ? <Steps of={addSteps()} /> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {state === "off" ? (
@@ -113,6 +115,7 @@ export function NoticesWindow({ open, onClose }: { open: boolean; onClose: () =>
       <p className="text-sm pointer-coarse:text-[15px]" role="status">
         {here === "blocked" ? `Notices are turned off in this ${deviceWord()}'s settings.` : `Notices are ${here === "on" ? "on" : "off"} for this ${deviceWord()}.`}
       </p>
+      {here === "on" ? null : <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">{whatFor()}</p>}
       {here === "add" || here === "blocked" ? <Steps of={here === "add" ? addSteps() : allowSteps()} /> : null}
       {here === "on" || here === "off" ? (
         <Button className="mt-4" variant={here === "off" ? "primary" : "outline"} busy={busy} onClick={() => void press(() => (here === "on" ? turnOff(me) : turnOn(me)))}>
