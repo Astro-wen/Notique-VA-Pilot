@@ -280,6 +280,8 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
     write({ ...bodies, [sentMode]: "", tried: sent });
     setError(null);
     if (flow) window.requestAnimationFrame(() => composerRef.current?.scrollIntoView({ block: "nearest" }));
+    // The hand stays in the field, and the ticket keeps that where it is.
+    else rootRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
     // The newest message on the screen. One that came since is not answered by this.
     const seen = messages[messages.length - 1]?.id ?? null;
     const args = { id: sent.id, task_id: taskId, body: text, ask, ...(viewer === "va" ? { seen } : {}), ...(log ? { as_agent: true, channel } : {}) };

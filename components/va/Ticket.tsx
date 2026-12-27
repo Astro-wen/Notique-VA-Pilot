@@ -278,6 +278,46 @@ function FileLine({ file }: { file: FileRow }) {
   );
 }
 
+/** The field for a message to the User. */
+const messageField = () => document.querySelector<HTMLTextAreaElement>('[data-tour="ticket-thread"] textarea');
+
+/**
+ * While the hand is in the message field, it keeps its place on the screen with the buttons under it: a message that was
+ * just sent, the line about its notice, or a draft that comes above it moves the page and not the field. Only a field that is
+ * in sight is held. `moving`: until when the page is on its way to the field by itself.
+ */
+function useFieldStays(root: React.RefObject<HTMLElement | null>, moving: React.RefObject<number>, ready: boolean) {
+  useEffect(() => {
+    const box = root.current;
+    if (!ready || !box) return;
+    let top: number | null = null;
+    const look = () => {
+      const el = messageField();
+      const at = el && el === document.activeElement ? el.getBoundingClientRect().top : null;
+      top = at !== null && at >= 0 && at < window.innerHeight ? at : null;
+    };
+    const grown = new ResizeObserver(() => {
+      const el = messageField();
+      if (el && top !== null && el === document.activeElement && Date.now() > moving.current) {
+        const by = el.getBoundingClientRect().top - top;
+        if (Math.abs(by) >= 1) window.scrollBy({ top: by, behavior: "instant" });
+      }
+      look();
+    });
+    grown.observe(box);
+    look();
+    box.addEventListener("focusin", look);
+    window.addEventListener("scroll", look, { passive: true });
+    window.addEventListener("resize", look);
+    return () => {
+      grown.disconnect();
+      box.removeEventListener("focusin", look);
+      window.removeEventListener("scroll", look);
+      window.removeEventListener("resize", look);
+    };
+  }, [root, moving, ready]);
+}
+
 export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string; onChanged: () => void }) {
   const { data, error, loading, reload } = useLoad(() => rpc<TaskDetail>("getTask", { task_id: taskId }), [taskId], { refreshMs: 15000 });
   const [eta, setEta] = useState("");
@@ -339,6 +379,10 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     toThread.current = false;
     document.querySelector('[data-tour="ticket-thread"]')?.scrollIntoView({ block: "center", behavior: "auto" });
   }, [loaded]);
+
+  const root = useRef<HTMLDivElement>(null);
+  const moving = useRef(0);
+  useFieldStays(root, moving, loaded);
 
   const etaDirty = useRef(false);
   useEffect(() => {
@@ -460,7 +504,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
   /** The hand goes to the message box, with the thread in view. */
   function reply() {
-    const box = document.querySelector<HTMLTextAreaElement>('[data-tour="ticket-thread"] textarea');
+    const box = messageField();
+    moving.current = Date.now() + 800;
     box?.focus({ preventScroll: true });
     box?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
@@ -548,7 +593,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   );
 
   return (
-    <div className="space-y-5">
+    <div ref={root} className="space-y-5">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
