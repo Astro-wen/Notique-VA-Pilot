@@ -857,6 +857,10 @@ const streetsIn = (text: string) =>
     rest: m[1] ? null : m[2].trim().split(/\s+/).slice(1).join(" ").toLowerCase() || null,
     kind: STREET_WORDS[m[3].toLowerCase()] ?? m[3].toLowerCase(),
   }));
+/** Words written as a name is: "ELM COURT" and "elm court" as "Elm Court", "NE" and "5th" as they are. */
+const asNames = (text: string, which: RegExp) => text.replace(which, (w, at: number) => (/^[nsew]{1,2}$/i.test(w) ? w.toUpperCase() : /\d/.test(text[at - 1] ?? "") ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1).toLowerCase()));
+/** The streets of a finished text, also in capitals, and in small letters where a house number stands in front: a flyer has "14 ELM COURT". */
+const streetsInWork = (text: string) => [...streetsIn(text), ...streetsIn(asNames(text, /\p{Lu}{2,}/gu)), ...streetsIn(asNames(text, /\p{L}+/gu)).filter((x) => x.number)];
 type Street = ReturnType<typeof streetsIn>[number];
 const sameStreet = (a: Street, b: Street) => a.kind === b.kind && (!a.number || !b.number || a.number === b.number) && (a.street === b.street || a.rest === b.street || a.street === b.rest);
 
@@ -985,7 +989,7 @@ function holdsTrace(text: string, c: Found, names: string[], written: string): b
   // Another place.
   const [were, are, here] = [said.flatMap(addresses), addresses(now), addresses(text)];
   if (were.some((x) => are.length > 0 && !are.some((y) => samePlace(x, y)) && here.some((y) => samePlace(x, y)))) return true;
-  const [roads, roads_now, roads_here] = [said.flatMap(streetsIn), streetsIn(now), streetsIn(text)];
+  const [roads, roads_now, roads_here] = [said.flatMap(streetsIn), streetsIn(now), streetsInWork(text)];
   if (roads_now.length > 0 && roads.some((x) => !roads_now.some((y) => sameStreet(x, y)) && roads_here.some((y) => sameStreet(x, y)))) return true;
   // Another person or thing.
   if (!over && !person && said.some((x) => repeatsReplaced(text, x, now, known))) return true;

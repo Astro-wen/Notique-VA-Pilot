@@ -799,6 +799,15 @@ test("R35 re3-1 ed3-1: an older month counts at the end of a line, before a name
   assert.equal(markedWith(june, "Call June Park\nJoyce"), 0);
 });
 
+test("R35 re3-1: an older address counts in capitals and in small letters, and another one does not", () => {
+  const court = ["properties", "The house is at 14 Elm Court.", "The house is at 14 Elm Lane."] as const;
+  for (const text of ["14 ELM COURT", "OPEN HOUSE\n14 ELM COURT\nSATURDAY", "COME SEE 14 ELM CT", "14 elm court", "ELM COURT", "3 BEDS 2 BATHS 14 ELM COURT, TACOMA WA 98402"]) assert.equal(markedWith(court, text), 1, text);
+  assert.equal(markedWith(["properties", "The house is at 14 NE Elm Court.", "The house is at 14 NE Elm Lane."], "14 NE ELM COURT"), 1);
+  assert.equal(markedWith(["properties", "The house is at 501 5th Avenue.", "The house is at 501 6th Avenue."], "501 5TH AVE"), 1);
+  for (const text of ["14 ELM LANE", "16 ELM COURT", "114 ELM COURT", "14 OAK COURT", "2 keys are at the court"]) assert.equal(markedWith(court, text), 0, text);
+  assert.equal(markedWith([court[0], court[1], "The house is on 14 Elm Ct in Tacoma."], "14 ELM COURT"), 0);
+});
+
 test("d66: what the User says is not true is told at once, and its figures go once the VA has removed it", () => {
   const offer = note({ section: "decisions", statement: "Cal offers $455,000 for 9 Elm Street.", verdict: "insufficient", resolved_at: at(21), checked: false });
   const letter = task({ title: "Write the offer letter", description: "State $455,000." });
