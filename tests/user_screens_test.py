@@ -1345,6 +1345,18 @@ def her_requests(browser, session):
         kept = page.locator("[data-modal] textarea").last.input_value()
         check(f"hu2-02: Ask for changes left with {'the X' if stays else 'Cancel'}", kept == stays, kept)
         page.locator("[data-modal] button:text-is('Cancel')").last.click()
+    page.click("button:text-is('Ask for changes')")
+    page.fill("[data-modal] textarea:below(:text('What should change?'))", "Shorter, please.")
+    page.locator("[data-modal] button[aria-label='Close']").last.click()
+    first_version = email["delivered_at"]
+    email["delivered_at"] = "2026-12-14T23:00:00+00:00"
+    page.reload()
+    page.click("button:text-is('Ask for changes')")
+    page.wait_for_selector("text=What should change?")
+    check("hu2-02: words for one version are not offered for the next", page.locator("[data-modal] textarea").last.input_value() == "")
+    page.locator("[data-modal] button:text-is('Cancel')").last.click()
+    email["delivered_at"] = first_version
+    page.reload()
     page.click("button:has-text('Send to Dana')")
     page.wait_for_function("window.shared.length")
     check("c4: the subject of an email is the title of what is shared", page.evaluate("window.shared") == [{"title": "Lender contact", "text": "Hi Dana,\n\nPriya can call you."}], str(page.evaluate("window.shared")))
@@ -1357,6 +1369,62 @@ def her_requests(browser, session):
     page.click("[role=tab]:has-text('Files')")
     page.wait_for_selector("text=Lender email")
     check("e25: only the file of finished work that something changed for says so", main().count("Changed since this was finished") == 1 and page.locator("li", has_text="Lender email").inner_text().count("Changed since this was finished") == 1, main())
+
+    # hu2-04: a second tap on the same place does not stop the photo
+    held = []
+    hold = lambda r: held.append(r)
+    page.route("**/storage/v1/**", hold)
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.click("button:text-is('New request')")
+    page.locator("[data-modal] textarea").first.fill("Look at the leak")
+    page.set_input_files("[data-modal] input[type=file]", {"name": "leak.png", "mimeType": "image/png", "buffer": b"photo"})
+    page.wait_for_timeout(600)
+    spot = page.locator("[data-modal] button:text-is('Send to VA1')").bounding_box()
+    tap = lambda: page.touchscreen.tap(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2)
+    tap()
+    page.wait_for_selector("[data-modal] >> text=Your request was sent.")
+    tap()
+    page.wait_for_timeout(500)
+    check("hu2-04: a second tap on Send leaves the photo on its way", "Sending leak.png" in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
+    page.unroute("**/storage/v1/**", hold)
+    for r in held:
+        r.fulfill(status=200, content_type="application/json", body="{}")
+    page.wait_for_selector("text=Keep this screen open until it finishes.", state="detached")
+    check("hu2-04: and then it is on the request", (last_call("addFile") or {}).get("name") == "leak.png" and "did not go through" not in page.inner_text("body"), str(last_call("addFile")))
+
+    # hu2-03: an edit of one request is not the end of the words kept for another. The day is sent only when the User changed it.
+    sign = dict(task(5, "received", "in_app", "Order the sign"), needed_by="2027-01-07", is_request=True)
+    S["tasks"].append(sign)
+    page.goto(f"{BASE}/agent?project={PID}")
+    page.click("button:text-is('New request')")
+    page.locator("[data-modal] textarea").first.fill("A long letter about the fence")
+    page.click("[data-modal] button[aria-label='Close']")
+    for end in ("Cancel", "Save"):
+        page.goto(f"{BASE}/agent?project={PID}&request={sign['id']}")
+        page.click("button:text-is('Edit request')")
+        page.locator("[data-modal] textarea").last.wait_for()
+        if end == "Save":
+            sign["needed_by"] = "2027-01-12"
+            page.clock.set_fixed_time("2026-12-15T23:59:00Z")
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page.wait_for_selector("[data-modal] >> text=Tue, Jan 12")
+            check("The field keeps the day it was opened with", page.input_value("[data-modal] input[type=date]") == "2027-01-07")
+        page.locator(f"[data-modal] button:text-is('{end}')").last.click()
+        page.wait_for_function("document.querySelectorAll('[data-modal]').length === 1")
+        page.goto(f"{BASE}/agent?project={PID}")
+        page.click("button:text-is('New request')")
+        check(f"hu2-03: the words of New request are there after an edit, {end}", page.locator("[data-modal] textarea").first.input_value() == "A long letter about the fence")
+        page.click("[data-modal] button[aria-label='Close']")
+    check("A day the VA moved meanwhile is not put back", last_call("updateTask") is not None and "needed_by" not in last_call("updateTask"), str(last_call("updateTask")))
+    page.clock.set_fixed_time(NOW)
+
+    # hu2-01: with many requests, the one whose photo did not go is not behind "Show all"
+    S["tasks"] = [dict(task(i, "received", "in_app", f"Request number {i}"), is_request=True) for i in range(1, 8)]
+    page.evaluate("([user, id]) => localStorage.setItem('notique.request.files', JSON.stringify({ [`${user}:${id}`]: { left: [{ name: 'leak.png' }], here: [], at: Date.now() } }))", [UID, S["tasks"][6]["id"]])
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("text=Show all 7")
+    rows = page.locator("[data-tour='home-with'] li").all_inner_texts()
+    check("hu2-01: a request whose photo did not go stands on home however many there are", len(rows) == 4 and "Request number 7" in rows[-1] and '"leak.png" did not go through.' in rows[-1], str(rows))
 
     S["tasks"], S["files"] = [cancelled], []
     cancelled["changed_since"] = [{"statement": "The inspection is Thursday, December 31.", "before": None, "at": NOW, "checked": True, "by_user": False}]
