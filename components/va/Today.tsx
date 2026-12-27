@@ -125,9 +125,11 @@ function MessageRow({ item, who, admin, onOpen }: { item: WorkItem; who: string;
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text ?? item.title}</span>
         {item.said ? <span className="block text-[13px] text-ink-2 [overflow-wrap:anywhere]">{item.said}</span> : null}
+        {/* Words of the User too, so the client's name does not stand in front of them. */}
+        {!item.new_message && item.about ? <span className="block text-[13px] text-ink-3 [overflow-wrap:anywhere]">{item.about}</span> : null}
         <span className="block text-[13px] text-ink-3">
           {admin ? null : <span className="sm:hidden">{who}, </span>}
-          {item.new_message ? <RowTitle title={item.title} parts={item.title_parts} /> : [item.client, item.about].filter(Boolean).join(": ")}
+          {item.new_message ? <RowTitle title={item.title} parts={item.title_parts} /> : item.about && item.client && item.client !== NO_CLIENT ? `Client ${item.client}` : item.client}
         </span>
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
