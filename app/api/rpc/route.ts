@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { db, ConfigError } from "@/lib/server/supabase";
 import { handlers, PUBLIC_FUNCTIONS, RpcError, type Ctx } from "@/lib/server/rpc";
 import { PipelineError } from "@/lib/server/pipeline";
+import { logDetail } from "@/lib/server/log";
 import { notiqueContact } from "@/lib/server/site";
 import { askContact } from "@/lib/client/contact";
 import { markSeen } from "@/lib/server/seen";
@@ -32,13 +33,20 @@ export async function POST(request: Request) {
     const ctx: Ctx = { profile: null };
     const header = request.headers.get("authorization") ?? "";
     const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
+    // Nobody can be looked up right now. That is no refusal, so nobody is told that their account is missing.
+    let down: unknown = null;
     if (token) {
       const res = await db().auth.getUser(token);
       if (res.data?.user) {
         const row = await db().from("profiles").select("*").eq("id", res.data.user.id).maybeSingle();
+        down = row.error;
         ctx.profile = (row.data as Profile | null) ?? null;
         ctx.token = token;
-      }
+      } else if (res.error && (!res.error.status || res.error.status >= 500 || res.error.status === 429)) down = res.error;
+    }
+    if (down && !PUBLIC_FUNCTIONS.has(fn)) {
+      logDetail("who is asking", down);
+      return json({ error: DID_NOT_WORK }, 503);
     }
     const closed = isClosed(ctx.profile);
     if (closed) ctx.profile = null;
