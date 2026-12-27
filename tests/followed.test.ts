@@ -6108,6 +6108,21 @@ stillDay("re3-4: a trade that is only named beside the inspection does not keep 
   assert.deepEqual((await struckNotes()).sort(), moved.map(day).sort());
 });
 
+stillDay("re4-3: a promise to meet a trade for a visit it names moves with that very visit, and any other keeps its day", async () => {
+  const W = (statement: string): Row => ({ section: "next_steps", tag: "User", statement });
+  const day = (n: Row) => n.statement.replace("Tuesday, January 5", "~Tuesday, January 5~Friday, January 8 at 2 PM");
+  const moves = async (thing: string, own: string[], kept: string[]) => {
+    const visit: Row = { ...CHECKUP, statement: `${thing} is on Tuesday, January 5 at 9 AM.` };
+    const [moved, stay] = [own, kept].map((all) => all.map((x) => W(`Diane will ${x} on Tuesday, January 5.`)));
+    await movedIn([visit, ...moved, ...stay], [[visit, `${thing} is on Friday, January 8 at 2 PM.`]]);
+    assert.deepEqual((await struckNotes()).sort(), moved.map(day).sort(), thing);
+  };
+  await moves("The final walkthrough", ["meet the contractor for the final walkthrough"], ["let the plumber in", "meet the contractor for the inspection"]);
+  await moves("The repair visit", ["meet the contractor for the repair visit"], ["let the plumber in"]);
+  await moves("The furnace repair", ["meet the plumber for the furnace repair"], ["meet the roofer for the roof repair", "let the plumber in"]);
+  await moves("The home inspection", [], ["meet the roofer for the inspection", "meet the roofer for inspection", "meet the roofer for the roof inspection", "meet the plumber for the sewer inspection", "let the plumber in", "let the plumber into the house", "meet the roofer at the house"]);
+});
+
 stillDay("ed2-2 re-7: a draft that still names the older day is never without a line over it", async () => {
   const O: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
   const W = (statement: string): Row => ({ section: "next_steps", tag: "User", statement, follow_up_date: "2027-01-05" });
