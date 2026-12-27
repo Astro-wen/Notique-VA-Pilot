@@ -5076,6 +5076,18 @@ stillDay("eo-o1: a day that moved is told also where the newer note names the da
   assert.deepEqual(await told("The closing is on Friday, January 29."), []);
 });
 
+stillDay("eo-o2: a day that stood only in a note about a person is told once a decision gives another one", async () => {
+  const WALT: Row = { section: "people", tag: "Vendor", subject: "Walt Dyer", statement: "Walt Dyer will do the home inspection on Tuesday, January 5 at 9 AM." };
+  const told = await movedIn([WALT], [[WALT, "The home inspection with Walt Dyer is on Friday, January 8 at 2 PM.", "decisions"]]);
+  const [task] = tables.tasks;
+  assert.deepEqual((await ticketOf(va, task.id)).changed_since.map((c: Row) => c.statement), ["The home inspection with Walt Dyer is on Friday, January 8 at 2 PM."]);
+  assert.deepEqual(await told("Home inspection: Tuesday, January 5 at 9 AM."), [["Tuesday, January 5", "Friday, January 8"]]);
+  // A decision without a day that says nothing to this work stays out.
+  const NORA: Row = { ...WALT, subject: "Nora Lind", statement: "Nora Lind looks after the piano for Connie." };
+  await movedIn([NORA], [[NORA, "Connie decided to give the piano to Nora Lind.", "decisions"]]);
+  assert.deepEqual((await ticketOf(va, tables.tasks[0].id)).changed_since, []);
+});
+
 const CHECKLIST = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will send Connie a checklist for the photo visit on Thursday, January 7 at 9 AM, by Wednesday, December 30.", follow_up_date: "2026-12-30", suggested_task: { title: "Write the checklist for the photo visit", description: "What to clear away for the photo visit on Thursday, January 7 at 9 AM. Send it to Connie by Wednesday, December 30.", category: "Document prep" } };
 stillDay("f25: a promise made anew with another day for the thing it is for strikes the old one in the instruction and names it in the draft", async () => {
   const first = await add(user, "First call", "text_upload", [CHECKLIST]);

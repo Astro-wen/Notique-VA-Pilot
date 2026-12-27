@@ -540,7 +540,8 @@ function changesIn(task: AnyTask, notes: ChangeNote[], steps: Map<string, WordSt
     if (!n.supersedes_id || !during(n.created_at)) continue;
     const old = known.get(n.supersedes_id);
     const before = atOpening(n);
-    if (!told(n, (old ?? n).section, before)) continue;
+    // What stood only in a note about a person counts by what the newer one is.
+    if (!told(n, (old && old.section !== "people" ? old : n).section, before)) continue;
     found.push({ note: n, before, stood: stood(n), old: saidBefore(n), at: n.created_at, byUser: false });
   }
   // A note that was there and was taken away since. The one before it stands again. Without one, only what the User said is not true is told.
