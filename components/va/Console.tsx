@@ -314,7 +314,7 @@ export function Console() {
               );
             })}
             {me?.profile.role === "admin" ? (
-              <Link href="/admin" className="mt-auto flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
+              <Link href="/admin" className="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
                 <Users className="h-4 w-4" /> People
               </Link>
             ) : null}
