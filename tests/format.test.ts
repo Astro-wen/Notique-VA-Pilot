@@ -13,6 +13,7 @@ const HOUR = 60 * MIN;
 const at = (ms: number) => new Date(NOW + ms).toISOString();
 
 test("a phone number in a sentence can be called, and no other number", () => {
+  const linked = (text: string) => phoneParts(text).flatMap((p) => (p.tel ? p.text : []));
   const calls = (text: string) => {
     const parts = phoneParts(text);
     assert.equal(parts.map((p) => p.text).join(""), text);
@@ -20,6 +21,10 @@ test("a phone number in a sentence can be called, and no other number", () => {
   };
   assert.deepEqual(calls("Cell 206-555-0119. He is the one who can get out of work."), ["2065550119"]);
   assert.deepEqual(calls("Call (310) 555 0123 or 1-800-555-0199, or +1 206.555.0184."), ["3105550123", "+18005550199", "+12065550184"]);
+  // uc3j-4: a bracket around the whole number stays outside, those around the area code belong to it.
+  assert.deepEqual(linked("Glenn, Rosemary's brother (503-555-0169): helps decide."), ["503-555-0169"]);
+  assert.deepEqual(linked("Glenn (503 555 0169, evenings), Ina ((503) 555-0170) and Hal (1-503-555-0171)"), ["503 555 0169", "(503) 555-0170", "1-503-555-0171"]);
+  assert.deepEqual(linked("(503) 555-0169 or 503) 555-0170"), ["(503) 555-0169", "503) 555-0170"]);
   assert.deepEqual(calls("Up to $1,200,000 for MLS 2065550119, parcel 123-456-7890-12, by 2026-12-28 at 10:30."), []);
 });
 

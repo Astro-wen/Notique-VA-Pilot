@@ -269,11 +269,11 @@ export function phoneText(value: string): string {
   return m ? `${m[1]} ${m[2]} ${m[3]}` : value;
 }
 
-/** A sentence cut at its phone numbers. `tel` is what a phone dials. Only a number written as one counts, with something between its three groups. */
+/** A sentence cut at its phone numbers. `tel` is what a phone dials. Only a number written as one counts, with something between its three groups. A bracket around the whole number is not part of it. */
 export function phoneParts(text: string): { text: string; tel?: string }[] {
   const parts: { text: string; tel?: string }[] = [];
   let from = 0;
-  for (const m of text.matchAll(/(?<![\d-])(?:\+?1[-. ]?)?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?![\d-])/g)) {
+  for (const m of text.matchAll(/(?<![\d-])(?:\+?1[-. ]?)?(?:\(\d{3}\)|\d{3}\)?)[-. ]\d{3}[-. ]\d{4}(?![\d-])/g)) {
     const digits = m[0].replace(/\D/g, "");
     if (m.index > from) parts.push({ text: text.slice(from, m.index) });
     parts.push({ text: m[0], tel: digits.length === 11 ? `+${digits}` : digits });
