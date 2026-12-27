@@ -5741,6 +5741,22 @@ stillDay("re-5: an appointment whose only day moved leaves the list, and a promi
   assert.deepEqual((await comesUp({ ...MONDAYS, statement: "The septic inspection is on Monday, December 28 at 10 AM." }, "The septic inspection is on Thursday, December 31 at 2 PM.", "2026-12-31", { ...HER_WORD, statement: meets, follow_up_date: "2026-12-28" }))[0], [`2026-12-28 ${meets}`]);
   assert.deepEqual((await comesUp(MONDAYS, "The home inspection is on Monday, December 28 at 2 PM.", "2026-12-28", { ...HER_WORD, statement: meets, follow_up_date: "2026-12-28" }))[0].map((x: string) => x.slice(0, 10)), ["2026-12-28"]);
 });
+stillDay("re-5: an appointment leaves the list with the day of its thing, whatever its suggested request is about", async () => {
+  const [A, B] = ["Monday, December 28 at 10 AM", "Thursday, December 31 at 2 PM"];
+  const suggest = (title: string) => async (id: string) => void tables.tasks.push({ id: randomUUID(), project_id: PROJECT, agent_id: USER.id, title, description: "Have it ready.", status: "suggested", category: "Research", origin_fact_id: id, origin_event_id: tables.events[0].id, created_at: new Date(clock).toISOString() });
+  for (const title of ["Prepare the seller disclosure packet", "Prepare questions for the home inspection"]) {
+    for (const statement of [`Diane will meet Dale at the house for the home inspection on ${A}.`, `Diane will come by the house for the home inspection on ${A}.`]) {
+      assert.deepEqual(await comesUp(MONDAYS, `The home inspection is on ${B}.`, "2026-12-31", { ...HER_WORD, statement, follow_up_date: "2026-12-28" }, suggest(title)), [[], []], `${title}: ${statement}`);
+      // Deal status and the User's page strike the older day.
+      for (const who of [va, user]) assert.deepEqual((await who("getProject", { project_id: PROJECT })).facts.find((f: Row) => f.statement === statement).statement_parts.filter((p: Row) => p.now).map((p: Row) => [p.text, p.now]), [[A, B]]);
+    }
+    const keys = (day: string) => `Diane will bring the keys for the home inspection on ${day}.`;
+    assert.deepEqual((await comesUp(MONDAYS, `The home inspection is on ${B}.`, "2026-12-31", { ...HER_WORD, statement: keys(A), follow_up_date: "2026-12-28" }, suggest(title)))[0], [`2026-12-31 ${keys(B)}`]);
+  }
+  // Another inspection moves nothing here.
+  const meets = `Diane will meet Dale for the home inspection on ${A}.`;
+  assert.deepEqual((await comesUp({ ...MONDAYS, statement: `The septic inspection is on ${A}.` }, `The septic inspection is on ${B}.`, "2026-12-31", { ...HER_WORD, statement: meets, follow_up_date: "2026-12-28" }, suggest("Prepare the seller disclosure packet")))[0], [`2026-12-28 ${meets}`]);
+});
 
 stillDay("re-6: a day set by hand after another note moved it is the day Deal status, the User's page, the shared page and the lists give", async () => {
   const thing: Row = { section: "timeline", tag: "Milestone", statement: "The home inspection is on Tuesday, January 5 at 9 AM." };

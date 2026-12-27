@@ -3224,15 +3224,16 @@ async function struckTitles(tasks: Task[], forHer: boolean): Promise<Map<string,
 }
 
 /**
- * The open promises and the notes about a person among these that name an older amount or day, in parts, from the changes that strike it in their ticket. One without a ticket is read as one that asks for it.
+ * The open promises and the notes about a person among these that name an older amount or day, in parts, from the changes that strike it in their ticket. One without a ticket, or with one that is only suggested, is read as one that asks for it.
  * A day that somebody moved by hand after the change is not struck here: the later act counts. moved: the promises moved by hand, where they are known already.
  */
 async function struckPromises(facts: Fact[], tasks: Pick<Task, "id" | "title" | "description" | "status" | "origin_fact_id">[], of: (fact: Fact) => { agent_id: string; tz: string }, moved?: Promise<MovedPromise[]>): Promise<Map<string, AmountPart[]>> {
   const named = facts.filter((f) => ["next_steps", "people"].includes(f.section) && hasFigures(f.statement));
   const asked = named.map((f): ChangeTask => {
     const ticket = tasks.find((t) => t.origin_fact_id === f.id && !["cancelled", "dismissed"].includes(t.status));
-    // The promise stands also when its work is delivered, so what changed since then counts.
-    return { id: ticket?.id ?? f.id, project_id: f.project_id, agent_id: of(f).agent_id, title: ticket?.title ?? f.statement, description: ticket?.description ?? "", status: "received", created_at: f.created_at, delivered_at: null, origin_fact_id: f.id };
+    // The promise stands also when its work is delivered, so what changed since then counts. What is only suggested may name another thing, so there the promise is read itself.
+    const work = ticket?.status === "suggested" ? undefined : ticket;
+    return { id: ticket?.id ?? f.id, project_id: f.project_id, agent_id: of(f).agent_id, title: work?.title ?? f.statement, description: work?.description ?? "", status: "received", created_at: f.created_at, delivered_at: null, origin_fact_id: f.id };
   });
   const changes = await changesOn(asked);
   const struck = named.flatMap((f, i) => {
