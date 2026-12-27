@@ -4,7 +4,7 @@ export { titleFrom } from "@/lib/server/work";
 export { wantedText } from "@/lib/client/format";
 import { daysInDoubt, laterDays, numbersLeftOut, onlyThey, phonesIn } from "@/lib/server/certain";
 import { saidDays, STREET_NEXT } from "@/lib/client/figures";
-import { ENGLISH } from "@/lib/client/guessed";
+import { ENGLISH, guessedIn } from "@/lib/client/guessed";
 import { NAME_MAX, namedAs } from "@/lib/client/finished";
 import { dayText, missesDay } from "@/lib/client/format";
 import { OPEN_WORK } from "@/lib/tickets";
@@ -441,6 +441,44 @@ export function whyClosely(note: Quoted & Pick<Fact, "section" | "subject" | "fo
     (onlyTheySaid(note, context) && /\bthey\b/i.test(shown.map((q) => q.quote).join("\n")) ? 'The conversation says "they". Check who is meant.' : null) ??
     (notCarried(note, context) || null) ??
     (task ? day(`${task.title}. ${task.description}`, " on the ticket") : null)
+  );
+}
+
+/**
+ * The words he and she of a note that nobody said. None is a guess where the one the note is about, or anybody named
+ * just before the word, speaks in its quotes or is named there. "Morgan will send Walt the terms so he can read
+ * them" is about Walt by then. Where nobody is named nothing is said.
+ */
+export function guessedOnNote(note: Quoted & Pick<Fact, "subject">, context: NoteContext, text = note.statement): string[] {
+  const words = guessedIn(text, context.lines);
+  if (!words.length) return [];
+  const known = [...note.evidence.map((q) => speakerOf(q.speaker, context)), ...shownUnder(note, context).map((q) => q.quote)].join("\n");
+  // A name in the letters of another alphabet cannot be compared.
+  if (OTHER_LETTERS.test(known)) return [];
+  const about = nameWords(note.subject);
+  const first = peopleIn(note.statement, namesOf(context))[0]?.words ?? [];
+  return guessedAbout(text, words, about, known, context, [...about, ...first].some((w) => holdsWord(known, w)));
+}
+
+/** The same in the summary: everybody who speaks in the conversation is known there. Without a name it is about the client. */
+export const guessedInSummary = (summary: string, context: NoteContext): string[] =>
+  guessedAbout(summary, guessedIn(summary, context.lines), nameWords(context.own[1]), context.lines.map((l) => speakerOf(l.speaker, context)).join("\n"), context);
+
+const speakerOf = (speaker: string, context: NoteContext) => `${speaker} ${context.names?.[speaker] ?? ""}`;
+const nameWords = (name: string | null | undefined) => (name ?? "").split(/\s+/).filter((w) => /^\p{Lu}/u.test(w)).map(bareName);
+/** Of these words, the ones that stand for somebody whom `known` does not hold. certain: the one the text is about is known, so only "so he can" can mean another. */
+function guessedAbout(text: string, words: string[], about: string[], known: string, context: NoteContext, certain = false): string[] {
+  const names = namesOf(context);
+  return words.filter((word) =>
+    [...text.matchAll(new RegExp(`(?<![\\p{L}'’])${word}(?!\\p{L})`, "giu"))].some((m) => {
+      const before = text.slice(0, m.index);
+      const forAnother = /\bso\s+(?:that\s+)?$/i.test(before);
+      if (certain && !forAnother) return false;
+      // Those named in the same sentence, or else in the last one that names anybody. It can be any of them.
+      const near = before.split(/[.!?]\s+|\n/).map((s) => peopleIn(s, names).map((p) => p.words)).findLast((s) => s.length) ?? [about];
+      const who = forAnother ? near[near.length - 1] : near.flat();
+      return who.length > 0 && !who.some((w) => holdsWord(known, w));
+    }),
   );
 }
 

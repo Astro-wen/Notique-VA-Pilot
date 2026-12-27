@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
 import { workNames } from "@/lib/server/checkin";
-import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, isCarried, missedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, whyClosely, workName, isOneThing, isOrder } from "@/components/va/words";
+import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, guessedInSummary, guessedOnNote, isCarried, missedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, whyClosely, workName, isOneThing, isOrder } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -653,4 +653,23 @@ test("rc3-3 (R32): a day with its date beside it is not asked for", () => {
 test("rd3-6: several phone numbers are not in these notes", () => {
   const quote = "Call me at 206-555-0142 or 206-555-0190.";
   assert.equal(reasonOf("Dana can be called.", [{ speaker: "Dana", quote }], talk(["Nora Vance", "Dana Whitfield"], ["Dana", quote]), { section: "people", subject: "Dana" }), "The phone numbers 206-555-0142 and 206-555-0190 are not in these notes.");
+});
+
+test("va13j-5 and ev3-3 (R32): he and she are no guess about somebody who speaks in the quote or is named there", () => {
+  const guess = (statement: string, evidence: Said[], context: Parameters<typeof whyClosely>[1], subject: string | null = null) => guessedOnNote({ statement, subject, evidence }, context);
+  const OWES: Said = { speaker: "Leonard", quote: "Close to 205,000, I think." };
+  const context = talk(["Harriet Sloane", "Leonard Buckley"], ["Leonard", OWES.quote], ["Harriet", "I will send you the terms, so you can read them."], ["Harriet", "My mason is Curtis Bell."]);
+  assert.deepEqual(guess("Leonard thinks he still owes close to $205,000.", [OWES], context), []);
+  assert.deepEqual(guess("Walter's cell is 425-555-0147, his old number is gone.", [{ speaker: "Speaker B", quote: "My cell is 425-555-0147, the old one is gone." }], { ...context, names: { "Speaker B": "Walter Dunn" } }), []);
+  assert.deepEqual(guess("Curtis Bell brings his own ladder.", [{ speaker: "Harriet", quote: "Curtis Bell brings a ladder." }], context), []);
+  // Nobody is named, so it cannot be told who is meant.
+  assert.deepEqual(guess("The mason brings his own ladder.", [{ speaker: "Harriet", quote: "The mason brings a ladder." }], context), []);
+  // Somebody else is meant, and nobody said it.
+  assert.deepEqual(guess("Harriet will send Leonard the terms so he can read them.", [{ speaker: "Harriet", quote: "I will send you the terms, so you can read them." }], context, "Harriet"), ["he"]);
+  assert.deepEqual(guess("Curtis Bell brings his own ladder.", [{ speaker: "Harriet", quote: "The mason brings a ladder." }], context), ["his"]);
+  // The summary: who speaks in the conversation is known, and with no name it is about the client.
+  assert.deepEqual(guessedInSummary("Leonard is moving to his cabin. He sells in May.", context), []);
+  assert.deepEqual(guessedInSummary("He sells in May.", context), []);
+  assert.deepEqual(guessedInSummary("Leonard Buckley and his wife Dottie want to list in March. He thinks they owe $205,000.", context), []);
+  assert.deepEqual(guessedInSummary("Leonard sells in May. Curtis Bell is the mason, and he comes in May.", context), ["he"]);
 });

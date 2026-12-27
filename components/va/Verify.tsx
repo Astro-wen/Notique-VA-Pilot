@@ -5,7 +5,7 @@ import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plu
 import { rpc } from "@/lib/client/api";
 import { CLEAR_FROM, checksFor, isRecorded } from "@/lib/checks";
 import { namesOldAmount, changedFrom } from "@/lib/client/figures";
-import { guessedIn, markedIn, nobodySaid, quoted } from "@/lib/client/guessed";
+import { markedIn, nobodySaid, quoted } from "@/lib/client/guessed";
 import { inNoNote, staleIn, stillSays } from "@/lib/client/summary";
 import { attends } from "@/lib/server/daykind";
 import { NOT_FINISHED } from "@/lib/server/log";
@@ -20,7 +20,7 @@ import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
 import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
 import { conversationHandled } from "./Queue";
-import { dayMissing, daysNamed, isCarried, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, whyClosely, writeTheDay, type NoteContext } from "./words";
+import { dayMissing, daysNamed, guessedInSummary, guessedOnNote, isCarried, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, whyClosely, writeTheDay, type NoteContext } from "./words";
 
 const CHECKS: { key: CheckKey; label: string }[] = [
   { key: "consent", label: "Everyone agreed to be recorded" },
@@ -77,13 +77,13 @@ const isRequest = (f: Fact) => f.section === "next_steps" && f.tag === "Request"
 /** The User promised or asked for something and the note names no day for it, so its ticket would have none either. */
 const lacksDay = (f: Fact) => f.section === "next_steps" && (f.tag === "User" || isRequest(f)) && !f.follow_up_date && !f.follow_up_condition && ["pending", "approved", "edited"].includes(f.verdict);
 
-/** He or she in a note as it was prepared, though the conversation says neither. Words the User or a VA wrote are their own. */
+/** He or she in a note as it was prepared, though the conversation says neither, until the note is decided. Words the User or a VA wrote are their own. */
 const guessedOn = (f: Fact, context: NoteContext): { note: string[]; ticket: string[] } => ({
-  note: f.origin === "ai" ? guessedIn(f.statement, context.lines).filter((w) => guessedIn(f.ai_statement ?? f.statement, context.lines).includes(w)) : [],
-  ticket: f.origin === "ai" && f.suggested_task && TASK_SECTIONS.includes(f.section) ? guessedIn(`${f.suggested_task.title}\n${f.suggested_task.description}`, context.lines) : [],
+  note: f.origin === "ai" && f.verdict === "pending" ? guessedOnNote(f, context).filter((w) => guessedOnNote(f, context, f.ai_statement ?? f.statement).includes(w)) : [],
+  ticket: f.origin === "ai" && f.verdict === "pending" && f.suggested_task && TASK_SECTIONS.includes(f.section) ? guessedOnNote(f, context, `${f.suggested_task.title}\n${f.suggested_task.description}`) : [],
 });
 
-/** What Verify says about a marked word of a ticket, beside it and once more before Submit. */
+/** What Verify says about a marked word of a ticket, beside it. */
 const onlyOnTicket = (words: string[]) => `Check ${quoted(words, "or")} on the ticket. Nobody said ${words.length > 1 ? "them" : "it"}.`;
 const inNone = (figure: string) => `The summary says ${figure}, but no note does. Fix the summary.`;
 
@@ -1417,13 +1417,10 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
   // The User reads the summary on another day, when "tomorrow" is wrong.
   const passing = passingIn(summary, facts);
-  const guessed = readOnly ? [] : guessedIn(summary, detail.lines);
+  const guessed = readOnly ? [] : guessedInSummary(summary, context);
   const missing = readOnly ? [] : inNoNote(summary, facts, saidOn).slice(0, 2);
-  // Before Submit the same lines stand once more, three at most: the figures, and the words that nobody said.
-  const marks = readOnly ? [] : facts.filter((f) => f.verdict !== "declined").map((f) => guessedOn(f, context));
-  const words = Array.from(new Set([...guessed, ...marks.flatMap((m) => m.note)]));
-  const onTicket = Array.from(new Set(marks.flatMap((m) => m.ticket)));
-  const unsaid = words.length ? nobodySaid(words) : onTicket.length ? onlyOnTicket(onTicket) : null;
+  // Before Submit the lines about the summary stand once more over its text, three at most: the figures, and the words that nobody said.
+  const unsaid = guessed.length ? nobodySaid(guessed) : null;
   const figures = [...stale.map((x) => `The summary still says ${x}.`), ...missing.filter((x) => !stale.includes(x)).map(inNone)].slice(0, unsaid ? 2 : 3);
 
   /** Answered, by the User or in the conversation itself. */
@@ -2363,7 +2360,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             ))}
             {unsaid ? <p className="text-ink">{unsaid}</p> : null}
             {passing ? <p className="text-ink">{`The summary says "${passing}". Write the date.`}</p> : null}
-            {summary && (declined || changed || passing || figures.length || guessed.length) ? <p className="mt-1.5 text-[13px] text-ink-2">{summary}</p> : null}
+            {summary && (declined || changed || passing || figures.length || guessed.length) ? <p className="mt-1.5 text-[13px] text-ink-2"><Marked text={summary} words={guessed} /></p> : null}
           </div>
         ) : null}
         {problems.submit ? (
