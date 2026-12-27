@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compose, firstToAsk, withLine, withoutLine } from "@/components/va/checkinWords";
+import { compose, firstToAsk, keyOf, toAsk, withLine, withoutLine } from "@/components/va/checkinWords";
 import { askAboutNote, askedFrom, questionToUser, waitFromQuestion, saysWho } from "@/lib/server/checkin";
 import { askWith } from "@/lib/server/questions";
 import type { CheckinItem } from "@/lib/types";
@@ -53,6 +53,20 @@ test("the message starts with what was never asked, else with what was asked lon
   assert.deepEqual(firstToAsk([asked("c", day(23), true)]), []);
   // e51: the User has answered what it came from.
   assert.deepEqual(firstToAsk([{ ...asked("a", null), answered: true }, asked("b", day(20))]).map((i) => i.id), ["b"]);
+});
+
+test("hv2-2: a newer question does not take the place of the one that stands in the message, and an answered one makes room", () => {
+  const [a, b] = [{ ...HOA, id: "a" }, { ...HOA, id: "b" }] as CheckinItem[];
+  const ids = (items: CheckinItem[], asks: string[] | null, shown: string | null) => toAsk(items, asks, shown).map((i) => i.id);
+  assert.deepEqual(ids([b, a], null, null), ["b"]);
+  assert.deepEqual(ids([b, a], null, keyOf(a)), ["a"]);
+  // Asked today elsewhere while it stands there: it is still what the VA has in hand.
+  assert.deepEqual(ids([b, { ...a, asked_today: true }], null, keyOf(a)), ["a"]);
+  assert.deepEqual(ids([b], null, keyOf(a)), ["b"]);
+  assert.deepEqual(ids([b, { ...a, answered: true }], null, keyOf(a)), ["b"]);
+  // What the VA chose stands, in the order it was chosen, and nothing when all of it was taken out.
+  assert.deepEqual(ids([b, a], [keyOf(a), keyOf(b)], null), ["a", "b"]);
+  assert.deepEqual(ids([b, a], [], keyOf(a)), []);
 });
 
 test("a question waits from the VA's first message since the User last wrote, in the User's days", () => {

@@ -10,7 +10,7 @@ import { useSession } from "../Session";
 import { useGrow } from "../TaskThread";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Select, Spinner, Textarea, cx, useLoad, useToast } from "../ui";
 import { AnsweredNote } from "./AnsweredNote";
-import { MOST_ASKED, compose, firstToAsk, withLine, withoutLine } from "./checkinWords";
+import { MOST_ASKED, compose, keyOf, toAsk, withLine, withoutLine } from "./checkinWords";
 import type { VaNav } from "./Console";
 import { CopyButton, Swap, heading, rowHSmall, useFlash } from "./ticketBits";
 
@@ -19,7 +19,6 @@ const GROUPS: CheckinItem["kind"][][] = [["waiting", "confirm"], ["suggested"], 
 const FIRST = 5;
 /** The same for what came back. It stands on top, so it stays short. */
 const NEWS = 3;
-const keyOf = (item: CheckinItem) => `${item.kind}-${item.id}`;
 /* The message being written survives a look at a ticket and back. It is kept per user, for the day. */
 const draftKey = (agentId: string) => `notique.checkin.${agentId}`;
 const today = () => new Date().toDateString();
@@ -27,12 +26,16 @@ const today = () => new Date().toDateString();
 interface Draft {
   text: string | null;
   asks: string[] | null;
+  /** How the VA says it goes out, once chosen. */
+  how?: string | null;
+  /** The last try to log or send it, so that the same words sent again are the same check-in. */
+  tried?: Try | null;
 }
 function readDraft(agentId: string): Draft | null {
   try {
     const raw = window.sessionStorage.getItem(draftKey(agentId));
-    const kept = raw ? (JSON.parse(raw) as { day?: string; text?: unknown; asks?: unknown }) : null;
-    return kept && kept.day === today() ? { text: typeof kept.text === "string" ? kept.text : null, asks: Array.isArray(kept.asks) ? kept.asks.filter((k) => typeof k === "string") : null } : null;
+    const kept = raw ? (JSON.parse(raw) as { day?: string; text?: unknown; asks?: unknown; how?: unknown; tried?: Try | null }) : null;
+    return kept && kept.day === today() ? { text: typeof kept.text === "string" ? kept.text : null, asks: Array.isArray(kept.asks) ? kept.asks.filter((k) => typeof k === "string") : null, how: typeof kept.how === "string" ? kept.how : null, tried: kept.tried ?? null } : null;
   } catch {
     return null;
   }
@@ -91,6 +94,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const [flashed, flash] = useFlash();
   // Logged or sent again after a lost answer, the same message is one check-in.
   const tried = useRef<Try | null>(null);
+  // The question that stands in the message by itself.
+  const shown = useRef<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
   const tz = nav.agent.timezone;
   const first = nav.agent.name.split(" ")[0];
@@ -103,8 +108,9 @@ export function Checkin({ nav }: { nav: VaNav }) {
   const answered = useAnswered(items);
   const live = answered.open.filter((it) => !leaving.includes(keyOf(it)));
   // What was asked today is not proposed again. It can still be chosen.
-  const picked = asks ? asks.flatMap((key) => live.find((it) => keyOf(it) === key) ?? []) : firstToAsk(live);
+  const picked = toAsk(live, asks, shown.current);
   const pickedKeys = picked.map(keyOf);
+  shown.current = asks ? null : (pickedKeys[0] ?? null);
   // Until the VA edits it, the message follows what it asks about.
   const message = touched ? typed : compose(picked, first, mine);
 
@@ -116,7 +122,8 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setTouched(typeof kept?.text === "string");
     setTyped(kept?.text ?? "");
     setAsks(kept?.asks ?? null);
-    setHow(null);
+    setHow(kept?.how ?? null);
+    tried.current = kept?.tried ?? null;
     setFail(null);
     setSent(null);
     setLeaving([]);
@@ -135,24 +142,35 @@ export function Checkin({ nav }: { nav: VaNav }) {
     setTyped(next);
     setAsks(pickedKeys);
     setSent(null);
-    keepDraft(nav.agent.id, { text: next, asks: pickedKeys });
+    keepDraft(nav.agent.id, { text: next, asks: pickedKeys, how, tried: tried.current });
+  }
+
+  /** From here on the words in the box are the ones that go out, whatever a refresh brings: the VA has said how they go, or they are on their way. */
+  function hold() {
+    setTouched(true);
+    setTyped(message);
+    setAsks(pickedKeys);
   }
 
   /** Puts this item in the message as well, or takes it out. Words the VA wrote stay. */
   function choose(item: CheckinItem, into: boolean) {
     const key = keyOf(item);
-    const next = into ? [...pickedKeys, key] : pickedKeys.filter((k) => k !== key);
-    const text = touched && message.trim() ? (into ? withLine(message, item, picked) : withoutLine(message, item)) : null;
+    const next = into ? [...picked, item] : picked.filter((it) => keyOf(it) !== key);
+    // Words the VA has not changed are put together anew, also while they are held.
+    const own = touched && message.trim() && message !== compose(picked, first, mine);
+    const held = (how !== null || (touched && message.trim())) && next.length ? compose(next, first, mine) : null;
+    const text = own ? (into ? withLine(message, item, picked) : withoutLine(message, item)) : held;
     setTouched(text !== null);
     setTyped(text ?? "");
-    setAsks(next);
+    setAsks(next.map(keyOf));
     setSent(null);
-    keepDraft(nav.agent.id, { text, asks: next });
+    keepDraft(nav.agent.id, { text: own ? text : null, asks: next.map(keyOf), how, tried: tried.current });
   }
 
   /** What the message asked is on record. The next item is up, and its message is ready. */
   function moveOn(forUser: string) {
     tried.current = null;
+    shown.current = null;
     setTouched(false);
     setTyped("");
     setAsks(null);
@@ -160,8 +178,12 @@ export function Checkin({ nav }: { nav: VaNav }) {
   }
   const asked = () => ({ message, asked: message.trim() ? picked.map((it) => it.id) : [], lines: Object.fromEntries(picked.map((it) => [it.id, it.ask ?? it.title])) });
 
-  function again<T extends object>(fn: string, what: T): T & { id: string } {
-    tried.current = sameTry(tried.current, { fn, ...what });
+  /** The same words the same way are the same check-in, also when a question in them was answered since the first try. */
+  function again<T extends { agent_id: string; channel: string; message: string }>(fn: string, what: T): T & { id: string } {
+    tried.current = sameTry(tried.current, { fn, agent_id: what.agent_id, channel: what.channel, message: what.message });
+    hold();
+    // The answer may be lost and the page left: the next press has to find the same words and the same try.
+    if (what.message.trim()) keepDraft(what.agent_id, { text: what.message, asks: pickedKeys, how, tried: tried.current });
     return { ...what, id: tried.current.id };
   }
 
@@ -459,7 +481,15 @@ export function Checkin({ nav }: { nav: VaNav }) {
                 </p>
               ) : null}
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Select aria-label="How you sent it" className={cx(rowHSmall, "!w-auto")} value={channel} onChange={(e) => setHow(e.target.value)}>
+                <Select
+                  aria-label="How you sent it"
+                  className={cx(rowHSmall, "!w-auto")}
+                  value={channel}
+                  onChange={(e) => {
+                    setHow(e.target.value);
+                    hold();
+                  }}
+                >
                   <option value="text">I sent it by text</option>
                   <option value="email">I sent it by email</option>
                   <option value="call">I called instead</option>
