@@ -274,6 +274,32 @@ test("changes that were asked for already are not refused, and other words are",
   assert.equal(wrote().filter((b) => b === "Sign it Ruth.").length, 2);
 });
 
+test("R24: changes asked for in the words of a message on finished work are not written twice, while the VA has not dealt with it", async () => {
+  const came = new Date(Date.now() - 3600000).toISOString();
+  const deliver = () => Object.assign(rows("tasks")[0], { status: "delivered", delivered_at: came });
+  const words = "The open house ends at 3 PM, not at 4 PM.";
+  const ask = () => as(ruth, "setTaskFeedback", { task_id: request, feedback: "revision_requested", note: words });
+  const wrote = () => rows("task_messages").map((m) => m.body);
+  deliver();
+  await as(ruth, "sendTaskMessage", { task_id: request, body: words });
+  assert.equal(rows("tasks")[0].status, "delivered");
+  assert.equal((await ask()).status, "in_progress");
+  assert.deepEqual(wrote(), [words, "Ruth asked for changes."]);
+  // The answer was lost: the same again changes nothing.
+  assert.equal((await ask()).status, "in_progress");
+  assert.equal(wrote().length, 2);
+  // The VA said that no reply is needed. Then the words have to come as new ones.
+  deliver();
+  await new Promise((r) => setTimeout(r, 5));
+  rows("audit_log").push({ id: randomUUID(), action: "task.answered", object_type: "task", object_id: request, actor_id: grace.id, at: new Date().toISOString(), detail: {} });
+  await ask();
+  assert.deepEqual(wrote(), [words, "Ruth asked for changes.", "Ruth asked for changes.", words]);
+  // A message from before the work came is about something else.
+  Object.assign(rows("tasks")[0], { status: "delivered", delivered_at: new Date(Date.now() + 1000).toISOString() });
+  await ask();
+  assert.equal(wrote().filter((b) => b === words).length, 3);
+});
+
 /* ---------- a note of the VA and a check-in ---------- */
 
 test("a note added again after a lost answer is one note, in the words that were sent last", async () => {

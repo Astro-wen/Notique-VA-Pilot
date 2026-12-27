@@ -6038,6 +6038,9 @@ export const handlers: Record<string, Handler> = {
       // That time was given for the work that came. For the changes nobody has given one yet. One still ahead stands when staff open it again: the work had not come.
       if (!isStaff(p) || isPast(task.eta)) patch.eta = null;
     }
+    // Asked for in the words of a message that the VA still has as new: it is not written a second time.
+    const last = p.role === "agent" && feedback === "revision_requested" && note ? (await newMessagesOn([task.id], unread)).get(task.id)?.at(-1) : undefined;
+    const written = !!last && last.sender_id === p.id && last.body === note && !!task.delivered_at && Date.parse(last.created_at) > Date.parse(task.delivered_at);
     const marked = feedback === "revision_requested" && !!(await changesOn([task], changedAfterForUser)).get(task.id)?.length;
     // The User's screen says this when she copies, saves or sends the work. It never takes the place of "Edited it", which somebody chose.
     const took = p.role === "agent" && feedback === "used_as_is";
@@ -6054,7 +6057,7 @@ export const handlers: Record<string, Handler> = {
       await settleTickets(await heldBy([row]), { since: task.delivered_at });
       await systemMessage(task.id, `${p.name.split(" ")[0]} ${p.role === "agent" ? "asked for changes" : "reopened this request"}.`);
       if (isStaff(p)) await audit(p, REOPENED, "task", task.id);
-      if (note) {
+      if (note && !written) {
         const said = await db().from("task_messages").insert({ task_id: task.id, sender_id: p.role === "agent" ? p.id : null, sender_role: "agent", channel: p.role === "agent" ? "in_app" : "text", body: note }).select("id");
         // Open again without the words, nobody would know what to change. It is put back, so the same words can be sent again.
         if (said.error) await db().from("tasks").update({ status: "delivered", delivered_at: task.delivered_at, agent_feedback: task.agent_feedback, eta: task.eta }).eq("id", task.id).eq("status", "in_progress");

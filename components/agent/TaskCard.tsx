@@ -18,7 +18,7 @@ import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { PARTS_PUT, SEVERAL } from "@/lib/several";
 import { stillAsked } from "@/lib/lastWord";
 import { CLOSED, OPEN_WORK } from "@/lib/tickets";
-import type { FileRow, Task, TaskDetail } from "@/lib/types";
+import type { FileRow, Task, TaskDetail, TaskMessage } from "@/lib/types";
 import { RequestFiles } from "./RequestFiles";
 import { AddFile, FileItem, TextPreview, fileTitle, isShortText } from "../FileList";
 import { Amounts } from "../Amounts";
@@ -552,14 +552,15 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
     }
   }
   const reader = me?.profile.id ?? "";
-  function askForChanges() {
+  /** `said`: a message that was written on the finished work. Its words are there to start from, in a place of their own. */
+  function askForChanges(said?: TaskMessage) {
     if (!data) return;
     setProblem(null);
-    const kept = `${reader}:${data.task.id}:changes`;
+    const kept = `${reader}:${data.task.id}:changes${said ? `:${said.id}` : ""}`;
     const { send, tried } = readUnsent(kept);
     // Sent the last time, and only the answer was lost: it stands behind the message that was the newest one then.
     const arrived = !!tried && data.messages.slice(data.messages.findIndex((m) => m.id === tried.id) + 1).some((m) => m.sender_id === reader && m.body === tried.text);
-    setRevision({ words: arrived ? "" : send, kept });
+    setRevision({ words: (arrived ? "" : send) || (said?.body ?? ""), kept });
   }
   const typeChanges = (words: string, kept: string) => {
     setRevision({ words, kept });
@@ -677,6 +678,10 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
     </div>
   ) : null;
 
+  // A message does not open finished work again. Right under one, the way that does.
+  const lastSaid = data?.messages.findLast((m) => m.sender_role !== "system");
+  const onFinished = !preview && delivered && rounds?.latest.length && task?.delivered_at && lastSaid?.sender_id === reader && Date.parse(lastSaid.created_at) > Date.parse(task.delivered_at) ? lastSaid : null;
+
   const thread =
     task && data && !suggested ? (
       <TaskThread
@@ -690,7 +695,14 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
         tz={tz}
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
         placeholder={[answerFirst ? "Answer" : "Message", vaName].filter(Boolean).join(" ")}
-        below={data.va_read ? <p className="mt-1.5 text-right text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{openedLine(data.va_read.name, data.va_read.at, tz)}</p> : null}
+        below={onFinished ? (
+          <p className="mt-1.5 flex flex-wrap items-center justify-end gap-x-2 text-[13px] text-ink-2 pointer-coarse:text-sm">
+            Finished work stays as it is.
+            <Button variant="link" size="sm" className="pointer-coarse:!h-11" onClick={() => askForChanges(onFinished)}>
+              Ask for changes
+            </Button>
+          </p>
+        ) : data.va_read ? <p className="mt-1.5 text-right text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{openedLine(data.va_read.name, data.va_read.at, tz)}</p> : null}
         disabled={task.status === "cancelled" ? "This request was cancelled." : null}
         onSent={() => {
           reload(true);
@@ -780,7 +792,7 @@ export function TaskCard({ taskId, row, corrected, vaName, tz, preview, user, on
               {!preview ? (
                 <div className="mt-4">
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={askForChanges}>
+                    <Button size="sm" onClick={() => askForChanges()}>
                       Ask for changes
                     </Button>
                     {/* Read and set aside: without this, work nobody copied would wait for a review for good. */}
