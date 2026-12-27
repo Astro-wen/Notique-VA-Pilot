@@ -114,6 +114,12 @@ export function whichDay(question: string, said: string, lines: string[] = []): 
   const when = new RegExp(`,\\s+said\\s+on\\s+(?:(?:${DAY}),?\\s+)?(${MONTH})\\s+(\\d{1,2})(?:,?\\s+\\d{4})?(?=\\?$)`).exec(question);
   if (when && (YEAR.indexOf(when[1]) + 1 !== Number(said.slice(5, 7)) || Number(when[2]) !== Number(said.slice(8)))) return question;
   const text = when ? question.replace(when[0], "") : question;
+  // What stands behind it stays: "Friday, January 1 is New Year's Day." Not where that names the days itself.
+  const more = /^([^?]*\?)(\s+[^?]+)$/.exec(question);
+  if (more && !/\b(?:could|can|may|might|mean[st]?|either|or)\b/i.test(more[2])) {
+    const first = whichDay(more[1], said, lines);
+    return first === more[1] ? question : `${first}${more[2]}`;
+  }
   const m = new RegExp(`^Which\\s+(${DAY}|weekend)\\s+(?:is\\s+meant|(do|does|did)\\s+(\\S[^?]*?)\\s+mean)\\s+by\\s+next\\s+\\1(\\s+[^?]*)?\\?$`).exec(text);
   if (!m || new RegExp(`\\b(?:${MONTH})\\s+\\d`).test(m[4] ?? "")) return text;
   const first = [1, 2, 3, 4, 5, 6, 7].map((n) => addDays(said, n)).find((d) => weekday(d) === (m[1] === "weekend" ? "Saturday" : m[1])) as string;
@@ -154,13 +160,44 @@ function ofAnotherDay(text: string, said: string): boolean {
   );
 }
 
+/** Another day than the one a talk has settled on, or words that move it. Months stand with a day of theirs. */
+const OTHER_DAY = new RegExp(
+  `\\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|mon|tues?|wed|thu|thurs?|fri|today|tonight|tomorrow|tmrw?|tmw|weekends?|next\\s+week|this\\s+(?:one|coming)|instead|earlier|asap|as\\s+soon\\s+as\\s+possible|cancel\\p{L}*|postpon\\p{L}*|reschedul\\p{L}*|too\\s+(?:late|far)|(?:move|push|change|switch|bump)\\s+(?:it|that|this)|(?:days?|weeks?)\\s+(?:before|early|sooner|after|later)|one\\s+(?:coming|before)|(?:coming|closer|closest|nearer)\\s+one|the\\s+former|no,?\\s+wait|midweek|end\\s+of\\s+(?:the|this)\\s+week|(?:with)?in\\s+(?:an?\\s+)?(?:few|couple\\s+of|\\d+|two|three|four|five|six|seven)\\s+days|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|ma[nñ]ana)(?!\\p{L})` +
+    `|\\b(?:${YEAR.map((m) => `${m.slice(0, 3)}(?:${m.slice(3)})?`).join("|")}|Sept)\\.?\\s+(?:the\\s+)?(?:\\d{1,2}(?!\\d)|one\\b|first|second|third|\\p{L}+teenth|tenth|twent\\p{L}+|thirt\\p{L}+)|(?<!\\d)\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${MONTH}|Jan|Dec)\\b` +
+    `|\\bthe\\s+\\d{1,2}(?:st|nd|rd|th)\\b(?!\\s+(?:floor|story|bed|bath|home|house))|(?<![\\d/])\\d{1,2}/\\d{1,2}(?![\\d/])` +
+    `|\\bthe\\s+(?:fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\\p{L}+teenth|twentieth|thirtieth|(?:twenty|thirty)[\\s-]\\p{L}+)(?!\\p{L})|(?<!\\b(?:is|was|after|over|for|enjoy|because\\s+of)\\s+)\\bthe\\s+holiday\\b` +
+    `|\\bbefore\\s+(?:the\\s+)?(?:holidays?|new\\s+year|christmas)|\\b(?:(?:can|could|would)\\s+(?:you|we|i|he|she|they)|(?:do|make|get|have|need|want)\\s+(?:it|this|that))\\b.*\\bbefore\\b`, "iu");
+/** One day of a work of its own: "The painter comes on Monday", "I'll email Curtis the gate code by Tuesday". The whole sentence, so nothing else stands in it. */
+const ITS_DAY = `(?:(?:on|by|for)\\s+)?(?:(?:${DAY})|tomorrow|today|tonight|the\\s+\\d{1,2}(?:st|nd|rd|th)|(?:${MONTH})\\s+\\d{1,2}(?:st|nd|rd|th)?)`;
+const TRADE = "(?:repair\\s?m[ae]n|glass\\s+m[ae]n|carpet\\s+(?:m[ae]n|people|guys?)|painters?|plumbers?|roofers?|electricians?|handym[ae]n|cleaners?|movers?|gardeners?|truck)";
+const OWN_WORK = [
+  new RegExp(`^(?:(?:yes|and|so|well|good|okay|ok),?\\s+)*(?:the|my|our|his|her|their)\\s+${TRADE}\\s+(?:comes?|(?:is|are)\\s+(?:coming|booked|ordered|scheduled|due))\\s+${ITS_DAY}$`, "i"),
+  new RegExp(`^(?:(?:yes|and|so|well|good|okay|ok),?\\s+)*(?:I|we)(?:['’]ll|\\s+will)\\s+(?:email|text|call|mail|send\\s+you)\\s+[^,;:]+\\s+${ITS_DAY}$`, "i"),
+];
+/** What a talk can set a day for that no painter and no email is. */
+const A_VISIT = /\b(?:photo(?:s|graphs?|graphers?)?|pictures?|inspect(?:or|ion)s?|showings?|tour|see|look\s+at|go\s+in)\b/i;
+
+/**
+ * Whether the words behind "next Friday" leave it as it was settled: no other day in them, or only the day of a work that
+ * is certainly another one. topic is what was said up to there. In doubt they do not, and then a person is asked.
+ */
+function leavesDay(behind: string, topic: string): boolean {
+  const visit = A_VISIT.test(topic) && !new RegExp(`\\b${TRADE}\\b`, "i").test(topic);
+  return behind.split(/(?<!\b(?:Dr|Mrs?|Ms|St|Jan|Feb|Mar|Apr|Aug|Sept?|Oct|Nov|Dec))[.!?](?:\s+|$)|\n/).every((sentence) => {
+    const text = sentence.trim();
+    if (!OTHER_DAY.test(text) && !/\b(?:Sat|Sun)\b/.test(text)) return true;
+    if (new RegExp(`^we(?:\\s+close|['’]re\\s+closing)\\s+${ITS_DAY}$`, "i").test(text)) return !/\bclos/i.test(topic);
+    return visit && !A_VISIT.test(text) && OWN_WORK.some((own) => own.test(text));
+  });
+}
+
 /**
  * What a talk makes of "next Friday" where it rules the nearer Friday out right before: "This Friday is New Year's Day.
  * Next Friday at one?" is the later one. Only a weekday, only when a line says it plainly in the same line or at most two
  * before, and not when "this Friday" comes up once more. said is the day of the talk. Gives back a function that writes the
  * day into a text whose cited lines all mean it, and one that tells whether a question only asks for that day and wrote,
  * the texts the day is written into, say it. Anything behind it that could take the day back, and a talk that holds the
- * date of an earlier day, as a pasted chat does, leave it open: then a person is asked.
+ * date of an earlier day, as a pasted chat does, leave it open: then a person is asked. So does another day behind it, but for one of a work of its own.
  */
 export function laterDays(lines: string[], said: string, speakers: string[] = []): { write: (text: string, cited?: number[]) => string; answered: (question: string, cited: number[], wrote: string[]) => boolean } {
   const several = [...lines, ...speakers].some((text) => ofAnotherDay(text, said));
@@ -173,31 +210,36 @@ export function laterDays(lines: string[], said: string, speakers: string[] = []
     const out = new RegExp(
       `(?<!\\b(?:why|if|whether|or|it)\\s+)\\bnot\\s+(?:(?:on|by|for)\\s+)?${THIS}` +
         `|${THIS}(?:\\s+(?:is|will\\s+be)|['’]s)\\s+(?:(?:actually|also|already)\\s+)?(?:(${holidays})\\b(?!['’])|thanksgiving\\b|an?\\s+(?:\\w+\\s+)?holiday\\b|the\\s+holiday\\b|(?:out|off|no\\s+good)(?=\\s*(?:[.,;!]|$|\\s(?:so|because|since|for\\s+me)\\b)))` +
-        `|${THIS}\\s+(?:does\\s*n['’]t|does\\s+not|wo\\s*n['’]t|will\\s+not)\\s+work\\b|\\b(?:can['’]t|cannot)\\s+(?:do|make)\\s+(?:it\\s+)?${THIS}`, "gi");
+        `|${THIS}\\s+(?:does\\s*n['’]t|does\\s+not|wo\\s*n['’]t|will\\s+not)\\s+work\\b|\\b(?:can['’]t|cannot)\\s+(?:do|make)\\s+(?:it\\s+)?${THIS}` +
+        `|${THIS},?\\s+every(?:body|one)(?:\\s+is|['’]s)\\s+(?:off|out|away|closed)\\s+for\\s+(?:the\\s+holiday|(${holidays}))(?=\\s*(?:[.;!]|$|,?\\s+so\\s+not\\b))`, "gi");
     /** Where the nearer day was last ruled out in a line, or -1. A holiday that is not on that day rules nothing out. */
     const ruled = (line: string) => {
       let at = -1;
       for (const m of line.replace(/’/g, "'").matchAll(out)) {
         const end = /[.!?](?:\s|$)/.exec(line.slice(m.index));
         const asks = end?.[0].startsWith("?") && !next.test(line.slice(m.index, m.index + end.index));
-        if (!asks && (!m[1] || near.endsWith(HOLIDAYS[m[1].toLowerCase()]))) at = m.index + m[0].length;
+        const name = (m[1] ?? m[2])?.toLowerCase();
+        if (!asks && (!name || near.endsWith(HOLIDAYS[name]))) at = m.index + m[0].length;
       }
       return at;
     };
     const holiday = Object.keys(HOLIDAYS).filter((name) => near.endsWith(HOLIDAYS[name])).join("|");
     const its = longDay(later).split(", ")[1].split(" ");
+    /** "Next Friday" once more, or that very day: no other one. */
+    const same = new RegExp(`\\bnext\\s+${short}|\\b(?:${short},?\\s+)?(?:${its[0].slice(0, 3)}[a-z]*\\.?\\s+${its[1]}(?:st|nd|rd|th)?(?!\\d)|the\\s+${its[1]}(?:st|nd|rd|th)\\b|${Number(later.slice(5, 7))}/${its[1]}(?![\\d/]))`, "gi");
     /** "Friday" alone, but not "next Friday" or "Friday the 8th". */
     const bare = `(?<!\\b(?:next|this|this\\s+coming)\\s+)\\b${short}(?!,?\\s+(?:${its[0].slice(0, 3)}[a-z]*\\.?\\s+${its[1]}\\b|the\\s+${its[1]}(?:st|nd|rd|th)\\b))`;
     /** What can take the day back, wherever it comes in the talk. */
-    const back = new RegExp(`${bare}|${holiday ? `(?<!\\b(?:happy|after|before|enjoy|for|over)\\s+(?:the\\s+)?)\\b(?:${holiday.replace(/'/g, "['’]")})\\b|` : ""}\\bthe\\s+(?:${ORDINAL})(?=\\s*(?:[.,;!?\\n]|$|\\s(?:one|of|is|it|works?|after|then|instead|day|date)\\b))|\\bthe\\s+${Number(near.slice(8))}(?:st|nd|rd|th)\\b|\\b${YEAR[Number(near.slice(5, 7)) - 1].slice(0, 3)}[a-z]*\\.?\\s+${Number(near.slice(8))}(?!\\d)|\\b${Number(near.slice(5, 7))}/0?${Number(near.slice(8))}\\b|\\bthis\\s+week\\b|\\bafter\\s+all\\b|\\bactually\\b|\\bsorry\\b|\\bsooner\\b|\\b(?:day|week)\\s+earlier\\b|\\bnever\\s?mind\\b|\\bscratch\\s+that\\b|\\bon\\s+second\\s+thought\\b|\\bchanged\\s+my\\s+mind\\b|\\bas\\s+(?:planned|before|it\\s+was)\\b|\\p{Script=Han}`, "iu");
+    const back = new RegExp(`${bare}|${holiday ? `(?<!\\b(?:happy|after|enjoy|for|over)\\s+(?:the\\s+)?)\\b(?:${holiday.replace(/'/g, "['’]?")})\\b|` : ""}\\bthe\\s+(?:${ORDINAL})(?=\\s*(?:[.,;!?\\n]|$|\\s(?:one|of|is|it|works?|after|then|instead|day|date)\\b))|\\bthe\\s+${Number(near.slice(8))}(?:st|nd|rd|th)\\b|\\b${YEAR[Number(near.slice(5, 7)) - 1].slice(0, 3)}[a-z]*\\.?\\s+${Number(near.slice(8))}(?!\\d)|\\b${Number(near.slice(5, 7))}/0?${Number(near.slice(8))}\\b|\\bthis\\s+week\\b|\\bafter\\s+all\\b|\\bactually\\b|\\bsorry\\b|\\bsooner\\b|\\b(?:day|week)\\s+earlier\\b|\\bnever\\s?mind\\b|\\bscratch\\s+that\\b|\\bon\\s+second\\s+thought\\b|\\bchanged\\s+my\\s+mind\\b|\\bas\\s+(?:planned|before|it\\s+was)\\b|\\p{Script=Han}`, "iu");
     const sure = new Set<number>();
     lines.forEach((line, n) => {
       if (several || !next.test(line)) return;
       const from = [n, n - 1, n - 2].find((k) => k >= 0 && (ruled(lines[k]) >= 0 || (k < n && sure.has(k))));
       if (from === undefined) return;
       const after = [lines[from].slice(Math.max(ruled(lines[from]), 0)), ...lines.slice(from + 1, n + 3)].join("\n");
+      const behind = [line.replace(new RegExp(`^.*?${next.source}`, "is"), ""), ...lines.slice(n + 1)].join("\n");
       const again = [...after.matchAll(new RegExp(THIS, "gi"))].some((m) => ruled(after.slice(Math.max(0, m.index - 20), m.index + 60)) < 0);
-      if (!again && !new RegExp(`\\b(?:${YEAR[Number(near.slice(5, 7)) - 1].slice(0, 3)}[a-z]*\\.?\\s+${Number(near.slice(8))}|the\\s+${Number(near.slice(8))}(?:st|nd|rd|th))\\b`, "i").test(after) && !back.test([line.replace(new RegExp(`^.*?${next.source}`, "is"), ""), ...lines.slice(n + 1)].join("\n"))) sure.add(n);
+      if (!again && !new RegExp(`\\b(?:${YEAR[Number(near.slice(5, 7)) - 1].slice(0, 3)}[a-z]*\\.?\\s+${Number(near.slice(8))}|the\\s+${Number(near.slice(8))}(?:st|nd|rd|th))\\b`, "i").test(after) && !back.test(behind) && leavesDay(behind.replace(same, "that day").replace(new RegExp(THIS, "gi"), (all: string, at: number, whole: string) => (ruled(whole.slice(Math.max(0, at - 20), at + 60)) < 0 ? all : "that one")), lines.slice(Math.max(0, n - 3), n + 1).join("\n"))) sure.add(n);
     });
     const all = lines.flatMap((line, n) => (next.test(line) ? [n] : []));
     /** Every line that is cited and says it, or every one of the talk, means the later day. */
@@ -217,7 +259,7 @@ export function laterDays(lines: string[], said: string, speakers: string[] = []
       }, text),
     answered: (question, cited, wrote) =>
       days.some(({ day, near, later, means, next, alone }) =>
-        new RegExp(`^(?:Which\\s+${day}\\s+(?:is\\s+meant|(?:do|does|did)\\s+[^?]*?\\s+mean)\\s+by\\s+next\\s+${day}\\b|(?:Which\\s+${day}\\b|Is\\s+it\\b|(?:Do|Does|Did)\\s+[^?]*?\\s+mean\\b)(?=[^?]*\\b${longDay(near).split(", ")[1]}\\b)(?=[^?]*\\b${longDay(later).split(", ")[1]}\\b))[^?]*\\?(?:\\s+[^.?]*\\bsaid\\b[^.?]*\\.)?$`, "i").test(question) &&
+        new RegExp(`^(?:Which\\s+${day}\\s+(?:is\\s+meant|(?:do|does|did)\\s+[^?]*?\\s+mean)\\s+by\\s+next\\s+${day}\\b|(?:Which\\s+${day}\\b|Is\\s+it\\b|(?:Do|Does|Did)\\s+[^?]*?\\s+mean\\b)(?=[^?]*\\b${longDay(near).split(", ")[1]}\\b)(?=[^?]*\\b${longDay(later).split(", ")[1]}\\b))[^?]*\\?(?:\\s+[^.?]*\\b(?:said|holiday|${Object.keys(HOLIDAYS).join("|")}|${longDay(near).split(", ")[1]}|${longDay(later).split(", ")[1]})\\b[^.?]*\\.)*$`, "i").test(question) &&
         !/\band\s+(?:who|what|which|where|when|how|why|is|are|does|do|did|will|can|should)\b/i.test(question) &&
         // Asked about a line that says it, not about another Friday, and the day is told: in every text and in one at least.
         cited.some((n) => next.test(lines[n])) && !cited.some((n) => alone.test(lines[n])) && means(cited) &&

@@ -135,6 +135,56 @@ test("ec2-2, va12s-1: a talk that rules this Friday out right before means the l
   assert.equal(laterDays(["Hello."], "2026-12-26").write("Next Friday."), "Next Friday.");
 });
 
+test("rd3-2: the day is only certain where nothing behind it takes it back or names another one", () => {
+  const D = "2026-12-26";
+  const NOTE = "Harold will send the offer next Friday.";
+  const Q = "Which Friday does Nadia mean by next Friday, said on Saturday, December 26?";
+  const OUT = ["Not this Friday, that is New Year's Day. Next Friday?", "I will send the offer then."];
+  const open = (lines: string[]) => {
+    const later = laterDays(lines, D);
+    assert.equal(later.write(NOTE, [0]), NOTE, lines.join(" / "));
+    assert.equal(later.answered(Q, [0], [later.write(NOTE, [0])]), false, lines.join(" / "));
+  };
+  for (const back of [
+    "Can you do it the week before?", "Could we do it a week early?", "Let us do January first then.", "New Years works for me too.", "Oh, this one coming is fine too.", "Could you do Wednesday instead?",
+    "Can you do it the 30th?", "Make it December 30 please.", "Can you do it tomorrow?", "Monday is better for me.", "That is too late. Can you do it before the holiday?", "Can I have it before New Year's?", "Dec 30 is good.", "The thirtieth would be better.",
+    "12/30 works.", "How about Wed?", "Sat at 2?", "I need it within six days.", "Can you do it earlier?", "Let us push it a week.", "Two days before is better.", "Let us do the weekend.", "Can we do it next week?", "The holiday is fine with me.", "I would rather do it before then.", "Mejor el miércoles.",
+    "The photographer can come Wednesday.", "The painter could do Monday.", "I will send it by Tuesday.", "I will email you the offer by Tuesday.", "Jan one is fine.", "OK then, this Friday it is.",
+  ]) {
+    open([...OUT, back, "Yes, that works."]);
+    open([...OUT, "And the roof?", "It is new.", "Good.", back]);
+    open([`${OUT[0]} ${back}`]);
+  }
+  // Another word for the same visit, or a work that can be the thing itself.
+  open(["And the pictures?", OUT[0], "The photographer comes Wednesday."]);
+  open(["When is the painter done?", OUT[0], "The painter comes Wednesday."]);
+  open(["When can we see it?", OUT[0], "I'll call you tomorrow and we pick a day."]);
+  open(["When can the inspector come?", OUT[0], "I'll send you the inspector on Tuesday."]);
+
+  // Nothing takes it back: said again, thanks, a month, a day of something that is certainly another work.
+  const sure = (lines: string[]) => assert.equal(laterDays(lines, D).write(NOTE), "Harold will send the offer on Friday, January 8.", lines.join(" / "));
+  for (const more of ["Next Friday is good. I'll take the afternoon off.", "Friday the 8th, good.", "We still move at the end of February.", "I'll send you the disclosures before then.", "Happy New Year!", "This Friday is a holiday anyway.", "We close on January 29.", "I'll call you as soon as I hear."]) sure([...OUT, more]);
+  for (const more of ["The repair man comes Tuesday. It's only a spring.", "The painter comes on Monday. He needs two days.", "I'll email Curtis the address and the gate code by Tuesday.", "Yes, the movers are booked for the 28th."]) sure(["And when does the photographer come?", OUT[0], more]);
+});
+
+test("va13s-2: everybody off for the holiday rules this Friday out", () => {
+  const write = (line: string) => laterDays([line], "2026-12-26").write("Roger will meet Kevin next Friday at two.");
+  for (const line of ["This Friday everybody is off for New Year's. Next Friday at two?", "This Friday everyone's off for the holiday, so not then. Next Friday at two?"]) assert.equal(write(line), "Roger will meet Kevin on Friday, January 8 at two.", line);
+  for (const line of ["This Friday everybody is off for New Year's, so that would be good. Or next Friday at two?", "This Friday everybody is off for Christmas. Next Friday at two?", "Is this Friday everybody is off for New Year's? Next Friday at two?", "This Friday everybody is off. Next Friday at two?"]) assert.equal(write(line), "Roger will meet Kevin next Friday at two.", line);
+});
+
+test("ec3-1, va13s-1: a sentence behind the question does not hide it", () => {
+  const Q = "Which Friday is meant by next Friday for the photographer, said on Saturday, December 26? Friday, January 1 is New Year's Day.";
+  assert.equal(whichDay(Q, "2026-12-26"), "Is it Friday, January 1 or Friday, January 8 for the photographer? Friday, January 1 is New Year's Day.");
+  // One that names the days itself, one more question, and any other question stay as they are.
+  for (const same of ["Which Friday is meant by next Friday, said on Saturday, December 26? It could mean January 1 or January 8.", "Which Friday is meant by next Friday? Who pays?", "Which lender does Denise use? Nadia did not say."]) assert.equal(whichDay(same, "2026-12-26"), same);
+  const later = laterDays(["This Friday is New Year's Day, so not then. Next Friday, at one in the afternoon."], "2026-12-26");
+  const told = ["The photographer comes to Tamarack Bend Friday, January 8 at 1 PM."];
+  assert.equal(later.answered(Q, [0], told), true);
+  // What says something else is not lost.
+  for (const more of ["Which Friday is meant by next Friday for the photographer? The price is also open.", "Which Friday is meant by next Friday for the photographer? Friday, January 1 is New Year's Day. Who pays?"]) assert.equal(later.answered(more, [0], told), false, more);
+});
+
 test("ec2-2: the later day stands in the sentence as a person writes it", () => {
   const { write } = laterDays(["Not this Friday, that's New Year's Day. Next Friday at one?"], "2026-12-26");
   for (const [text, want] of [
