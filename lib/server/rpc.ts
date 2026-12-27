@@ -3828,7 +3828,7 @@ export const handlers: Record<string, Handler> = {
     const name = str(args.name, "Name", 80);
     const role = str(args.role, "Role", 10);
     if (!["admin", "va", "agent"].includes(role)) throw new RpcError("Choose User, VA or Admin.");
-    const pw = password(args.password, "Temporary password");
+    const pw = password(args.password, "Password");
     // Read before the account exists, so a wrong number creates nothing.
     const phone = role === "admin" ? null : mobileNumber(args.phone);
     const created = await db().auth.admin.createUser({ email, password: pw, email_confirm: true });

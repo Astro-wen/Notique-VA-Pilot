@@ -231,7 +231,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
     >
       {done ? (
         <div className="space-y-3">
-          <SignInDetails email={done.email} password={done.password} passwordLabel="Temporary password" />
+          <SignInDetails email={done.email} password={done.password} passwordLabel="Password" />
           {done.unmatched ? <ErrorNote message="The account was created, but who they work with was not saved. Tick it under Who serves whom." /> : null}
         </div>
       ) : (
@@ -264,7 +264,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
           ) : role === "va" ? (
             <PhoneField va value={phone} onChange={setPhone} error={phoneRefused} />
           ) : null}
-          <Field label="Temporary password" hint={missing.password ?? undefined} error={tried ? missing.password : null}>
+          <Field label="Password" hint={missing.password ?? undefined} error={tried ? missing.password : null}>
             <Input className="font-mono" value={password} onFocus={(e) => e.target.select()} onChange={(e) => setPassword(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} />
           </Field>
           {role === "agent" && vas.length > 0 ? (
