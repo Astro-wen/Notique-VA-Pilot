@@ -49,6 +49,26 @@ test("hd-3: a price typed in another form was not taken out, and one that change
   assert.deepEqual(out("They pay $12 million.", "The lease runs 12 months."), [["$12 million", null]]);
 });
 
+test("hd2-2: a small amount typed without its sign was not taken out", () => {
+  const away = (before: string, after: string) => correctedAway(before, after, "2026-12-26").map((c) => [c.was, c.now]);
+  const CREDIT = "The sellers would give a $5,000 credit for the condo's roof.";
+  for (const typed of ["5000", "5,000", "$5000", "5k"]) assert.deepEqual(away(CREDIT, CREDIT.replace("$5,000", typed)), [], typed);
+  for (const typed of ["450 a month", "450.", "450, paid monthly"]) assert.deepEqual(away("The HOA dues are $450 a month.", `The HOA dues are ${typed}`), [], typed);
+  assert.deepEqual(away("The credit is $2,000.", "The credit is 2000."), []);
+  // Another amount is still told.
+  assert.deepEqual(away(CREDIT, CREDIT.replace("$5,000", "7000")), [[500000, null]]);
+  assert.deepEqual(away(CREDIT, CREDIT.replace("$5,000", "$7,000")), [[500000, "$7,000"]]);
+  // A house, a unit, a year, a zip code, a telephone number and a measure are no amounts.
+  assert.deepEqual(away("The dues for 450 Oak Street are $450.", "The dues for 450 Oak Street are $500."), [[45000, "$500"]]);
+  assert.deepEqual(away("The dues are $450.", "The dues at 450 Oak Street are $500."), [[45000, "$500"]]);
+  assert.deepEqual(away("The dues are $450.", "The dues of unit 450 are $500."), [[45000, "$500"]]);
+  assert.deepEqual(away("The credit is $2,016.", "The roof was done in 2016."), [[201600, null]]);
+  assert.deepEqual(away("The credit is $9,021.", "The house is in 90210."), [[902100, null]]);
+  assert.deepEqual(away("The fee is $555.", "The fee is $600, call 206 555 0148."), [[55500, "$600"]]);
+  assert.deepEqual(away("The fee is $550.", "The fee is $600, call 206-550-0148."), [[55000, "$600"]]);
+  assert.deepEqual(away("The rent is $1,200.", "The house has 1200 sq ft."), [[120000, null]]);
+});
+
 test("a match that is not certain marks nothing", () => {
   const same = (text: string, ...changes: ChangedSince[]) => assert.equal(read(text, ...changes), text);
   // Two amounts differ, or none.
