@@ -299,3 +299,15 @@ test("uaj-3, eu-F3: another note that still says the older day or amount is name
   assert.equal(says(FLOOR, NOW, "Susan and Tom will list the house at $780,000."), null);
   assert.equal(says(FLOOR, NOW, "A neighboring house sold last summer for $780,000."), null);
 });
+
+test("hd2-1 with re-1: the summary and the notes agree on what is the same visit", () => {
+  const [was, now] = ["The home inspection is on Tuesday, January 5 at 9 AM.", "The home inspection is on Friday, January 8 at 2 PM."];
+  const read = "2026-12-26";
+  const shown = (summary: string) => {
+    const { parts, older } = summaryNow(summary, [{ id: "1", event_id: "e", statement: now, verdict: "approved", corrected_from: was, summary_newer: false }] as never, read);
+    return [parts.some((p) => p.now !== undefined), older];
+  };
+  // Another visit, and a call about the visit, keep their day, and the line says that the summary is older.
+  for (const other of ["Luis Ortega will inspect the roof on Tuesday, January 5 at 1 PM.", "The septic inspection is on Tuesday, January 5.", "Diane will call Dale about the home inspection on Tuesday, January 5."]) assert.deepEqual(shown(other), [false, true], other);
+  for (const same of ["Dale Voss will do the home inspection on Tuesday, January 5 at 9 AM.", "The seller fixes the roof, and the home inspection is on Tuesday, January 5."]) assert.equal(shown(same)[0], true, same);
+});

@@ -1,9 +1,10 @@
 /* What the summary of a conversation says that its notes do not. Nothing is stored and no model is asked. */
 import type { Fact } from "@/lib/types";
-import { otherThing, thingOf } from "@/lib/server/movedPromise";
+import { ofAnotherPart, otherThing, thingOf } from "@/lib/server/movedPromise";
 import { addresses, dayForm, longDay, samePlace } from "@/lib/server/work";
 import { amountParts, correctedAway, namesGone, stillThere, whereNamed, type AmountPart, type CorrectedAway } from "./amounts";
 import { rewordedSince, saidDays } from "./figures";
+import { CALLS_ABOUT } from "./promises";
 import { thingsIn } from "./years";
 
 type Note = Pick<Fact, "statement" | "ai_statement"> & { section: string; verdict: string } & Partial<Pick<Fact, "follow_up_date" | "day_was">>;
@@ -100,6 +101,8 @@ function placesOf(text: string, before: string, c: CorrectedAway, read: string):
       // Of a sentence with several parts the one the day stands in says whose it is: "After the inspection, Colleen will send the net sheet on".
       const from = [...text.slice(0, p.start).matchAll(/[,;]\s|\b(?:and|but|while)\s/g)].at(-1);
       const near = from && thing(text.slice(from.index + from[0].length));
+      // As in the notes: who inspects the roof, and a call about the inspection, keep their day when the inspection moves.
+      if (ofAnotherPart(partAround(text, p.start, p.end), before) || (CALLS_ABOUT.test(text.slice(0, p.start)) && !CALLS_ABOUT.test(before.slice(0, own?.start)))) return "other";
       if (!otherThing(mine, theirs) && forTwo(text.slice(0, p.start), before)) return "shared";
       if (otherThing(mine, theirs) || (near?.words.length && otherThing(mine, near))) return "other";
       if (mine.word !== theirs.word && onlyWhen(closing(text).slice(0, p.start), mine.word)) return "other";

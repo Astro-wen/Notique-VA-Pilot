@@ -120,6 +120,10 @@ function whichOne(sentence: string, until = sentence.length): string[] {
   ].map((w) => w.replace(/s$/, ""));
 }
 
+/** Whether a sentence tells of the visit for one part of the home, "will inspect the roof", and the older words know nothing of that part. */
+export const ofAnotherPart = (sentence: string, before: string): boolean =>
+  [...withoutPlaces(sentence).matchAll(new RegExp(`\\b(?:inspect|apprais)\\p{L}*\\s+(?:(?:of|for|the|her|his|their)\\s+){0,2}(${PART_OF_A_HOME})\\b|\\b(${PART_OF_A_HOME})\\s+(?:inspect|apprais)`, "giu"))].some(([, behind, front]) => !before.toLowerCase().includes((behind ?? front).toLowerCase().replace(/s$/, "")));
+
 /** Whose home or visit it is, and who only opens the door, are not the one who comes: "Connie's inspection", "Connie will be home for", "Connie booked". */
 const NOT_THE_VISITOR = /\p{Lu}[\p{L}-]*(?:\s+(?:and\s+)?\p{Lu}[\p{L}-]*)*(?:['\u2019]s?(?=\s)|\s+(?:(?:will\s+be|is|are)\s+(?:home|there)|will\s+let|(?:has\s+|have\s+)?(?:agreed|asked|booked|hired|wants?))\b)/gu;
 /** The people and the companies a sentence names. */

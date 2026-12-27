@@ -16,7 +16,7 @@ export function promiseParts(promise: Pick<Fact, "statement" | "event_occurred_a
   const sure = parts.map((p) => { const own = p.now !== undefined && CALLS_ABOUT.test(front); front += p.text; return own ? { text: p.text } : p; });
   return sure.some((p) => p.now) ? sure : null;
 }
-const CALLS_ABOUT = /\bwill\s+(?:also\s+|then\s+)?(?:call|phone|ring|text|e-?mail|message|write|ask|tell|remind|talk|speak|check|update)\b[^.]*\babout\b[^.,;]*\bon\s+$/i;
+export const CALLS_ABOUT = /\bwill\s+(?:also\s+|then\s+)?(?:call|phone|ring|text|e-?mail|message|write|ask|tell|remind|talk|speak|check|update)\b[^.]*\babout\b[^.,;]*\bon\s+$/i;
 
 /** The same with the day the promise itself had before marked as well. Its new day stands under it. */
 export function withOldDay(statement: string, parts: AmountPart[] | null | undefined, old: { start: number; end: number } | null): AmountPart[] {
