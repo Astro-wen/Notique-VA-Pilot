@@ -6154,7 +6154,8 @@ export const handlers: Record<string, Handler> = {
       project: { client_name: project.client_name, deal_type: project.deal_type, area: project.area, budget: project.budget } as Project,
       agentName: detail.agent.name,
       vaName: detail.va?.name ? detail.va.name.split(" ")[0] : null,
-      facts: facts.map(
+      // What the User asked the assistant for is no promise, and nothing for a reader outside.
+      facts: facts.filter((f) => !(f.section === "next_steps" && f.tag === "Request")).map(
         (f) =>
           ({
             id: f.id,

@@ -90,7 +90,7 @@ function Shared() {
                 <p className="text-ink-3">Prepared for {view.agentName}</p>
               </div>
 
-              {view.facts.length === 0 ? <p className="mt-6 border-t border-line pt-5 text-sm text-ink-2">Nothing has been verified yet.</p> : null}
+              {view.facts.length === 0 && !view.lastVerified ? <p className="mt-6 border-t border-line pt-5 text-sm text-ink-2">Nothing has been verified yet.</p> : null}
               {PROFILE_GROUPS.map((g) => {
                 const rows = ordered(
                   view.facts.filter((f) => g.sections.includes(f.section)),

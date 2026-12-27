@@ -6412,6 +6412,20 @@ stillDay("j11, j16: a promise under Coming up, and on the page behind the link, 
   assert.ok(tables.facts.some((f) => f.statement === market));
 });
 
+stillDay("hs3: the page behind the link holds no request to the assistant, and the User's own page does", async () => {
+  const promise = { section: "next_steps", tag: "User", subject: "Diane", statement: "Diane will call Connie on Tuesday, December 29.", follow_up_date: "2026-12-29" };
+  const request = { section: "next_steps", tag: "Request", subject: "Diane", statement: "Diane asked for comparable sales in Glendale to be pulled." };
+  const question = { section: "questions", statement: "Which day is the photographer coming?" };
+  await submit(await add(user, "First call", "note", [promise, request, question]));
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  const said = (page: Row) => page.facts.map((f: Row) => f.statement).sort();
+  const page = (await handlers.shareView({ profile: null } as never, { token: "t" })) as Row;
+  const own = await user("getProject", { project_id: PROJECT });
+  assert.deepEqual(said(page), [promise.statement, question.statement].sort());
+  assert.deepEqual(said(own), [promise.statement, request.statement, question.statement].sort());
+  assert.deepEqual([page.lastVerified?.at, page.events.length], [own.lastVerified.at, own.events.length]);
+});
+
 stillDay("j4: that a thing will reach or arrive says nothing of which thing it is", async () => {
   const [D, S] = ["Monday, December 28", "Diane will send Dana Connie's bank statements by Monday, December 28."];
   const FORMS = { ...PLUMBERS, statement: `Diane will write an email to Dana Price saying that Connie's signed tax forms will reach Dana from Diane by ${D} at 3 PM.`, suggested_task: { title: "Draft the email to the lender", description: `Say that Connie's signed tax forms will reach Dana from Diane by ${D} at 3 PM.`, category: "Follow-up draft" } };
