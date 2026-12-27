@@ -369,6 +369,21 @@ test("ub2s-1: somebody who comes by keeps an appointment, and an errand stays wo
     "Pat will come by at 10 for the walk-through on Wednesday, December 30, which Dale wants to attend.",
     "Pat will go by the open house on Sunday.",
     "Pat will come to the inspection on Tuesday, December 29.",
+    "Donna will come by the house on Tuesday, December 29 at 4 PM to review the seller disclosures with Orla.",
+    "Donna will come by the house on Tuesday, December 29, to review the seller disclosures.",
+    "Donna will come by the house on Tuesday to explain the seller disclosures.",
+    "Donna will come by the house on Tuesday to check on Marlene.",
+    "Donna will stop by the house on Tuesday to say hello.",
+    "Donna will come by Orla and Finn's house on Tuesday, December 29 at 4 PM.",
+    "Donna will come by Orla Dunn and Finn's on Tuesday.",
+    "Donna will come by the house on Tuesday for the listing appointment.",
+    "Donna will come out on Tuesday to see the house.",
+    "Donna will be by the house on Tuesday.",
+    "Donna will come by the house later this week.",
+    "Donna will come by first thing on Tuesday.",
+    "Donna will come by early Tuesday morning.",
+    "Donna will come by the house December 29 at 4 PM.",
+    "Ruth will come by for a walk-through of 14 Cedar Lane on a day still to be picked.",
   ]) assert.ok(attends(visit), visit);
   // Each of these was work before.
   for (const work of [
@@ -396,6 +411,19 @@ test("ub2s-1: somebody who comes by keeps an appointment, and an errand stays wo
     "Donna will come by the numbers she needs.",
     "Donna will drop off the disclosures at the house on Tuesday.",
     "Donna will go through the listing photos.",
+    "Donna will stop by the house on Tuesday, December 29, dropping off the disclosures.",
+    "Donna will stop by the house on Tuesday, picking up the keys.",
+    "Donna will stop by the house on Tuesday & drop off the check.",
+    "Donna will come by the house on Tuesday to review the disclosures and send the lender a copy.",
+    "Donna will come by the house on Tuesday to review the comps she will pull.",
+    "Donna will come by Orla and pick up the house keys.",
+    "Donna will come by Orla and Finn's house to drop off the check.",
+    "Donna will come by Orla and Finn's house on Tuesday with the check.",
+    "Donna will come out with a new price on Tuesday.",
+    "Donna will come by later with the flyers.",
+    "Donna will come by December 29 to pick up the keys.",
+    "Donna will be by the phone on Tuesday.",
+    "Donna will come by the house on Tuesday to look up the meter number.",
   ]) assert.equal(attends(work), false, work);
   // It opens no work, and what its day is stays as it was.
   check("2026-12-28", [["Diane will drop by 14 Elm St after the inspection at 3 PM on Monday, December 28.", "by"]]);

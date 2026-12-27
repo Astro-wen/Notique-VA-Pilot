@@ -2237,6 +2237,9 @@ test("ub2s-1: what could be prepared for a visit is only suggested, and an erran
     ["Diane will visit Connie at the house on Tuesday, December 29 at 4 PM to go over the seller disclosures.", "suggested"],
     ["Diane will stop by the title company to drop off the check on Tuesday, December 29.", "received"],
     ["Diane will come by the house on Tuesday, December 29 with the seller disclosures.", "received"],
+    ["Diane will come by the house on Tuesday, December 29 at 4 PM to review the seller disclosures with Connie.", "suggested"],
+    ["Diane will come by Connie and Ray's house on Tuesday, December 29 at 4 PM.", "suggested"],
+    ["Diane will stop by the house on Tuesday, December 29, dropping off the disclosures.", "received"],
   ]) {
     clean();
     await add(user, "Texts with Connie", "text_upload", [{ section: "next_steps", tag: "User", subject: "Diane", statement, follow_up_date: "2026-12-29", suggested_task: packet }]);
