@@ -6061,6 +6061,42 @@ test("va32-F1, R21: once the User's words replace a criterion its label is gone 
   assert.deepEqual(await labels(light.id), ["Nice to have", "Nice to have", "Nice to have"]);
 });
 
+test("va32-F1, R21: the label is gone too when the User corrected the criterion during checking, or answered a question about it, and the VA approves it", async () => {
+  const [LIGHT, POOL, YARD] = ["They want a sunroom.", "They want a pool.", "They want a yard."];
+  const first = await add(user, "Call", "text_upload", [LIGHT, POOL, YARD].map((statement) => ({ section: "needs", tag: "Must have", statement })));
+  tables.share_links.push({ id: randomUUID(), token: "t", project_id: PROJECT, revoked_at: null, expires_at: "2099-01-01T00:00:00Z" });
+  const [light, pool, yard] = [0, 1, 2].map((at) => factOf(first, at));
+  const said = "A sunroom would be nice, but it is not a must.";
+  const seen = (f: Row) => ({ fact_id: f.id, from: f.verdict, from_statement: f.statement });
+  await user("correctFact", { fact_id: light.id, statement: said, from_statement: LIGHT });
+  // Until a VA decides, the User can take it back, and the label is there again.
+  await user("correctFact", { fact_id: light.id, undo: true });
+  assert.deepEqual([light.statement, light.tag], [LIGHT, "Must have"]);
+  await user("correctFact", { fact_id: light.id, statement: said, from_statement: LIGHT });
+  const press = { ...seen(light), verdict: "approved" };
+  await va("setVerdict", press);
+  assert.deepEqual([light.statement, light.tag, light.verdict], [said, null, "approved"]);
+  // The answer was lost and the VA presses again.
+  assert.equal((await va("setVerdict", press)).tag, null);
+  // A label the VA chooses for these words stands, also when the note is approved once more.
+  await va("setVerdict", { ...seen(light), verdict: "approved", statement: said, tag: "Nice to have" });
+  await va("setVerdict", { ...seen(light), verdict: "approved" });
+  assert.equal(light.tag, "Nice to have");
+  // The User moves nothing but the day, and a note nobody corrected: the label stays.
+  await user("correctFact", { fact_id: yard.id, follow_up_date: "2027-01-08" });
+  await va("setVerdict", { ...seen(yard), verdict: "approved" });
+  assert.deepEqual([yard.statement, yard.tag], [YARD, "Must have"]);
+  // Asked by the VA, put right by the User after Submit, opened again and approved.
+  await va("setVerdict", { ...seen(pool), verdict: "insufficient" });
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  await user("answerFact", { fact_id: pool.id, answer: "fix", from_statement: POOL, statement: "A pool does not matter." });
+  await va("reopenEvent", { event_id: first });
+  await va("setVerdict", { ...seen(pool), verdict: "approved" });
+  assert.deepEqual([pool.statement, pool.tag, pool.verdict], ["A pool does not matter.", null, "approved"]);
+  await va("submitEvent", { event_id: first, checks: CHECKS });
+  for (const page of [await va("getProject", { project_id: PROJECT }), await user("getProject", { project_id: PROJECT }), await handlers.shareView({ profile: null } as never, { token: "t" }) as Row]) assert.deepEqual([light, pool, yard].map((f) => page.facts.find((x: Row) => x.id === f.id)?.tag), ["Nice to have", null, "Must have"]);
+});
+
 stillDay("f22: a year is replaced only when the two sentences are certain", () => {
   const change = (a: string, b: string) => { const c = yearReplaced(a, b); return c && [c.was, c.now, c.of]; };
   assert.deepEqual(change("The house has a furnace from 2016.", "The house has a furnace from 2018."), ["2016", "2018", ["furnace"]]);

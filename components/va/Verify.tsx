@@ -13,6 +13,7 @@ import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteD
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type OpenItem, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, motionMs, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
+import { inUsersWords } from "../criterion";
 import { AnswerButton, useAnswers } from "./LeadAnswer";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
@@ -133,10 +134,13 @@ interface Draft {
   task: SuggestedTask;
 }
 
+/** The label of a note. One on a criterion was given to the words before the User's own. */
+const labelOf = (f: Fact) => (f.section === "needs" && inUsersWords(f) ? null : f.tag);
+
 function toDraft(f: Fact): Draft {
   return {
     section: f.section,
-    tag: f.tag ?? "",
+    tag: labelOf(f) ?? "",
     subject: f.subject ?? "",
     statement: f.statement,
     follow_up_date: f.follow_up_date ?? "",
@@ -1870,7 +1874,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           <div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
                             {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" && !namesOldAmount(f) ? <Badge tone="warn" className="!whitespace-normal">{f.changed_from ? changedFrom(f.changed_from) : "Changed"}</Badge> : null}
                             {unsure || closer ? <Badge tone="warn">Check closely</Badge> : null}
-                            {f.section === "next_steps" && f.tag && (f.tag !== "Other" || f.subject) ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : f.tag && f.tag !== "Other" ? <Badge>{f.tag}</Badge> : null}
+                            {f.section === "next_steps" && f.tag && (f.tag !== "Other" || f.subject) ? <Badge tone={f.tag === "User" || isRequest(f) ? "accent" : "neutral"}>{f.subject && !isRequest(f) ? `${f.subject} promised` : promiseKind(f.tag, first)}</Badge> : labelOf(f) && f.tag !== "Other" ? <Badge>{f.tag}</Badge> : null}
                             {f.subject && f.section !== "next_steps" && !f.statement.toLowerCase().startsWith(f.subject.toLowerCase()) ? <Badge>{f.subject}</Badge> : null}
                           </div>
 

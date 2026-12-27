@@ -4836,6 +4836,9 @@ export const handlers: Record<string, Handler> = {
       patch.statement = str(args.statement, "The wording", 400);
     }
     if (!dayOnly && (verdict === "approved" || verdict === "pending")) patch.statement = proposed;
+    // How firm a criterion is was said of the words before the User's own, so the label goes when a VA first approves those. One the VA chose is sent, or stands since that approval.
+    const standsByVa = ["approved", "edited"].includes(fact.verdict) && fact.verified_by !== event.agent_id;
+    if (verdict === "approved" && corrected && corrected.statement !== fact.ai_statement && fact.section === "needs" && !("section" in patch) && !("tag" in args) && !standsByVa) patch.tag = null;
     if (dayOnly) {
       // Nothing to decide.
     } else if (verdict === "pending") {
