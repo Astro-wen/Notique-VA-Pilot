@@ -2663,6 +2663,40 @@ async function notify(notice: NewNotice): Promise<boolean> {
   return true;
 }
 
+/**
+ * What a message does beside standing in the thread: a question makes the ticket wait, an answer ends that, and the User
+ * is told of what a VA wrote. again: the message was found there already. Then only what the first try did not get to is
+ * done, and nothing once somebody wrote after it or worked on.
+ */
+async function afterMessage(p: Profile, task: Task, m: TaskMessage, ask: boolean, again: boolean): Promise<void> {
+  // The words are kept by now, and a page that reads them again offers no second press. So a write that fails is tried twice.
+  const move = async (from: string, patch: Record<string, unknown>) => {
+    const write = () => db().from("tasks").update(patch).eq("id", task.id).eq("status", from).select("id");
+    const res = await write();
+    return (wrote(res.error ? await write() : res) as { id: string }[]).length > 0;
+  };
+  if (again) {
+    if (["cancelled", "dismissed", "suggested"].includes(task.status)) return;
+    const [last] = q(await db().from("task_messages").select("id").eq("task_id", task.id).neq("sender_role", "system").order("created_at", { ascending: false }).limit(1)) as { id: string }[];
+    if (last?.id !== m.id) return;
+  }
+  if (m.sender_role !== "va") {
+    if (task.status === "waiting") await move("waiting", { status: "in_progress" });
+    return;
+  }
+  const asks = ask && OPEN_WORK.includes(task.status);
+  const since = async (table: "audit_log" | "notifications" | "files", of: string, at: string, column: string, values: string[]) => !!(q(await db().from(table).select("id").eq(of, task.id).in(column, values).gte(at, m.created_at).limit(1)) as unknown[]).length;
+  // Answered by a file, opened again or delivered since.
+  if (again && ((await since("files", "task_id", "created_at", "kind", ["attachment"])) || (await since("audit_log", "object_id", "at", "action", [REOPENED, "task.deliver"])))) return;
+  // The timer takes a ticket out of waiting. One that was started since does not stop for a question that had made it wait.
+  if (asks && task.status !== "waiting" && !(again && (await since("audit_log", "object_id", "at", "action", [STARTED])))) {
+    const pause = pauseTimerPatch(task);
+    if (await move(task.status, { status: "waiting", ...pause })) await logTime(p, task, pause.logged_ms);
+  }
+  if (again && (await since("notifications", "task_id", "created_at", "kind", ["question", "message"]))) return;
+  await notify({ agent_id: task.agent_id, kind: asks ? "question" : "message", by: p.id, task_id: task.id, text: m.body });
+}
+
 /** The open notes that come up by today, five at most. The day set on the ticket of a note counts before the one the note has. */
 export async function dueFollowUps(eventIds: string[], tasks: { id: string; origin_fact_id: string | null }[], today: string): Promise<{ statement: string; project_id: string }[]> {
   const [days, held] = [await ticketDays(tasks), await heldBy(tasks as Task[])];
@@ -5850,7 +5884,10 @@ export const handlers: Record<string, Handler> = {
     const whose = { task_id: task.id, sender_id: onBehalf ? null : p.id };
     const said = (row: any): TaskMessage => ({ ...row, sender_name: onBehalf ? undefined : p.name });
     const first = await sentBefore("task_messages", id, whose);
-    if (first) return said(first);
+    if (first) {
+      await afterMessage(p, task, first as TaskMessage, args.ask === true, true);
+      return said(first);
+    }
     if (["cancelled", "dismissed", "suggested"].includes(task.status)) throw new RpcError(task.status === "suggested" ? "Send this request first, then you can message about it." : `This was ${task.status === "dismissed" ? "dismissed" : "cancelled"}, so messages are closed.`, 409);
     // Refused when it is too long, never cut: what stands at the end can be what matters.
     const body = longText(args.body, "Message", 20000);
@@ -5866,18 +5903,8 @@ export const handlers: Record<string, Handler> = {
     if (asks) wrote(await db().from("audit_log").insert({ actor_id: p.id, action: ASKED, object_type: "task", object_id: task.id, detail: { message: id } }).select("id"));
     const res = await db().from("task_messages").insert({ id, ...whose, sender_role: senderRole, channel, body }).select("*").single();
     const twin = await wroteBefore(res, "task_messages", id, whose);
-    if (twin) return said(twin);
-    const row = wrote(res);
-
-    if (asks) {
-      const pause = pauseTimerPatch(task);
-      if (task.status !== "waiting" && (wrote(await db().from("tasks").update({ status: "waiting", ...pause }).eq("id", task.id).eq("status", task.status).select("id")) as { id: string }[]).length) await logTime(p, task, pause.logged_ms);
-      await notify({ agent_id: task.agent_id, kind: "question", by: p.id, task_id: task.id, text: body });
-    } else if (senderRole === "va") {
-      await notify({ agent_id: task.agent_id, kind: "message", by: p.id, task_id: task.id, text: body });
-    } else if (task.status === "waiting") {
-      wrote(await db().from("tasks").update({ status: "in_progress" }).eq("id", task.id).eq("status", "waiting").select("id"));
-    }
+    const row = twin ?? wrote(res);
+    await afterMessage(p, task, row as TaskMessage, asks, !!twin);
     return said(row);
   },
 

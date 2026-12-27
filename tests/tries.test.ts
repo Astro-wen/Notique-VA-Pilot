@@ -404,3 +404,73 @@ test("hm2-2: of a long conversation all lines are kept or none, so Try again rea
   await again();
   assert.deepEqual([rows("transcript_lines").length, rows("transcript_lines").at(-1)?.text], [1100, "This is line 1100."]);
 });
+
+test("hn2-2: an answer sent again after a failed save ends the waiting, once", async () => {
+  const id = randomUUID();
+  const send = (over: Row = {}) => as(ruth, "sendTaskMessage", { id, task_id: request, body: "White please.", ...over });
+  rows("tasks")[0].status = "waiting";
+  // One failure is made good at once, two are said and the next press does what is missing.
+  broken = [{ table: "tasks", method: "PATCH" }];
+  await send({ id: randomUUID() });
+  assert.equal(rows("tasks")[0].status, "in_progress");
+  rows("tasks")[0].status = "waiting";
+  broken = [{ table: "tasks", method: "PATCH" }, { table: "tasks", method: "PATCH" }];
+  await assert.rejects(send(), { status: 500, message: "That was not saved. Try again." });
+  assert.equal(rows("tasks")[0].status, "waiting");
+  await send();
+  assert.deepEqual([rows("tasks")[0].status, rows("task_messages").filter((m) => m.id === id).length], ["in_progress", 1]);
+  // Asked again since: the old answer sent once more does not answer that.
+  await new Promise((done) => setTimeout(done, 5));
+  await as(grace, "sendTaskMessage", { task_id: request, body: "Which white?", ask: true });
+  await send();
+  assert.equal(rows("tasks")[0].status, "waiting");
+});
+
+test("hn2-2: a question sent again waits and is told once, and changes nothing that came after it", async () => {
+  phone();
+  const task = rows("tasks")[0];
+  const start = (over: Row = {}) => {
+    Object.assign(task, { status: "in_progress", timer_started_at: null, ...over });
+    for (const table of ["notifications", "audit_log", "files", "task_messages"]) rows(table).length = 0;
+    return randomUUID() as string;
+  };
+  const ask = (id: unknown, over: Row = {}) => as(grace, "sendTaskMessage", { id, task_id: request, body: "Which gate?", ask: true, ...over });
+  const cut = async (id: unknown) => {
+    broken = [{ table: "tasks", method: "PATCH" }, { table: "tasks", method: "PATCH" }];
+    await assert.rejects(ask(id), { status: 500 });
+    assert.deepEqual([task.status, queued("question")], ["in_progress", 0]);
+  };
+  let id = start({ timer_started_at: new Date(Date.now() - 60000).toISOString(), logged_ms: 0 });
+  await cut(id);
+  await ask(id);
+  await ask(id);
+  assert.deepEqual([task.status, task.timer_started_at, queued("question")], ["waiting", null, 1]);
+  // The timer was started since: the work goes on.
+  await as(grace, "taskTimer", { task_id: request, action: "start" });
+  await ask(id);
+  assert.deepEqual([task.status, !!task.timer_started_at, queued("question")], ["in_progress", true, 1]);
+  // The User added a file, which answers it.
+  id = start();
+  await cut(id);
+  rows("files").push({ id: randomUUID(), task_id: request, kind: "attachment", created_at: new Date(Date.now() + 5).toISOString() });
+  await ask(id);
+  assert.deepEqual([task.status, queued("question")], ["in_progress", 0]);
+  // Delivered or cancelled since.
+  for (const status of ["delivered", "cancelled"]) {
+    id = start();
+    await ask(id);
+    rows("audit_log").push({ action: "task.deliver", object_id: request, at: new Date(Date.now() + 5).toISOString() });
+    task.status = status;
+    await ask(id);
+    assert.deepEqual([task.status, rows("notifications").length], [status, 1]);
+  }
+  // A plain message whose notice was never queued gets it, and one that has it gets no second.
+  id = start();
+  await ask(id, { ask: false });
+  assert.equal(queued("message"), 1);
+  await ask(id, { ask: false });
+  assert.equal(queued("message"), 1);
+  rows("notifications").length = 0;
+  await ask(id, { ask: false });
+  assert.deepEqual([queued("message"), task.status], [1, "in_progress"]);
+});
