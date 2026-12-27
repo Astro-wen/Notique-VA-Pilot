@@ -398,7 +398,7 @@ const inFigures = (h: string) => (h === "noon" ? "12pm" : h === "midnight" ? "12
 /** Whether two hours can be the same one: "9" and "9am", "noon" and "12pm". "9am" and "9pm" are not. */
 export const sameHour = (a: string, b: string) => { const [x, y] = [inFigures(a), inFigures(b)]; return x === y || x === y.replace(/[ap]m$/, "") || y === x.replace(/[ap]m$/, ""); };
 /** The hours that two things had in the older sentence and only one of them has in the newer. */
-const hoursLess = (before: string, now: string) => lessOften(hours(before), hours(now));
+const hoursLess = (before: string, now: string) => lessOften(hours(before), hours(now), false, sameHour);
 const weekdaysIn = (text: string) => (text.match(WEEKDAYS) ?? []).map((d) => d.toLowerCase());
 const readOn = (n: ChangeNote) => n.created_at.slice(0, 10);
 

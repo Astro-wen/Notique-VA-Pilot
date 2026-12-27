@@ -1161,6 +1161,8 @@ test("ed4-1: finished work is marked when two things had one amount, day or hour
   const letter = "The seller gives a $10,000 credit for the roof. Earnest money is $10,000.";
   assert.deepEqual([markedWith(credit, letter), markedWith(credit, letter, changedAfter), markedWith(credit, "The credit is 10K."), markedWith(credit, "Thank you for your time today.")], [1, 1, 1, 0]);
   assert.equal(markedWith(["decisions", credit[1], "The roof credit is $7,500 instead of $10,000, and the earnest money is still $10,000."], letter), 1);
+  assert.equal(markedWith(["decisions", "The buyers get a $5,000 credit and put down $5,000 in earnest money.", "The buyers get a 4500 credit and put down $5,000 in earnest money."], "The credit is $5,000."), 1);
+  for (const now of ["The inspection is at 2 PM and the tour is at 9.", "The inspection is at 2 PM and the tour is at 9 AM."]) assert.equal(markedWith(["timeline", "The inspection is at 9 AM and the tour is at 9 AM.", now], "The inspection is at 9 AM."), 1, now);
   // Another one that is written with the new amount already.
   assert.equal(markedWith(["decisions", "The credit is $10,000, the earnest money $10,000 and the repairs $7,500.", "The credit is $7,500, the earnest money $10,000 and the repairs $7,500."], letter), 1);
   const both = "The inspection and the appraisal are both on Tuesday, January 5.";
@@ -1179,6 +1181,9 @@ test("ed4-1: a value that did not change marks nothing, however often the older 
     ["The inspection and the appraisal are both on Tuesday, January 5.", "The inspection and the appraisal are on Tuesday, January 5.", "The inspection is on Tuesday, January 5."],
     ["The credit is $10,000 and the earnest money is $10,000. The fee is $400.", "The credit is $10,000 and the earnest money is $10,000. The fee is $450.", "The credit is $10,000."],
     ["The inspection is on Tuesday, January 5 at 9 AM and the tour on Thursday, January 7 at 9 AM.", "The inspection is on Tuesday, January 5 at 9 AM and the tour on Thursday, January 7 at 9 AM with Ann Pope.", "The inspection is on Tuesday, January 5 at 9 AM."],
+    // The same value in another writing is no new one.
+    ["The buyers get a $5,000 credit and put down $5,000 in earnest money.", "The buyers get a $5,000 credit and put down 5000 in earnest money.", "The credit is $5,000."],
+    ["The inspection is at 9 AM. Dale comes at 9 AM.", "The inspection is at 9 AM. Dale comes at 9.", "The inspection is at 9 AM."],
   ]) assert.equal(markedWith(["decisions", before, now], text), 0, now);
 });
 
