@@ -207,7 +207,7 @@ export function Latest({
                           variant="link"
                           size="sm"
                           className="shrink-0 leading-5"
-                          aria-label={`Fix: ${f.statement}`}
+                          aria-label={`Correct: ${f.statement}`}
                           onClick={() => {
                             // One save at a time. The row being saved shows it.
                             if (busy) return;
@@ -215,7 +215,7 @@ export function Latest({
                             fixes.start(f.id);
                           }}
                         >
-                          Fix
+                          Correct
                         </Button>
                       ) : null}
                     </div>

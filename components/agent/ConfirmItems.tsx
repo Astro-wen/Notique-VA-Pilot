@@ -193,7 +193,7 @@ export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, onChange
                           buttons: preview ? null : (
                             <span className="flex flex-wrap gap-2">
                               <Button size="sm" variant={lead && isQuestion(f) && answered.open.find(isQuestion)?.id === f.id ? "primary" : "outline"} busy={busy === `${f.id}:yes` || busy === `${f.id}:answer`} onClick={() => void (isQuestion(f) ? reply(f) : answer(f, "yes"))}>
-                                {isQuestion(f) ? "Send answer" : "Yes, correct"}
+                                {isQuestion(f) ? "Send answer" : "That is right"}
                               </Button>
                               {isQuestion(f) ? null : (
                                 <>
@@ -205,7 +205,7 @@ export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, onChange
                                       fixes.start(f.id);
                                     }}
                                   >
-                                    Fix
+                                    Correct it
                                   </Button>
                                   <Button size="sm" variant="ghost" busy={busy === `${f.id}:no`} onClick={() => void answer(f, "no")}>
                                     Not true
