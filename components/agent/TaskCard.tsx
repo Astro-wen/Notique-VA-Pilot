@@ -75,15 +75,14 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   const [retry, setRetry] = useState(false);
   const sent = useRef<FilesSent>(new Map());
   const stop = useRef<AbortController | null>(null);
-  useKeepOpen(open && !!made && busy);
+  useKeepOpen(open && busy && files.length > 0);
   // The same words sent again are the same request, however long she waited.
   const tried = useRef<Try | null>(null);
   // What was typed for a new request waits on the device until it is sent. An edit has its request to start from.
   // One that opens with words of its own has a place of its own, and one about a note is never another note's.
   const scope = `${me?.profile.id ?? ""}:${projectId}${start ? ":start" : ""}${startDetails ? `:${startDetails}` : ""}`;
   const [restored, setRestored] = useState(false);
-  // A chosen photo is not kept, so with one Back asks first.
-  const keeps = task || files.length ? undefined : true;
+  const keeps = task ? undefined : true;
   // On the way in, the fields still hold what stood there the last time the dialog was open. They are set before the dialog is drawn, so the old words never show.
   const opening = useRef(false);
   // An answer can come when the form was closed since, or opened again for something else.
@@ -342,6 +341,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       open={open}
       onClose={busy && files.length ? () => {} : onClose}
       title={task ? "Edit request" : "New request"}
+      // The words of a new request are kept. A photo cannot be.
+      losing={files.length && !busy ? "Leave without saving? The photo or file you chose will not be kept." : undefined}
       footer={
         <>
           <Button disabled={busy && files.length > 0} onClick={cancel}>{locked ? "Discard change" : "Cancel"}</Button>
