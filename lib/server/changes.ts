@@ -750,8 +750,14 @@ const SHORT_DAY = /\b(?:March|May|Mon|Tues?|Wed|Thu(?:rs)?|Fri|Sat|Sun)\b/;
 const LOOSE_DAY = /\b(?:today|tonight|tomorrow|yesterday|weekend|days?\s+(?:before|after))\b|\b(?:this|next|same|that)\s+(?:day|week|month)\b|\bin\s+(?:an?|\d+|one|two|three|four|five|six|ten|a\s+few|a\s+couple\s+of)\s+(?:days?|weeks?)\b|\bend\s+of\s+(?:the|this|next)\s+(?:week|month|year)\b/i;
 const HOUR_IN_WORDS = new RegExp(`\\b(?:at|half\\s+past)\\s+${NUMBER}\\b|\\b${NUMBER}\\s*(?:[ap]\\.?m\\b|o\\s?['\u2019]?\\s?clock\\b|sharp\\b)`, "i");
 const LOOSE_AMOUNT = /(?<!\d\s?)\b(?:hundred|thousand|million|grand)\b|\b\d+0s\b/i;
+/** Whether a text can mean this day by "today" or "next week": as far from the day it was written as such words reach. */
+function nearDay(text: string, was: string, written: string): boolean {
+  const away = Math.abs(Date.parse(was) - Date.parse(written)) / 864e5;
+  const weekend = [0, 5, 6].includes(new Date(was).getUTCDay());
+  return [...text.matchAll(new RegExp(LOOSE_DAY, "gi"))].some(([m]) => (/^(?:today|tonight|tomorrow|yesterday)$/i.test(m) ? away <= 2 : /^weekend$/i.test(m) ? weekend && away <= 10 : /week|\bin\s/i.test(m) ? away <= 45 : true));
+}
 /** Whether a finished text may hold this older amount or day, in any form: "815K", "eight hundred thousand", "the 5th", "on Tuesday". */
-function mayHold(text: string, was: number | string, now = ""): boolean {
+function mayHold(text: string, was: number | string, now = "", written = was): boolean {
   if (typeof was === "number") {
     const forms = [was / 100, was / 1e5, was / 1e8].map(String).filter((x) => x.replace(".", "").length > 2);
     return LOOSE_AMOUNT.test(text) || namesGone(text, [{ was, now: null, said: "" }]) || forms.some((x) => new RegExp(`(?<![\\d.,-])${x.replace(".", "\\.")}(?![-\\d]|[.,]\\d)`).test(text));
@@ -761,7 +767,7 @@ function mayHold(text: string, was: number | string, now = ""): boolean {
   // "In late January", when it is in February now. The month of another date is none.
   const spoken = month === "May" || month === "March" ? `\\b(?:in|of|by|early|mid|late|until|during)[\\s-]+${month}\\b` : `\\b${month}\\b`;
   if (!now.includes(month) && new RegExp(`${spoken}(?!\\s+\\d)`).test(text)) return true;
-  return [LOOSE_DAY, HOLIDAY, new RegExp(`\\b(?:${weekday}s?|${date}(?:st|nd|rd|th)?)\\b`, "i"), new RegExp(`\\b${weekday.slice(0, 3)}(?:s|rs?|nes)?\\b`)].some((says) => says.test(text));
+  return nearDay(text, was, String(written)) || [HOLIDAY, new RegExp(`\\b(?:${weekday}s?|${date}(?:st|nd|rd|th)?)\\b`, "i"), new RegExp(`\\b${weekday.slice(0, 3)}(?:s|rs?|nes)?\\b`)].some((says) => says.test(text));
 }
 /** What has a day or is there on it. In other words, or with another day, nothing else was replaced. */
 const HAS_A_DAY = new Set("visit session appointment slot photo photographer picture shoot inspection inspector appraisal appraiser closing showing signing".split(" "));
@@ -791,10 +797,10 @@ function numbersIn(text: string): string[] {
  * Whether finished work holds a trace of what a change replaced: the older day, hour, amount, year or number, or a word of the
  * older sentence in whose place the newer one has another: a place, a person, a colour. What the newer sentence only leaves out
  * was not replaced. After a turn in the deal, and for what is no longer true, all that the older sentence spoke of counts.
- * names: the client and the User, who stand in every work.
+ * names: the client and the User, who stand in every work. written: the day it was delivered.
  */
-function holdsTrace(text: string, c: Found, names: string[]): boolean {
-  if (c.older_day && mayHold(text, c.older_day)) return true;
+function holdsTrace(text: string, c: Found, names: string[], written: string): boolean {
+  if (c.older_day && mayHold(text, c.older_day, "", written)) return true;
   if (!c.old && !c.before) return false;
   const said = [...new Set([...(c.old ?? []), ...(c.before ? [c.before] : [])])];
   const over = !!(c.gone || c.say);
@@ -802,7 +808,7 @@ function holdsTrace(text: string, c: Found, names: string[]): boolean {
   const then = c.stood ?? c.before ?? "";
   const turned = over || TURNS.test(now) !== TURNS.test(then) || NOT.test(now) !== NOT.test(then);
   const gone = said.flatMap((x) => correctedAway(x, now, readOn(c.note)));
-  if (gone.some((x) => mayHold(text, x.was, now))) return true;
+  if (gone.some((x) => mayHold(text, x.was, now, written))) return true;
   const bare = (h: string) => h.replace(/[ap]m$/, "");
   const past = said.flatMap(hours).map(bare).filter((h) => !hours(now).map(bare).includes(h));
   // The hour of another day is that of another thing: "the photo visit on Monday, January 4 at 10 AM".
@@ -857,5 +863,5 @@ function afterDelivery(forUser: boolean, task: AnyTask, notes: ChangeNote[], ste
   const inFile = (c: Found) => !task.text && movedFigure(c.stood ?? c.before ?? "", c.note);
   const touches = (c: Found) => !used || (!elsewhere(request, c.note, c.before) && shares(request, c.note, c.before, names, places, true));
   const kept = changesIn(task, notes, steps, from, Infinity).filter((c) => (!c.early || namesFigure(says, c) || inFile(c)) && (namesOld(says, c, task.created_at) || (!apart(c) && touches(c))));
-  return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]).filter((c) => !forUser || !task.text || holdsTrace(task.text, c, names)));
+  return shown(withOtherDays(task, notes, kept, from, Infinity, names[0], names[1]).filter((c) => !forUser || !task.text || holdsTrace(task.text, c, names, (task.delivered_at ?? task.created_at).slice(0, 10))));
 }

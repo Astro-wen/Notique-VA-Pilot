@@ -686,7 +686,7 @@ test("R26 re-3 ev2-2 ed2-6: finished work is marked for the User when it holds a
   const stager = ["decisions", "Nora wants a stager.", "Nora decided that no stager is needed."] as const;
   const off = ["timeline", "The inspection at 9 Elm Way is on Tuesday, January 5.", "The inspection at 9 Elm Way is called off."] as const;
   for (const [note, text] of [
-    [day, "The signing is on January 5."], [day, "See you Tuesday."],
+    [day, "The signing is on January 5."], [day, "See you Tuesday."], [day, "We sign in two weeks."], [["timeline", "The signing is on Monday, December 21.", "The signing is on Friday, January 8."], "We sign today."],
     [hour, "I will pick you up at 1 PM."], [hour, "I will pick you up at one."],
     [price, "We list at $815,000."], [price, "Our commission is 6 percent of the final price."], [price, "Our commission is 6% of the final price."],
     [year, "The house has a furnace from 2016."],
@@ -703,7 +703,7 @@ test("R26 re-3 ev2-2 ed2-6: finished work is marked for the User when it holds a
   for (const note of [day, hour, price, year, place, street, person, month, door, moved, less, stager, off]) assert.equal(list(note, thanks), 0, note[1]);
   for (const [note, text] of [
     [hour, "Pre-sale checklist for the Fremont house. Fix the porch light by Sunday, January 3."],
-    [day, "Please bring your license to First Title for the signing."], [["timeline", "The signing is on Tuesday, January 5 at 1 PM.", "The signing is on Friday, January 8 at 2 PM."], "Clear the kitchen before the photo visit on Monday, January 11 at 1 PM."],
+    [day, "Thank you for your time today. Have a good weekend."], [day, "Please bring your license to First Title for the signing."], [["timeline", "The signing is on Tuesday, January 5 at 1 PM.", "The signing is on Friday, January 8 at 2 PM."], "Clear the kitchen before the photo visit on Monday, January 11 at 1 PM."],
     [price, "Our commission is paid at closing. You have 6 months."],
     [year, "The roof is from 2012."],
     [month, "The signing is on January 11."], [["timeline", "The closing is on Tuesday, January 12.", "The closing is on Friday, January 15."], "We close in January."],
