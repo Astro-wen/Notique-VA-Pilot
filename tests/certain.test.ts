@@ -274,6 +274,18 @@ test("rd3-4: a party that a question has just named is who \"they\" are", () => 
   assert.equal(doubt("seller", "The seller has a big dog.", "a", "b", TERM), true);
 });
 
+test("rd3-4: anybody else who came up since the question can be meant by \"they\"", () => {
+  const doubt = (...lines: string[]) => onlyThey([...lines, "They'll sign if we waive the inspection contingency."], "Harold Quist Nadia Farrow")("The seller will sign if Nadia waives the inspection contingency.");
+  const ASK = "Did the seller see our offer?";
+  for (const who of ["I talked to Ken and Maria yesterday.", "Cascade Funding called about the loan.", "Cascade called.", "The title people called.", "The Hendersons made an offer on theirs too.", "My aunt and uncle called.", "Those two are difficult.", "ken and maria called.", "I spoke with ken."]) {
+    assert.equal(doubt(ASK, "No idea.", who), true, who);
+    assert.equal(doubt(ASK, who, "Yes."), true, who);
+    assert.equal(doubt(`${ASK} ${who}`, "Yes.", "OK"), true, who);
+  }
+  assert.equal(doubt("Did the seller talk to Ken?", "Yes.", "OK"), true);
+  for (const none of ["I am curious too.", "Yes, this morning.", "OK", "They like it.", "Harold, any news?", "It went out on Monday."]) assert.equal(doubt(ASK, none, "Yes."), false, none);
+});
+
 test("ec2-2: the later day stands in the sentence as a person writes it", () => {
   const { write } = laterDays(["Not this Friday, that's New Year's Day. Next Friday at one?"], "2026-12-26");
   for (const [text, want] of [

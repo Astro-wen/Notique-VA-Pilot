@@ -426,6 +426,10 @@ const CONDITION = "(?:if|unless|as\\s+long\\s+as|provided|only\\s+(?:when|once))
 const PARTY = /\b(?:lender|bank|credit\s+union|seller|buyer|owner|landlord|tenant|insurer|insurance|HOA|association|appraiser|inspector|contractor|builder|agent|broker|attorney|lawyer|escrow|company|parents?|famil(?:y|ies))(?=s?\b)/i;
 /** Words with a capital in front of a condition that name nobody. */
 const THING = new RegExp(`^(?:${DAY}|${MONTH}|offer|approval|price|deal|closing|sale|purchase|contract|inspection|showing|which|who)$`, "i");
+/** Words that begin an answer and bring up nobody. */
+const NOBODY = /^(?:I|we|you|they|it|this|yes|yeah|yep|yup|no|nope|not|ok|okay|sure|good|great|nice|perfect|fine|right|same|thanks|thank|please|so|and|but|or|any|did|do|does|have|has|is|are|will|would|can|could|should|what|when|why|how|let|just|only|still|yet|maybe|probably|now|today|yesterday|tonight|oh|ah|well|hm+|really|got|hi|hey|hello)$/i;
+/** Other people, however they are called: "the title people", "the Hendersons", "I spoke with ken". */
+const SOME_PEOPLE = /(?<!\p{L})(?:spoke|talked|met|asked|heard|called)\s+(?:(?:with|to|from)\s+)?(?!(?:you|them|they|it|back|about|again|me|us|yesterday|today|this|if|when|whether|for|and)(?!\p{L}))\p{L}|(?<!\p{L})(?:people|folks|guys?|neighbou?rs?|everybody|everyone|somebody|someone|others?|couple|title|team|crew|office|parents?|famil(?:y|ies)|(?:hus|house)bands?|wi(?:fe|ves)|brothers?|sisters?|sons?|daughters?|kids|children|friends?|cousins?|aunts?|uncles?|twins|surveyors?|painters?|plumbers?|roofers?|electricians?|movers?|cleaners?|stagers?|photographers?|partners?|manager|managers|board|county|city|court|judge|clerk)(?!\p{L})|(?<!\p{L})(?:the|my|our|his|her|their|those|these|some|both|two|three|other)\s+(?:\p{L}+\s+)?(?!(?:was|is|has|does|this|news|yes|always|address|terms|papers|disclosures|photos|pictures|keys|taxes|fees|repairs|dishes)(?!\p{L}))\p{L}+s(?!\p{L})/iu;
 /** The words of a condition that tell it from another one, by their stems. */
 const weigh = (text: string) => [...new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(?:this|that|then|they|them|with|have|will|been|from|only|gets?|getting|needs?|wants?|before|after|when|once|does|also|very|just|today|tomorrow|day|days|week|weeks|month|months|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)$/.test(w)).map((w) => w.replace(/(?:ing|ed|es|s|e)$/, "")))];
 
@@ -442,6 +446,14 @@ export function onlyThey(lines: string[], own: string): (text: string) => boolea
   const said = lines.flatMap((line, n) =>
     [...line.matchAll(new RegExp(`\\bthey(?:['’](?:ll|d|re|ve))?\\s[^.!?]*?\\b${CONDITION}\\s+([^.!?]+)`, "gi"))].map((m) => ({ n, on: weigh(m[1]) })).filter((x) => x.on.length > 1));
   const mine = new Set(own.split(/[^\p{L}-]+/u).filter(Boolean));
+  /** Whether a text names a person or a company other than who, the User and the client, or speaks of other people. A name counts wherever it stands. */
+  const somebody = (part: string, who: string) => SOME_PEOPLE.test(part) ||
+    [...part.matchAll(/(?<![\p{L}\d'’])\p{Lu}[\p{L}-]*/gu)].some((m) => !mine.has(m[0]) && !who.includes(m[0].toLowerCase()) && !THING.test(m[0]) && !/^(?:I|OK)$/.test(m[0]) && (!NOBODY.test(m[0]) || /[\p{L}\d,][^\S\n]+$/u.test(part.slice(0, m.index))));
+  /** Every sentence is an answer or speaks of I, we, you, it or they. One that begins with anything else may bring up somebody. */
+  const nobodyNew = (part: string, who: string) => !somebody(part, who) && part.split(/[.!?\n]+/).every((x) => {
+    const word = /[\p{L}-]+/u.exec(x)?.[0];
+    return !word || NOBODY.test(word) || THING.test(word) || mine.has(word);
+  });
   return (text) => {
     if (!said.length) return false;
     const clause = new RegExp(`\\b(?:${CONDITION}|needs?|wants?|requires?|insists?\\s+on|depends?\\s+on)\\b([^.!?;]*)`, "i").exec(text);
@@ -461,6 +473,10 @@ export function onlyThey(lines: string[], own: string): (text: string) => boolea
     const asked = (n: number) => [1, 2, 3, 4].some((back) => {
       const at = (lower[n - back] ?? "").split(/(?<=[.!?])\s+/);
       const q = at.findLastIndex((sentence) => sentence.endsWith("?") && sentence.includes(who));
+      // Anybody else since, by name or as "the title people", may be the ones who sign as well: then nobody can say who they are.
+      const raw = (lines[n - back] ?? "").split(/(?<=[.!?])\s+/);
+      const since = [raw.slice(q + 1).join(" "), ...lines.slice(n - back + 1, n), lines[n].split(/\bthey\b/i)[0]].join("\n");
+      if (q >= 0 && (somebody(raw[q], who) || !nobodyNew(since, who))) return false;
       return q >= 0 && !others([at.slice(q).join(" "), ...lower.slice(n - back + 1, n), lower[n].split(/\bthey\b/)[0]].join("\n"));
     });
     return said.some(({ n, on }) => shared(on, about) && !asked(n) && !lower[n].includes(who) && !ends(lower[n - 1]) && !ends(lower[n - 2]) && !lower.slice(0, n).some((line) => spoke.test(line)) && !lower.some((line, i) => line.includes(who) && shared(on, stems[i])));
