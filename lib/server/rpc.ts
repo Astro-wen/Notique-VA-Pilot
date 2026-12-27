@@ -54,7 +54,7 @@ import { clockTime } from "./mail/dates";
 import { mailHandlers } from "./mail/handlers";
 import { doubtLine, doubtsOn, keepLine, keptByUser, type Kept } from "./doubt";
 import { mayMove, olderDay } from "@/lib/client/otherDay";
-import { WORDS, changedAfter, changedAfterForUser, changedAll, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, untold, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
+import { WORDS, anyAfter, changedAfter, changedAfterForUser, changedAll, changedSince, dueMoved, maybePlace, placesIn, sameFigures, stepsIn, stillStands, untold, unused, withoutLeftDay, wordSteps, type ChangeNote, type ChangeTask, type DueMoved, type WordStep } from "./changes";
 import { attends, namesDay } from "./daykind";
 import { endedWords } from "./endedWords";
 import { alsoOf, LETS_IN, anotherOne, eachOfItsOwn, otherThing, ofItsThings, personParts, saysNothingOf, sentenceNow, thingMoved, thingOf, withoutRepeated, wordsOf, type DayThing } from "./movedPromise";
@@ -569,6 +569,8 @@ async function changesOn(tasks: ChangeTask[], since: typeof changedSince = chang
   }
   const looked = tasks.filter((t) => notes.has(t.project_id));
   const [texts, places] = await Promise.all([textsOf(looked), placesOf(looked)]);
+  // A delivered text whose draft is another one by now, or that never had one, is read from the file, once something changed since.
+  if (delivered) for (const [id, body] of await wordsOfFiles(looked.filter((t) => t.delivered_at && !texts.has(t.id) && anyAfter({ ...t, ...opened.get(t.id) }, notes.get(t.project_id) ?? [], steps)))) texts.set(id, body);
   const found = new Map(tasks.map((t) => [t.id, since({ ...t, ...opened.get(t.id), text: texts.get(t.id) ?? null }, notes.get(t.project_id) ?? [], steps, [client.get(t.project_id) ?? "", names[t.agent_id] ?? ""], places(t))]));
   // What a note that is no longer true took away counts only where no other note still says it.
   const gone = Array.from(new Set(tasks.filter((t) => found.get(t.id)?.some((c) => c.away)).map((t) => t.project_id)));
@@ -629,6 +631,39 @@ async function textsOf(tasks: ChangeTask[]): Promise<Map<string, string>> {
     const known = !done.includes(task_id) || (sent.length > 0 && !!body && sent.every((f) => DRAFT_FILE.exec(f.path ?? "")?.[1] === printOf(body)));
     return body?.trim() && known ? [[task_id, body] as const] : [];
   }));
+}
+
+/** What the plain text files that were delivered say, by their place in storage. A file there is never written over. */
+const wordsAt = new Map<string, string>();
+/** What each of these works says, where its latest delivery is nothing but plain text files. In doubt, or when storage does not answer soon, it is left out: then nobody knows the words. */
+async function wordsOfFiles(tasks: ChangeTask[]): Promise<Map<string, string>> {
+  const done = tasks.filter((t) => t.status === "delivered").map((t) => t.id);
+  if (!done.length) return new Map();
+  const [files, acts] = await Promise.all([
+    inParts(done, 100, async (ids) => q(await db().from("files").select("task_id,path,size,created_at").in("task_id", ids).eq("kind", "deliverable")) as { task_id: string; path: string | null; size: number | null; created_at: string }[]),
+    logOf(["task.deliver"], done),
+  ]);
+  const latest = ofLatest(files, acts);
+  const read = async (path: string): Promise<string | null> => {
+    const known = wordsAt.get(path);
+    if (known !== undefined) return known;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => { timer = setTimeout(() => done(null), 4000); });
+    const got = db().storage.from(BUCKET).download(path).then(async (res) => (res.error || !res.data ? null : textOf(Buffer.from(await res.data.arrayBuffer())))).catch(() => null);
+    const body = await Promise.race([got, late]);
+    clearTimeout(timer);
+    if (body === null) return null;
+    if (wordsAt.size >= 300) wordsAt.clear();
+    wordsAt.set(path, body);
+    return body;
+  };
+  const said = await Promise.all(done.map(async (id): Promise<[string, string][]> => {
+    const sent = latest.filter((f) => f.task_id === id);
+    if (!sent.length || !sent.every((f) => f.path && /\.(?:txt|csv|md)$/i.test(f.path) && f.size !== null && f.size <= 200000)) return [];
+    const bodies = await Promise.all(sent.map((f) => read(f.path as string)));
+    return bodies.every((b) => b?.trim()) ? [[id, bodies.join("\n")]] : [];
+  }));
+  return new Map(said.flat());
 }
 
 /** When something changed for each ticket: what changesOn lists, and what the User corrected on the ticket's own promise. */

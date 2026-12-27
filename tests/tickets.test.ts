@@ -736,6 +736,51 @@ test("R26 re-3 ev2-2 ed2-6: finished work is marked for the User when it holds a
   assert.equal(changedAfterForUser(task({ status: "delivered", delivered_at: at(20), title: "Write the email", description: "", text: "The blue door sets the tone." }), [note({ section: "decisions", statement: door[2], created_at: at(21) })], new Map()).length, 0);
 });
 
+test("R35 re3-1 ed3-1 eu3-F3 ed3-5: finished work is marked by its own words, and not for a loose word", () => {
+  type Said = readonly [section: string, before: string, now: string];
+  const list = ([section, before, now]: Said, text: string, who = changedAfterForUser) => who(task({ status: "delivered", delivered_at: at(20), title: "Write the email", description: "", text }), moves(section, before, now), new Map(), ["Helen and Bob Marsh", "Joyce Park"]).length;
+  const court = ["properties", "The house is at 14 Elm Court.", "The house is at 14 Elm Lane."] as const;
+  const birch = ["properties", "The house is at 27 Birch Avenue.", "The house is at 27 Birch Drive."] as const;
+  const march = ["decisions", "Helen wants to list in March.", "Helen wants to list in May."] as const;
+  const june = ["decisions", "Bob wants to move out in June.", "Bob wants to move out in August."] as const;
+  const weekends = ["decisions", "Showings are allowed on weekends.", "Showings are allowed on weekdays after 5 PM."] as const;
+  const mail = ["decisions", "The email of the lender is ann@first.com.", "The email of the lender is bea@second.com."] as const;
+  const close = ["decisions", "The buyers want to close in 30 days.", "The buyers want to close in 45 days."] as const;
+  const phone = ["people", "Dale Voss is the home inspector. The number is 206 555 0142.", "Dale Voss is the home inspector. The number is 206 555 0177."] as const;
+  const lender = ["people", "Nora Hale at Cascade Bank is the lender.", "Peter Ruiz at Harbor Credit is the lender."] as const;
+  const signing = ["timeline", "The signing is on Tuesday, January 5 at 10 AM at First Title.", "The signing is on Friday, January 8 at 10 AM at Chicago Title."] as const;
+  const closing = ["timeline", "The closing is on Friday, January 29.", "The closing is on Friday, February 12."] as const;
+  const open = ["timeline", "The open house is on Saturday, January 16 at 1 PM.", "The open house is on Saturday, January 16 at 3 PM."] as const;
+  const door = ["decisions", "The front door will be painted blue.", "The front door will be painted green."] as const;
+  for (const [note, text] of [
+    [court, "Come see 14 Elm Court."], [court, "Meet me at the Elm Court house."], [birch, "Come and see 27 Birch Ave."], [["properties", birch[1], "The house is at 72 Birch Avenue."], "Come and see 27 Birch Avenue."],
+    [march, "We will put the house on the market in March."], [march, "We go on the market this spring, in early March."], [march, "March or April works well."], [june, "You move out in June."], [june, "You move out by June 30."], [["decisions", june[2], june[1]], "You move out in August."],
+    [weekends, "We can show it on weekends."], [weekends, "You can come on weekends."], [["decisions", weekends[2], weekends[1]], "Buyers can come on weekdays."],
+    [mail, "Write to ann@first.com."], [mail, "Write to Ann@First.com, please."], [close, "A thirty day close."], [["decisions", close[2], close[1]], "The buyers want to close in forty-five days."],
+    [phone, "Dale Voss does the inspection. The number is 206 555 0142."], [phone, "Call (206) 555-0142."], [lender, "Your lender is Nora Hale at Cascade Bank."], [lender, "Nora Hale will call you."], [lender, "Please write to Cascade Bank."],
+    [signing, "See you Tuesday."], [signing, "We sign next week."], [signing, "The photos are on Monday, January 11. The signing is on Tuesday."], [signing, "The photos are on Monday, January 11 and the signing is on Tuesday."], [signing, "The photos are on January 11. We sign at the title office on the 5th."],
+    [open, "Our open house starts at 1 PM."], [open, "Our open house is on Saturday, January 16 at 1 PM. The photos are on Monday, January 11."], [open, "The photos are on Monday, January 11. The open house starts at 1 PM."],
+    [closing, "We expect to close in late January."], [closing, "Closing: 1/29 at noon."], [closing, "We close in January 2027."], [["timeline", "The signing is on Saturday, January 2.", "The signing is on Friday, January 8."], "We sign right after New Year's Day."],
+    [signing, "December 20, 2026\n\nDear Helen, see you Tuesday."],
+    [door, "The blue door sets the tone."],
+  ] as [Said, string][]) assert.equal(list(note, text), 1, `${note[1]} | ${text}`);
+  for (const [note, text] of [
+    // The same place, person and number, written another way.
+    [["properties", birch[1], "The house is at 27 Birch Ave, Tacoma."], "Come and see 27 Birch Avenue."], [["properties", "The house is at 27 Birch Avenue.", "The house at 27 Birch Avenue is near 40 Oak Road."], "Come and see 27 Birch Avenue."], [court, "Come see 14 Elm Lane."], [court, "Joyce sold 9 Oak Court."],
+    [march, "June Park will call you in May."], [march, "You may march right in."], [["decisions", "Helen wants to list in March.", "Helen wants to list with Joyce."], "The roof was done in March."], [march, "The roof is from March 2012."],
+    [phone, "Dale Voss is happy to help with small repairs."], [phone, "Call me at 206 555 0199."], [["people", phone[1], "Dale Voss will do the home inspection."], "Call Dale at 206 555 0142."], [lender, "Your lender is Peter Ruiz."],
+    [["people", "Dale Voss is the home inspector and likes early mornings.", "Dale Voss charges $400 for the visit."], "The home inspector starts early."],
+    // The day of another thing, and a day that is not written out.
+    [signing, "The appraisal is on Tuesday, January 12 at 9 AM."], [signing, "The appraisal is on Tuesday, Jan. 12 at 10 a.m."], [closing, "The photos are on Friday, January 8."], [signing, "The roofer sends his invoice next month."], [signing, "The painter will paint the front door blue next week."],
+    [open, "Lunch is at 1 PM on Sunday, January 17."], [closing, "The bank is closed on New Year's Day."], [["next_steps", "Gerald will send Nadia the tax forms by Monday, January 4.", "Gerald will send Nadia the tax forms by Thursday, January 14."], "The bank is closed on New Year's Day."], [door, "The offer came out of the blue."], [closing, "I will call you next week about the next steps. Have a good weekend."], [signing, "Bring 5 copies of the deed."], [closing, "It was good to see you. Have a nice weekend."],
+    [weekends, "Thank you, and have a good weekend."],
+  ] as [Said, string][]) assert.equal(list(note, text), 0, `${note[1]} | ${text}`);
+  // The VA is told of a changed person in the same work, and a file nobody can read stays quiet about people.
+  assert.deepEqual([list(phone, "The number is 206 555 0142.", changedAfter), list(phone, "Thank you for your time.", changedAfter)], [1, 0]);
+  const file = (note: Said) => changedAfterForUser(task({ status: "delivered", delivered_at: at(20), title: "Net sheet", description: "", text: null }), moves(note[0], note[1], note[2]), new Map()).length;
+  assert.deepEqual([file(phone), file(signing)], [0, 1]);
+});
+
 test("d66: what the User says is not true is told at once, and its figures go once the VA has removed it", () => {
   const offer = note({ section: "decisions", statement: "Cal offers $455,000 for 9 Elm Street.", verdict: "insufficient", resolved_at: at(21), checked: false });
   const letter = task({ title: "Write the offer letter", description: "State $455,000." });
