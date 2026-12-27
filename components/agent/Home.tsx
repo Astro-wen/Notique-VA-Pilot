@@ -117,7 +117,7 @@ export function Home({
             </Card>
           </Fold>
 
-          {offered.length ? <Offers clients={offered} va={va} onOpen={(id) => onOpen(id)} /> : null}
+          {offered.length ? <Offers clients={offered} va={va} onOpen={(id) => onOpen(id, { show: "offers" })} /> : null}
 
           <ComingUp projects={projects} tz={tz} onOpen={(project, note) => onOpen(project, { show: note })} />
 

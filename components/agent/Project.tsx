@@ -347,7 +347,7 @@ function Requests({
   );
 }
 
-export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, openRequest, show, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** This client is on its way to past clients, or back. Tell it how that went. */ onMove?: (past: boolean) => (went: boolean) => void; /** This client was deleted. */ onDeleted?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer: "notes", or the id of the one she tapped, which stands on top. */ show?: string | null; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
+export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, openRequest, show, onRequestClosed }: { projectId: string; preview?: boolean; onBack?: () => void; /** This client is on its way to past clients, or back. Tell it how that went. */ onMove?: (past: boolean) => (went: boolean) => void; /** This client was deleted. */ onDeleted?: () => void; /** The request named in the address. */ openRequest?: string | null; /** Opens the page at the notes that wait for her answer: "notes", or the id of the one she tapped, which stands on top. "offers": at what the assistant offers, on Requests. */ show?: string | null; /** That request was closed, so the address should drop it. */ onRequestClosed?: () => void }) {
   // There is no such client, or it is not hers. Another try would find the same.
   const [missing, setMissing] = useState(false);
   const { data, error, loading, reload } = useLoad(
@@ -360,7 +360,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
     { refreshMs: 30000 },
   );
   // A request tapped on home opens right away.
-  const [tab, setTab] = useState<Tab>(openRequest ? "tasks" : "status");
+  const [tab, setTab] = useState<Tab>(openRequest || show === "offers" ? "tasks" : "status");
   const [taskId, setTaskId] = useState<string | null>(openRequest ?? null);
   // What the new request says when it opens. Null while none is being written.
   const [newTask, setNewTask] = useState<string | null>(null);
@@ -383,10 +383,10 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
     toast(said);
   };
 
-  const [ideasFirst, setIdeasFirst] = useState(false);
+  const [ideasFirst, setIdeasFirst] = useState(show === "offers");
   const [settled, setSettled] = useState<Settled | null>(null);
   // Where the page opens. After that it is hers to scroll.
-  const toNotes = useRef(!!show);
+  const toNotes = useRef(!!show && show !== "offers");
   useLayoutEffect(() => {
     if (!toNotes.current || !data) return;
     toNotes.current = false;

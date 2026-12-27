@@ -17,7 +17,7 @@ const OFFERS = 3;
 /** The clients the assistant has offers for that wait for a yes. Those on a past one stay on its row. */
 export const offering = (projects: ProjectListItem[]): ProjectListItem[] => currentClients(projects).filter((p) => p.suggested);
 
-/** What the assistant offers, by client, right under the heading that says nothing waits. Each opens the client. */
+/** What the assistant offers, by client, right under the heading that says nothing waits. Each opens the client at the offers. */
 export function Offers({ clients, va, onOpen }: { clients: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; onOpen: (id: string) => void }) {
   const [all, setAll] = useState(false);
   const shown = all || clients.length <= OFFERS + 1 ? clients : clients.slice(0, OFFERS);

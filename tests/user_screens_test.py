@@ -1296,6 +1296,16 @@ def clients(browser, session):
 
     top = page.locator("[data-tour='home-offers']")
     check("ud2j-3: with nothing waiting an offer stands right under the heading, once, and one on a past client does not", " ".join(top.inner_text().split()) == "Lena Duarte VA1 can do 2 things for you" and main().count("can do 2 things") == 1 and page.locator("h1").bounding_box()["y"] < top.bounding_box()["y"] < page.locator("h2").first.bounding_box()["y"], main()[:300])
+    top.locator("button").click()
+    page.wait_for_selector("h2:text-is('VA1 can do this for you')")
+    page.wait_for_timeout(300)
+    at = page.locator("h2:text-is('VA1 can do this for you')").bounding_box()["y"]
+    check("ud3j-2: a tap on the offers opens Requests at them", page.locator("[role=tab][aria-selected=true]").inner_text().startswith("Requests") and 56 <= at < 700 and page.locator("main button:text-is('Send to VA1')").count() == 1, f"{at} {main()[:300]}")
+    page.click("[role=tab]:has-text('Deal status')")
+    page.wait_for_selector("text=Latest conversation")
+    check("ud3j-2: the other tabs are one tap away", page.locator("[role=tab][aria-selected=true]").inner_text() == "Deal status")
+    page.click("button:has-text('All clients')")
+    page.wait_for_selector("[data-tour='project-list']")
     soon = page.locator("section", has=page.locator("h2:text-is('Coming up')"))
     said = " ".join(soon.inner_text().split())
     check("Coming up has five days, the first ones by name", all(w in said for w in ("Today Walt Jensen Something on day 0.", "Tomorrow Walt Jensen", "Thu, Dec 17 Walt Jensen Something on day 2. Not checked yet", "Show all 6")) and "day 5" not in said, said)
