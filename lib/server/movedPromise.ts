@@ -7,7 +7,7 @@ import { carrier, correctedAway, sameThing, withoutPlaces, type AmountPart } fro
 import { saidDays } from "@/lib/client/figures";
 import { ownThings, thingsIn } from "@/lib/client/years";
 import type { ChangedSince } from "@/lib/types";
-import { withoutLeftDay } from "./changes";
+import { hours, withoutLeftDay } from "./changes";
 import { CLOCK, NOT_HERS, WHICH_ONES, dayKind, sentenceStart, timeBehind } from "./daykind";
 import { addresses, dayForm, longDay, samePlace } from "./work";
 
@@ -101,11 +101,40 @@ export const wordsOf = (thing: DayThing): string[] => Array.from(new Set([...(th
 /** The other words for a photo session. A session alone can be another one. */
 export const alsoOf = (thing: DayThing): string[] => (thing.word && one(thing.word) === "photo" && [thing.word, ...thing.all].some((w) => /^(?:photo|picture|shoot)/.test(w)) ? ["photo", "picture", "shoot", "session", "photographer"] : []);
 
-/** Whether a sentence may give a day to another one of its kind than these words speak of: "the septic inspection" beside "the home inspection", or the inspection of another house. */
-export function anotherOne(sentence: string, thing: DayThing | null, words: string): boolean {
+/** What a sentence can say of the one who comes, or of the visit, without telling which visit it is. */
+const NOTHING_OF_IT = new Set("the and for with from will has have who that this her his their our its your are was were been does doing done home house property place condo townhouse listing licensed certified general same new now also there over here still inspect inspects inspecting inspector inspectors inspection inspections appraise appraises appraising appraiser appraisers appraisal appraisals photo photos photograph photographs photographer photographers photography picture pictures shoot session visit appointment company name named uses hired booked set scheduled come comes coming meet meets meeting take takes taking attend attends".split(" "));
+/** The whole home, behind "inspect". Anything else there is a visit of its own. */
+const WHOLE_HOME = /^(?:the|this|that|her|his|their|our|its|your|whole|entire|home|house|property|place|condo|unit|townhouse|townhome|building|everything|it)$/;
+const PART_OF_A_HOME = "(?:roof(?:er|ing)?|furnaces?|boiler|hvac|chimney|septic|sewer|pests?|termites?|radon|mold|asbestos|pool|plumb(?:er|ing)|electric(?:al|ian)|wiring|foundation|structural|gutters?|deck|windows?|fireplace|crawl-?\\s?space|attic|basement|garage|drains?|drainage|pipes?|heat(?:er|ing)|permits?|city|county|drone|video|aerial|twilight)";
+/** The words that say which visit it is: "the septic inspection", "will inspect the chimney", "the roof inspector". until: where its day stands. */
+function whichOne(sentence: string, until = sentence.length): string[] {
+  const front = withoutPlaces(sentence.slice(0, until));
+  const all = (re: RegExp, text = front) => [...text.matchAll(re)].map((m) => m[1].toLowerCase());
+  const objects = all(/\b(?:inspect(?:s|ed|ing)?|apprais(?:es?|ed|ing)|(?:inspection|appraisal)s?\s+(?:of|for))((?:\s+\p{Ll}[\p{L}'\u2019-]*)+)/gu)
+    .flatMap((said) => said.split(/\s(?:on|at|for|with|to|by|in|from|and|is|are|was|will|moves?|moved|as|before|after|because|since|so|then|again|there|now|next|this)(?=\s|$)/)[0].split(/\s+/).filter((w) => w && !WHOLE_HOME.test(w)));
+  return [
+    ...all(/(?<![\p{L}'\u2019-])(\p{Ll}[\p{L}'\u2019-]{2,})\s+(?:inspect(?:ion|or)|apprais(?:al|er)|photo(?:s|grapher|graphy)?(?!\p{L})|shoot|session)/gu).filter((w) => !NOTHING_OF_IT.has(w) && !WHOLE_HOME.test(w)),
+    ...objects,
+    ...all(new RegExp(`\\b(${PART_OF_A_HOME})\\b`, "giu")),
+    ...all(new RegExp(`^[^.]*?\\b(?:for|of|only)\\s+(?:(?:the|her|his|their)\\s+)?(${PART_OF_A_HOME})\\b`, "giu"), sentence.slice(until)),
+  ].map((w) => w.replace(/s$/, ""));
+}
+
+/**
+ * Whether a sentence may give a day to another one of its kind than the change speaks of: "the septic inspection" beside "the
+ * home inspection", "will inspect the roof", the inspection of another house, or one at another hour of that day. In doubt it does.
+ * before and now: the older words of the change, and the newer.
+ */
+export function anotherOne(sentence: string, thing: DayThing | null, day: { start: number } | undefined, before: string, now: string): boolean {
+  const words = `${before} ${now}`;
   const kind = thing?.word && new RegExp(`(\\p{Ll}{4,})\\s+${thing.word}(?!\\p{L})`, "u").exec(sentence)?.[1];
   const [here, there] = [addresses(sentence), addresses(words)];
-  return (!!kind && ownThings(kind).some((w) => !ownThings(words).includes(w))) || (here.length > 0 && there.length > 0 && !here.some((x) => there.some((y) => samePlace(x, y))));
+  const lacks = (which: string[], text: string) => which.some((w) => !text.toLowerCase().includes(w));
+  const [mine, theirs] = [hours(sentence), hours(before)].map((all) => all.map((h) => h.replace(/[ap]m$/, "")));
+  return (!!kind && ownThings(kind).some((w) => !ownThings(words).includes(w)))
+    || (here.length > 0 && there.length > 0 && !here.some((x) => there.some((y) => samePlace(x, y))))
+    || lacks(whichOne(sentence, day?.start), words) || lacks([before, now].flatMap((x) => whichOne(x)), sentence)
+    || (mine.length > 0 && theirs.length > 0 && !mine.some((h) => theirs.includes(h)));
 }
 
 /** What a day is called by when it says nothing of its own: "the inspection visit" can be the inspection. */
@@ -162,7 +191,9 @@ export function personParts(statement: string, read: string, changes: ChangedSin
       if (!d || second || !come || typeof was !== "string") continue;
       const front = statement.slice(sentenceStart(statement.slice(0, d.start)), d.start);
       const [mine, theirs] = [thingOf(statement, was, read), leftBy(c, was, now)];
-      if (!mine?.word || !theirs?.word || otherThing(theirs, mine) || anotherOne(statement, mine, `${c.before} ${newer}`)) continue;
+      if (!mine?.word || !theirs?.word || otherThing(theirs, mine) || anotherOne(statement, mine, d, c.before!, newer)) continue;
+      // Any word that nobody knows here may say that it is another visit.
+      if (!(withoutPlaces(statement.slice(0, d.start)).match(/(?<![\p{L}'\u2019-])\p{Ll}[\p{L}'\u2019-]{2,}/gu) ?? []).every((w) => NOTHING_OF_IT.has(w) || `${c.before} ${newer}`.includes(w))) continue;
       if (DEADLINE.test(front) || AHEAD_OF.test(front) || /\band\b/i.test(front) || OF_THE_DAY.test(front)) continue;
       return [{ text: statement.slice(0, d.start) }, { text: statement.slice(d.start, d.end), now: newer.slice(come.start, come.end) }, { text: statement.slice(d.end) }].filter((p) => p.text);
     }

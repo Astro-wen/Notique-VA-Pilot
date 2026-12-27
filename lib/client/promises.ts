@@ -10,8 +10,12 @@ import { toLocalInput } from "./format";
 export function promiseParts(promise: Pick<Fact, "statement" | "event_occurred_at">, changes: ChangedSince[], tz?: string | null): AmountPart[] | null {
   const counts = changes.filter((c) => c.checked || c.by_user).map(({ statement, before, at, by_user, promised_at }) => ({ statement, before, at, by_user, checked: true, promised_at }));
   const parts = amountParts(promise.statement, counts, [], promise.event_occurred_at ? toLocalInput(promise.event_occurred_at, tz).slice(0, 10) : undefined);
-  return parts.some((p) => p.now) ? parts : null;
+  // "Will call Dale about the home inspection on Tuesday, January 5": the call can be on that day, and it did not move.
+  let front = "";
+  const sure = parts.map((p) => { const own = p.now !== undefined && CALLS_ABOUT.test(front); front += p.text; return own ? { text: p.text } : p; });
+  return sure.some((p) => p.now) ? sure : null;
 }
+const CALLS_ABOUT = /\bwill\s+(?:also\s+|then\s+)?(?:call|phone|ring|text|e-?mail|message|write|ask|tell|remind|talk|speak|check|update)\b[^.]*\babout\b[^.,;]*\bon\s+$/i;
 
 /** The same with the day the promise itself had before marked as well. Its new day stands under it. */
 export function withOldDay(statement: string, parts: AmountPart[] | null | undefined, old: { start: number; end: number } | null): AmountPart[] {

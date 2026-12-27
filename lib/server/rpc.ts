@@ -3055,7 +3055,7 @@ async function awayOn(task: Task, promise: Awaited<ReturnType<typeof promiseOf>>
       const x = thingOf(said, day, n.created_at.slice(0, 10));
       const other = x?.word && !x.loose ? (otherThing(thing, x) ? [...wordsOf(x), ...(/\bwill\s+call\b/i.test(said) ? ["call"] : [])] : null) : (x?.loose || n.section === "next_steps") && saysNothingOf(thing, said) ? thingsIn(said) : null;
       // Who somebody is stays as it was said when the day moves. Only one that certainly speaks of another thing keeps the day.
-      return other || n.section !== "people" || anotherOne(said, x, [c.by?.before, c.by?.statement, c.said].join(" ")) ? [other] : [];
+      return other || n.section !== "people" || anotherOne(said, x, saidDays(said, n.created_at.slice(0, 10))?.find((d) => d.day === day), c.by?.before ?? "", [c.by?.statement, c.said].join(" ")) ? [other] : [];
     });
     if (theirs.length === 0) return {};
     return theirs.every((x) => x) ? { of: wordsOf(thing), but: theirs.flatMap((x) => x!), also: alsoOf(thing) } : null;

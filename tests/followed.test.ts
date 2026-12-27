@@ -5361,6 +5361,39 @@ stillDay("eo-o5: two things that left one day for different ones are each marked
   assert.deepEqual(marks.sort(), [[dale.statement, "Friday, January 8 at 9 AM"], [movers.statement, "Friday, January 8 at 9 AM"], [set.statement, "Monday, January 11 at 11 AM"]].sort());
 });
 
+/** The sentences on Deal status with a struck part, each older day with the one behind it. */
+const struckNotes = async () => ((await va("getProject", { project_id: PROJECT })).facts as Row[]).filter((f) => f.statement_parts).map((f) => f.statement_parts.map((p: Row) => (p.now === undefined ? p.text : `~${p.text}~${p.now}`)).join(""));
+const visitor = (statement: string): Row => ({ section: "people", tag: "Vendor", statement });
+stillDay("re-1 ed2-1: only the visit that moved gets the new day, and a day somebody still comes on stays on every page", async () => {
+  const check: Row = { ...CHECKUP, statement: "The home inspection at 62 Quarry Lane is on Tuesday, January 5 at 9 AM." };
+  const now = "The home inspection at 62 Quarry Lane is on Friday, January 8 at 2 PM.";
+  const same = ["Dale Voss: home inspector, coming to 62 Quarry Lane on Tuesday, January 5 at 9 AM.", "Walt Dyer is the home inspector Marian uses, doing the inspection of 62 Quarry Lane on Tuesday, January 5 at 9 AM.", "Dale Voss will inspect the house on Tuesday, January 5."].map(visitor);
+  const others = [
+    "Ann Wu: the roof inspector, coming to 62 Quarry Lane on Tuesday, January 5 at 1 PM.",
+    "Ann Wu: the roof inspector, coming to 62 Quarry Lane on Tuesday, January 5.",
+    "Rex Tate will inspect the furnace on Tuesday, January 5.",
+    "Ed Moss: the pest inspector, coming to 62 Quarry Lane on Tuesday, January 5 at 4 PM.",
+    "Luis Ortega is the roofer. Luis will inspect 62 Quarry Lane on Tuesday, January 5.",
+    "Luis Ortega will inspect 62 Quarry Lane on Tuesday, January 5, for the roof.",
+    "Luis Ortega will inspect the house on Tuesday, January 5 at 1 PM.",
+    "Tom Reed will inspect the new house on Tuesday, January 5.",
+  ].map(visitor);
+  const calls: Row = { section: "next_steps", tag: "User", statement: "Diane will call Dale about the home inspection on Tuesday, January 5." };
+  await movedIn([check, ...same, ...others, calls], [[check, now]]);
+  const day = (s: string) => s.replace(/Tuesday, January 5(?: at 9 AM)?/, (was) => `~${was}~Friday, January 8 at 2 PM`);
+  assert.deepEqual((await struckNotes()).sort(), same.map((n) => day(n.statement)).sort());
+  const { token } = await va("createShareLink", { project_id: PROJECT });
+  const shared = ((await va("shareView", { token })) as Row).facts.map((f: Row) => f.statement);
+  for (const n of [...others, calls]) assert.ok(shared.includes(n.statement), n.statement);
+  // A draft that is right about the roofer gets no line.
+  const told = await movedIn([check, visitor("Luis Ortega will inspect the roof on Tuesday, January 5 at 1 PM.")], [[check, now]]);
+  assert.deepEqual(await told("Luis will inspect the roof on Tuesday, January 5 at 1 PM."), []);
+  // The other way round: the roof inspection moves, and the home inspector still comes.
+  const roof: Row = { ...CHECKUP, statement: "The roof inspection is on Tuesday, January 5." };
+  await movedIn([roof, visitor("Ann Wu will inspect the roof on Tuesday, January 5."), visitor("Dale Voss will inspect the house on Tuesday, January 5.")], [[roof, "The roof inspection is on Friday, January 8."]]);
+  assert.deepEqual(await struckNotes(), ["Ann Wu will inspect the roof on ~Tuesday, January 5~Friday, January 8."]);
+});
+
 stillDay("also-p6: what comes up leaves out a note about a person whose day moved, and a promise names the new day of another thing", async () => {
   const check: Row = { ...CHECKUP, statement: "The home inspection is on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };
   const RULE: Row = { section: "people", tag: "Vendor", statement: "Dale Voss will do the home inspection on Tuesday, December 29 at 10 AM.", follow_up_date: "2026-12-29" };

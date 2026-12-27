@@ -391,7 +391,7 @@ function saysSame(n: ChangeNote, before: string): boolean {
 const CLOCK = /\b(\d{1,2})(?::(\d{2}))?\s?([ap])\.?m\b|\b(noon|midnight)\b|\bat\s+(\d{1,2})(?::(\d{2}))?\b(?!\s+(?:[NSEW]\.?\s+)?[A-Z\d])/gi;
 const WEEKDAYS = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/gi;
 /** The hours a sentence gives: "10am", "10" when it says no more, "noon". */
-const hours = (text: string) => [...text.matchAll(CLOCK)].map((m) => (m[4] ? m[4].toLowerCase() : `${m[1] ?? m[5]}${(m[2] ?? m[6] ?? "00") === "00" ? "" : `:${m[2] ?? m[6]}`}${m[3] ? `${m[3].toLowerCase()}m` : ""}`));
+export const hours = (text: string) => [...text.matchAll(CLOCK)].map((m) => (m[4] ? m[4].toLowerCase() : `${m[1] ?? m[5]}${(m[2] ?? m[6] ?? "00") === "00" ? "" : `:${m[2] ?? m[6]}`}${m[3] ? `${m[3].toLowerCase()}m` : ""}`));
 const weekdaysIn = (text: string) => (text.match(WEEKDAYS) ?? []).map((d) => d.toLowerCase());
 const readOn = (n: ChangeNote) => n.created_at.slice(0, 10);
 
