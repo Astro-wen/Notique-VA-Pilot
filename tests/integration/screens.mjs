@@ -265,7 +265,7 @@ async function main() {
     await step(7, "The user's project shows the contacts and the email under Conversations", async (check) => {
       await mine.getByRole("button", { name: /^Dana Whitfield/ }).first().click();
       await mine.getByRole("heading", { name: "Dana Whitfield", level: 1 }).waitFor({ timeout: 30000 });
-      await mine.getByRole("button", { name: "Edit contacts" }).waitFor();
+      await mine.getByRole("button", { name: "Edit client" }).waitFor();
       const head = (await mine.getByRole("heading", { name: "Dana Whitfield", level: 1 }).locator("xpath=../..").innerText()).replace(/\u00a0/g, " ");
       check("the contacts line holds the number and the address", () => {
         assert.ok(head.includes("310 555 0123"), head);
@@ -286,8 +286,8 @@ async function main() {
     });
 
     await step(8, "The user edits contacts on a phone", async (check) => {
-      await mine.getByRole("button", { name: "Edit contacts" }).click();
-      const dialog = mine.getByRole("dialog", { name: "Client contacts" });
+      await mine.getByRole("button", { name: "Edit client" }).click();
+      const dialog = mine.getByRole("dialog", { name: "Edit client" });
       await dialog.waitFor();
       await dialog.getByRole("button", { name: "Remove 310 555 0123" }).waitFor();
       await dialog.getByRole("button", { name: `Remove ${DANA}` }).waitFor();
