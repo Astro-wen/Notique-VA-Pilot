@@ -140,6 +140,50 @@ test("a VA who leaves hands the Users on with their days, and an earlier day of 
   assert.deepEqual([row(TESS)?.closed_at, links()], [null, []]);
 });
 
+test("R44: another assistant chosen for a User takes the place of the one before, and the User is told once", async () => {
+  const NORA = person("va", "Nora Bell");
+  tables.profiles.push({ ...NORA } as unknown as Row);
+  const set = (u: Profile, va: Profile | null, was: Profile | null) => call(LENA, "adminSetAssistant", { agent_id: u.id, va_id: va?.id ?? null, was: was?.id ?? null });
+  const of = (u: Profile) => tables.assignments.filter((l) => l.agent_id === u.id).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).map((l) => l.va_id);
+  const acts = (action: string) => tables.audit_log.filter((r) => r.action === action).length;
+  const started = new Date(Date.now() - 60000).toISOString();
+  tables.tasks = [RUTH, DORA].map((u) => ({ id: randomUUID(), agent_id: u.id, logged_ms: 0, timer_started_at: started }));
+  assert.deepEqual(await set(RUTH, TOBY, TESS), { served_by: [TOBY.id] });
+  assert.deepEqual([of(RUTH), acts("assistant.changed"), acts("assignment.add"), acts("assignment.remove")], [[TOBY.id], 1, 1, 1]);
+  // The timer of the one before stops, as under Who serves whom. The other User's runs on.
+  assert.deepEqual(tables.tasks.map((t) => t.timer_started_at), [null, started]);
+  // Pressed again after a lost answer.
+  assert.deepEqual(await set(RUTH, TOBY, TESS), { served_by: [TOBY.id] });
+  assert.deepEqual([acts("assistant.changed"), acts("assignment.add"), acts("assignment.remove")], [1, 1, 1]);
+  // A page from before that change: nothing is overwritten.
+  await assert.rejects(set(RUTH, NORA, TESS), { status: 409, message: "This just changed. Reload the page." });
+  await assert.rejects(set(RUTH, null, TESS), { status: 409 });
+  assert.deepEqual(of(RUTH), [TOBY.id]);
+  // Dora has two. The one that is chosen is the assistant, and the other stays beside it.
+  assert.deepEqual(await set(DORA, NORA, TOBY), { served_by: [NORA.id, TESS.id] });
+  // One who served beside it takes the place, also when a first press broke off before the old one was taken off.
+  tables.assignments.push({ va_id: TOBY.id, agent_id: DORA.id, created_at: "2026-12-01T00:00:00Z" });
+  meanwhile = { table: "assignments", run: () => { throw new Error("cut off"); } };
+  await assert.rejects(set(DORA, TOBY, NORA));
+  assert.equal(of(DORA).length, 3);
+  assert.deepEqual(await set(DORA, TOBY, NORA), { served_by: [TOBY.id, TESS.id] });
+  await assert.rejects(set(DORA, null, TOBY), { status: 409 });
+});
+
+test("R44: no assistant, the first one, and who cannot be one", async () => {
+  const set = (va: unknown, was: unknown, who = LENA, u: Profile = RUTH) => call(who, "adminSetAssistant", { agent_id: u.id, va_id: va, was });
+  assert.deepEqual([await set(null, TESS.id), await set(null, TESS.id)], [{ served_by: [] }, { served_by: [] }]);
+  assert.deepEqual(await set(TESS.id, null), { served_by: [TESS.id] });
+  assert.equal(tables.audit_log.filter((r) => r.action === "assistant.changed").length, 0);
+  for (const id of [DORA.id, ADA.id, randomUUID()]) await assert.rejects(set(id, TESS.id), { message: "That was not saved. Try again." });
+  await assert.rejects(set(TESS.id, null, LENA, TOBY));
+  await assert.rejects(set(undefined, TESS.id));
+  await assert.rejects(set(TOBY.id, TESS.id, TESS), { status: 403 });
+  Object.assign(row(TOBY) as Row, { closed_at: "2026-12-26T00:00:00Z" });
+  await assert.rejects(set(TOBY.id, TESS.id), { message: "That was not saved. Try again." });
+  assert.deepEqual(tables.assignments.filter((l) => l.agent_id === RUTH.id).map((l) => l.va_id), [TESS.id]);
+});
+
 test("only the timers that can be this VA's are stopped", async () => {
   const started = new Date(Date.now() - 60000).toISOString();
   tables.tasks = [RUTH, DORA].map((u) => ({ id: randomUUID(), agent_id: u.id, logged_ms: 1000, timer_started_at: started }));

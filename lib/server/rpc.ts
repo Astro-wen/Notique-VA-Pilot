@@ -394,6 +394,15 @@ async function tellAssistant(agentId: string, before: string | null): Promise<vo
   }
 }
 
+/** Before this VA serves this User no more: nobody could reach the timer afterwards, so it stops first. */
+async function stopTimers(p: Profile, va_id: string, agent_id: string): Promise<void> {
+  for (const t of (await runningOf(va_id, agent_id, unread)) as Task[]) {
+    const patch = pauseTimerPatch(t);
+    const stopped = wrote(await db().from("tasks").update(patch).eq("id", t.id).eq("timer_started_at", t.timer_started_at as string).select("id")) as { id: string }[];
+    if (stopped.length) await logTime(p, t, patch.logged_ms);
+  }
+}
+
 /** The first name of the assistant who serves this user, or the given words when there is none. */
 async function assistantOf(row: { agent_id?: string; project_id: string }, otherwise: string): Promise<string> {
   const agentId = row.agent_id ?? (q(await db().from("projects").select("agent_id").eq("id", row.project_id).maybeSingle()) as { agent_id: string } | null)?.agent_id;
@@ -4299,17 +4308,45 @@ export const handlers: Record<string, Handler> = {
     if (args.on) {
       wrote(await db().from("assignments").upsert({ va_id, agent_id }).select("va_id"));
     } else {
-      // Nobody could reach the timer afterwards, so it stops first.
-      for (const t of (await runningOf(va_id, agent_id, unread)) as Task[]) {
-        const patch = pauseTimerPatch(t);
-        const stopped = wrote(await db().from("tasks").update(patch).eq("id", t.id).eq("timer_started_at", t.timer_started_at as string).select("id")) as { id: string }[];
-        if (stopped.length) await logTime(p, t, patch.logged_ms);
-      }
+      await stopTimers(p, va_id, agent_id);
       wrote(await db().from("assignments").delete().eq("va_id", va_id).eq("agent_id", agent_id).select("va_id"));
     }
     await audit(p, args.on ? "assignment.add" : "assignment.remove", "profile", va_id, { agent_id });
     await tellAssistant(agent_id, before);
     return { ok: true };
+  },
+
+  /**
+   * Gives a User another assistant in place of the one the screen showed (was), or takes the only one away. The new one
+   * is put a moment before the old one, so of several VAs the chosen one is the assistant. Answers who serves the User now.
+   */
+  async adminSetAssistant(ctx, args): Promise<{ served_by: string[] }> {
+    const p = admin(ctx);
+    const agent_id = uid(args.agent_id, "User");
+    const [va_id, was] = [args.va_id, args.was].map((id) => (id === null ? null : uid(id, "VA")));
+    const people = q(await openOnly(db().from("profiles").select("id,role").in("id", va_id ? [agent_id, va_id] : [agent_id]))) as { id: string; role: string }[];
+    if (people.find((x) => x.id === agent_id)?.role !== "agent" || (va_id && people.find((x) => x.id === va_id)?.role !== "va")) throw new RpcError(NOT_SAVED);
+    const read = async () => q(await db().from("assignments").select("va_id,created_at").eq("agent_id", agent_id)) as Assignment[];
+    const links = await read();
+    const now = vasInOrder(links)[0] ?? null;
+    const old = links.find((l) => l.va_id === was);
+    // Pressed again after a lost answer: it is done.
+    if (now === va_id && (!old || was === va_id)) return { served_by: vasInOrder(links) };
+    // Somebody else changed it since the page was loaded. Half of it may be done by a first press.
+    if ((now !== was && now !== va_id) || (!va_id && links.length > 1)) throw new RpcError(JUST_CHANGED, 409);
+    // While the new one does not serve the User yet, a timer that runs can be told to be the old one's.
+    if (was && old) await stopTimers(p, was, agent_id);
+    if (va_id) {
+      // The new one is there before the old one goes, so the User is never without.
+      wrote(await db().from("assignments").upsert({ va_id, agent_id, ...(old?.created_at ? { created_at: new Date(Date.parse(old.created_at) - 1).toISOString() } : {}) }).select("va_id"));
+      if (!links.some((l) => l.va_id === va_id)) await audit(p, "assignment.add", "profile", va_id, { agent_id });
+    }
+    if (was && old) {
+      wrote(await db().from("assignments").delete().eq("va_id", was).eq("agent_id", agent_id).select("va_id"));
+      await audit(p, "assignment.remove", "profile", was, { agent_id });
+    }
+    await tellAssistant(agent_id, was);
+    return { served_by: vasInOrder(await read()) };
   },
 
   /* ---------- projects ---------- */

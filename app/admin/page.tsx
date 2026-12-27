@@ -303,7 +303,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
 /* ---------- Edit ---------- */
 
 /** `reach` is null where no notice can go out. The dialog then leaves out the notices, and what was chosen for them stays as it is. */
-function EditDialog({ open, onClose, user, self, serves, reach, onSaved, onCloseAccount }: { open: boolean; onClose: () => void; user: AdminUser; self: boolean; /** This VA has Users. The window that closes the account asks who takes over. */ serves: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onCloseAccount: () => void }) {
+function EditDialog({ open, onClose, user, people, self, serves, reach, onSaved, onCloseAccount }: { open: boolean; onClose: () => void; user: AdminUser; people: AdminUser[]; self: boolean; /** This VA has Users. The window that closes the account asks who takes over. */ serves: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onCloseAccount: () => void }) {
   const formId = useId();
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
@@ -315,6 +315,9 @@ function EditDialog({ open, onClose, user, self, serves, reach, onSaved, onClose
   const [notify, setNotify] = useState<ReachChannel>(user.contact?.notify ?? "off");
   const [brief, setBrief] = useState<ReachChannel>(user.contact?.brief ?? "off");
   const [writeTo, setWriteTo] = useState(user.write_to ?? "");
+  // The first one is the assistant the User knows by name. The others stay as they are.
+  const [servedNow = null, ...also] = user.served_by ?? [];
+  const [assistant, setAssistant] = useState(servedNow);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -325,6 +328,8 @@ function EditDialog({ open, onClose, user, self, serves, reach, onSaved, onClose
   const userFields = role === "agent";
   const isVa = user.role === "va" && !newRole;
   const reachable = isUser && !newRole;
+  const beside = also.filter((id) => id !== assistant).flatMap((id) => people.find((u) => u.id === id)?.name ?? []);
+  const assistants = reachable ? people.filter((u) => u.role === "va" || u.id === servedNow) : [];
   const notices = reach && reachable;
   const texts = uses(notify, "sms") || uses(brief, "sms");
   const missing = {
@@ -380,6 +385,14 @@ function EditDialog({ open, onClose, user, self, serves, reach, onSaved, onClose
           throw err;
         }
       }
+      if (assistants.length && assistant !== servedNow) {
+        try {
+          now.served_by = (await rpc<{ served_by: string[] }>("adminSetAssistant", { agent_id: user.id, va_id: assistant, was: servedNow })).served_by;
+        } catch (err) {
+          if (Object.keys(profile).length || Object.keys(ways).length) onSaved(now);
+          throw err;
+        }
+      }
       onSaved(now);
       onClose();
     } catch (err) {
@@ -432,6 +445,19 @@ function EditDialog({ open, onClose, user, self, serves, reach, onSaved, onClose
               <ZoneSelect value={timezone} onChange={setTimezone} />
             </Field>
           </div>
+        ) : null}
+        {assistants.length ? (
+          <Field label="Assistant" hint={beside.length ? `Also ${names(beside)}` : undefined}>
+            <Select value={assistant ?? "none"} onChange={(e) => setAssistant(e.target.value === "none" ? null : e.target.value)}>
+              {assistants.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+              {/* One of several goes under Who serves whom, where the others are in sight. */}
+              {also.length ? null : <option value="none">No assistant yet</option>}
+            </Select>
+          </Field>
         ) : null}
         {notices ? (
           <div className="space-y-4 border-t border-line pt-4">
@@ -892,6 +918,7 @@ function AdminPage() {
           open={edit.open}
           onClose={edit.close}
           user={edit.value}
+          people={users}
           self={edit.value.id === myId}
           serves={servedBy(edit.value).length > 0}
           reach={channels}
@@ -900,8 +927,12 @@ function AdminPage() {
             if (edit.value) close.show(edit.value);
           }}
           onSaved={(u) => {
-            // A role change empties the matches on both sides, as the server does.
-            setData((list) => (list ?? []).map((x) => (x.id === u.id ? u : u.role !== edit.value?.role ? { ...x, assigned_agent_ids: x.assigned_agent_ids.filter((id) => id !== u.id) } : x)));
+            // A role change empties the matches on both sides, as the server does. Another assistant shows under Who serves whom too.
+            const matched = (x: AdminUser) => {
+              const others = x.assigned_agent_ids.filter((id) => id !== u.id);
+              return { ...x, assigned_agent_ids: u.role === "agent" && u.role === edit.value?.role && u.served_by?.includes(x.id) ? [...others, u.id] : others };
+            };
+            setData((list) => (list ?? []).map((x) => (x.id === u.id ? u : u.role === "agent" || u.role !== edit.value?.role ? matched(x) : x)));
             setSaved((s) => ({ id: u.id, n: (s?.n ?? 0) + 1 }));
             // The account menu shows the own name and address.
             if (u.id === myId) void refresh();
