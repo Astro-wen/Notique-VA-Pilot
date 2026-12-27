@@ -940,7 +940,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   // Sent once more, the button keeps its words and with them its width, or a second tap on its edge would meet Cancel.
   const sendLabel = problem?.where === "send" || (phase === "sending" && retry) ? "Try again" : assistant ? `Send to ${assistant}` : "Send";
-  /** The form has only just come back, under a finger that still taps Cancel. Its first button stands there now, and drops the file. */
+  /** The form has only just come back, under a finger that still taps Cancel. Back stands there now, and drops the file, or after "Try again" the wider Send, which sends it once more. */
   const justBack = () => performance.now() - backAt.current < 800;
 
   const footer =
@@ -986,7 +986,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             Cancel
           </Button>
         )}
-        <Button variant="primary" onClick={submit} busy={busy}>
+        <Button variant="primary" onClick={() => !justBack() && submit()} busy={busy}>
           {user ? sendLabel : kind === "files" ? "Add to client" : "Add conversation"}
         </Button>
       </>
