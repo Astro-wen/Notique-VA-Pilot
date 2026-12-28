@@ -283,7 +283,7 @@ export function Console() {
   /** Who is served, to read and to change. It stands over that User's sections in the sidebar, and in the header where there is no sidebar: on a phone and beside a conversation. */
   const served = (sidebar: boolean) =>
     agents.length > 0 && agent ? (
-      <div data-tour="agent-select" className={cx("min-w-0 items-center text-[13px] text-ink-3", sidebar ? "mb-1 mt-4 flex flex-wrap gap-x-2 px-2.5" : "flex gap-2", !sidebar && !focus && "md:hidden")}>
+      <div data-tour="agent-select" className={cx("min-w-0 items-center text-[13px] text-ink-3", sidebar ? "mb-1 mt-4 flex flex-wrap gap-x-2 gap-y-1 px-2.5" : "flex gap-2", !sidebar && !focus && "md:hidden")}>
         {agents.length === 1 ? (
           <span className={cx("text-sm font-medium text-ink", sidebar && "w-full truncate")} title={sidebar ? agent.name : undefined}>
             <span className="sr-only">User </span>
@@ -341,7 +341,7 @@ export function Console() {
             );
           })}
           {me?.profile.role === "admin" ? (
-            <Link href="/admin" className="flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
+            <Link href="/admin" className="mt-4 flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
               <Users className="h-4 w-4" /> People
             </Link>
           ) : null}
