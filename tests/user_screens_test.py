@@ -2751,6 +2751,67 @@ def whose_sections(browser, session):
     page.wait_for_timeout(500)
     check("R69: and the other pages do, in the header", shown(page).count() == 1 and page.locator("header [data-tour=agent-select]:visible").count() == 1)
     ctx.close()
+
+    # R76: a line answers while it is pressed, and only then.
+    PLAIN, HOVER, PRESSED, MARKED = "rgba(0, 0, 0, 0)", "rgb(243, 244, 246)", "rgb(229, 231, 235)", "rgb(237, 241, 254)"
+    ground = lambda line: line.evaluate("e => getComputedStyle(e).backgroundColor")
+    ME["profile"]["role"] = "admin"
+    ctx, page = opened("/va", viewport={"width": 1440, "height": 900})
+    for line in (side(page).get_by_role("button", name="Tickets"), side(page).get_by_role("link", name="People")):
+        name = line.inner_text().split()[0]
+        size = line.bounding_box()
+        line.hover()
+        seen = [ground(line)]
+        page.mouse.down()
+        seen.append(ground(line))
+        same = line.bounding_box() == size
+        page.mouse.move(900, 600)
+        page.mouse.up()
+        page.wait_for_timeout(200)
+        seen.append(ground(line))
+        check(f"R76: {name} turns darker than its hover grey at once while it is pressed", seen == [HOVER, PRESSED, PLAIN] and same, f"{seen} {same}")
+    marked = side(page).get_by_role("button", name="Today")
+    marked.hover()
+    page.mouse.down()
+    check("R76: the marked line stays as it is", ground(marked) == MARKED, ground(marked))
+    page.mouse.up()
+    ctx.close()
+    ME["profile"]["role"] = role
+
+    ctx, page = opened("/va", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    strip = page.locator("nav[aria-label=Sections]:visible")
+    finger = ctx.new_cdp_session(page)
+    touch = lambda kind, *at: finger.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y} for x, y in at]})
+    grey = lambda: strip.locator("button").evaluate_all(f"all => all.filter((e) => getComputedStyle(e).backgroundColor === '{PRESSED}').map((e) => e.innerText.trim())")
+    coloured = lambda: strip.locator("button").evaluate_all(f"all => all.filter((e) => getComputedStyle(e).backgroundColor !== '{PLAIN}').length")
+
+    def middle(name):
+        box = strip.get_by_role("button", name=name).bounding_box()
+        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def pressed(name):
+        touch("touchStart", middle(name))
+        page.wait_for_timeout(200)
+        under = grey()
+        touch("touchEnd")
+        page.wait_for_timeout(500)
+        return under, coloured()
+
+    seen = pressed("Tickets")
+    check("R76: on a phone the section under the finger turns grey, and no longer when the page has changed", seen == (["Tickets"], 0) and "view=tasks" in page.url, f"{seen} {page.url}")
+    x, y = middle("Check-in")
+    touch("touchStart", (x, y))
+    for step in range(1, 13):
+        touch("touchMove", (x - 18 * step, y))
+        page.wait_for_timeout(16)
+    touch("touchEnd")
+    page.wait_for_timeout(500)
+    check("R76: nothing stays grey after the strip was moved sideways", strip.evaluate("e => e.scrollLeft") > 100 and coloured() == 0 and "view=tasks" in page.url, f"{strip.evaluate('e => e.scrollLeft')} {grey()} {page.url}")
+    seen = pressed("Clients")
+    check("R76: and a section answers there as before", seen == (["Clients"], 0) and "view=projects" in page.url, f"{seen} {page.url}")
+    seen = pressed("Clients")
+    check("R76: the marked section stays as it is under the finger", seen == ([], 0), str(seen))
+    ctx.close()
     check("No script errors in the sidebar of the VA", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)

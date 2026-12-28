@@ -48,6 +48,17 @@ const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[];
   { key: "qc", label: "Quality review", icon: <BarChart3 className="h-4 w-4" />, apart: true },
 ];
 
+/** A section line answers the press. Chrome calls a line active only once the finger has left it, so a finger is followed by hand until it lifts or scrolls. */
+const PRESSED = "active:bg-line data-pressed:bg-line";
+const lifted = (e: React.PointerEvent<HTMLElement>) => void delete e.currentTarget.dataset.pressed;
+const finger = {
+  onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType !== "mouse") e.currentTarget.dataset.pressed = "";
+  },
+  onPointerUp: lifted,
+  onPointerCancel: lifted,
+};
+
 const STORE_KEY = "notique.va.agent";
 /** Pages that can hold something typed for one User. They stay open when that User is taken away. */
 const HOLDS: VaView[] = ["project", "event", "checkin", "preview"];
@@ -331,7 +342,7 @@ export function Console() {
             const count = n.key === "today" ? waiting : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
             return (
               <Fragment key={n.key}>
-                <button onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-accent" : "text-ink-2 hover:bg-page")}>
+                <button {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-accent" : cx("text-ink-2 hover:bg-page", PRESSED))}>
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
                   {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
@@ -341,7 +352,7 @@ export function Console() {
             );
           })}
           {me?.profile.role === "admin" ? (
-            <Link href="/admin" className="mt-4 flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
+            <Link href="/admin" {...finger} className={cx("mt-4 flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page", PRESSED)}>
               <Users className="h-4 w-4" /> People
             </Link>
           ) : null}
@@ -402,7 +413,7 @@ export function Console() {
           {sections.map((n) => {
             const active = from ? n.key === from : n.key === view || n.also?.includes(view);
             return (
-              <button key={n.key} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : "text-ink-3")}>
+              <button key={n.key} {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : cx("text-ink-3", PRESSED))}>
                 {n.icon}
                 {n.label}
               </button>
