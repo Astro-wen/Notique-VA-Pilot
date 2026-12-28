@@ -695,14 +695,14 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   };
 
   const unread =
-    !preview && data.failedUploads?.length ? (
+    data.failedUploads?.length ? (
       <div className="space-y-1.5 text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
         {data.failedUploads.map((f) => (
           <div key={f.id} id={`note-${f.id}`} className="rounded-lg">
             <p>
               We could not read &quot;{f.title}&quot;.{f.unreadable ? (f.by_user ? null : " Add another copy.") : ` ${vaName ?? "We"} will try again.`}
             </p>
-            {f.unreadable && f.by_user ? (
+            {f.unreadable && f.by_user && !preview ? (
               <div className="mt-1.5 flex gap-2">
                 <Button size="sm" onClick={() => setAdd(true)}>
                   Add again

@@ -2506,6 +2506,8 @@ def staff_look(browser, session):
             data = {"waiting": 0}
         if fn == "getTask":
             data = dict(data, messages=said, va_read={"name": "VA1", "at": "2026-07-30T15:00:00Z"})
+        if fn == "getProject":
+            data = dict(data, failedUploads=[{"id": "u4", "title": "Walk through"}, {"id": "u5", "title": "Offer letter.docx", "unreadable": True}, {"id": "u6", "title": "broken.docx", "unreadable": True, "by_user": True}])
         route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
 
     def opened(**more):
@@ -2527,6 +2529,13 @@ def staff_look(browser, session):
     page.goto(f"{BASE}/agent?project={PID}&request={asked['id']}")
     page.wait_for_selector("[role=dialog] >> text=VA1 opened this")
     read = words(page.locator("[role=dialog]"))
+    # The sentences about what could not be read, and which of them the press on home marked.
+    unread = lambda on: " ".join(words(on.locator(f"#note-{i}")) for i in ("u4", "u5", "u6") if on.locator(f"#note-{i}").count())
+    marked = lambda on: on.evaluate("[...document.querySelectorAll('.flash')].map((e) => e.id)")
+    page.goto(f"{BASE}/agent")
+    page.locator("[data-tour='home-not-read'] button").tap()
+    page.wait_for_selector("[role=tab]:has-text('Deal status')")
+    of_user = unread(page), marked(page)
     ctx.close()
 
     ME.pop("new_assistant")
@@ -2566,6 +2575,11 @@ def staff_look(browser, session):
     page.locator("[data-tour='project-list'] button", has_text="Dana Whitfield").click()
     page.wait_for_selector("[role=tab]:has-text('Deal status')")
     check("A26: a client opens the page that staff knew before", f"id={PID}" in page.url and "task=" in page.url, page.url)
+    page.locator("main button", has_text="All clients").click()
+    page.locator("[data-tour='home-not-read'] button").click()
+    page.wait_for_selector("[role=tab]:has-text('Deal status')")
+    check("R73: the press of staff leads to the sentence, marked as for the User", of_user[1] == ["note-u4"] and marked(page) == of_user[1], f"{marked(page)} | {of_user}")
+    check("R73: staff read there what the User reads, without the two buttons", of_user[0].endswith(" Add again Remove") and unread(page) == of_user[0].removesuffix(" Add again Remove") and page.locator("main button:text-is('Add again'), main button:text-is('Remove')").count() == 0, f"{unread(page)} | {of_user[0]}")
     check("A26: looking only reads", {f for f, _ in S["calls"]} <= reads, str(S["calls"]))
     check("No script errors where staff look", not errors, "; ".join(errors)[:300])
     ctx.close()

@@ -104,7 +104,7 @@ export function Home({
         </div>
       ) : null}
       {acts ? <NotSent className="mt-4" nameOf={(id) => projects.find((p) => p.id === id)?.client_name} onAgain={acts.addConversation} /> : null}
-      {notRead.length ? <NotRead className={acts && "mt-4"} clients={notRead} alone={clientsOnly(projects).length === 1} va={va} onOpen={(id, conversation) => onOpen(id, preview ? undefined : { show: conversation })} /> : null}
+      {notRead.length ? <NotRead className={acts && "mt-4"} clients={notRead} alone={clientsOnly(projects).length === 1} va={va} onOpen={(id, conversation) => onOpen(id, { show: conversation })} /> : null}
       {projects.length ? <h1 className={cx("text-xl font-semibold", (acts || notRead.length > 0) && "mt-5")}>{calm ? "Nothing is waiting on you" : "Waiting on you"}</h1> : null}
       {projects.length ? (
         <>
