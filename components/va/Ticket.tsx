@@ -575,7 +575,15 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   async function saveEta(at: string | null) {
     if (etaSending.current) return;
     etaSending.current = true;
-    await run("eta", "setTaskEta", { eta: at, seen });
+    // Nobody is entering a time any more: after the save the field takes what the ticket holds, also when somebody else saved another time right after.
+    const entered = etaDirty.current;
+    etaDirty.current = false;
+    if (await run("eta", "setTaskEta", { eta: at, seen })) setChosen(null);
+    else if (at && entered && !etaDirty.current) {
+      // It failed and nothing was typed since: the time stays in the field, also when a refresh brought another one.
+      etaDirty.current = true;
+      setEta(toLocalInput(at, tz));
+    }
     etaSending.current = false;
   }
 

@@ -2686,7 +2686,7 @@ def eta_choices(browser, session):
     S.update(fresh_state())
     ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
     errors, held = [], []
-    server = {"hold": False, "fail": False}
+    server = {"hold": False, "fail": False, "other": None, "lost": False}
     # In the list it is a request of the User, needed by the next day.
     mine = S["tasks"][1]
     mine.update(origin_fact_id=None, needed_by="2026-12-15", is_request=True)
@@ -2702,7 +2702,9 @@ def eta_choices(browser, session):
             if fn == "setTaskEta" and server["fail"]:
                 return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
             if fn == "setTaskEta":
-                mine.update(eta=args["eta"], status="in_progress", eta_older=False)
+                mine.update(eta=server["other"] or args["eta"], status="in_progress", eta_older=False)
+            if fn == "getTask" and server["lost"]:
+                return route.abort()
             now = {"getTask": lambda: dict(data, task=whole(), messages=[asked], draft=None, eta_set_at=NOW if mine["eta"] else None), "vaTasks": lambda: [whole()], "setTaskEta": whole, "clientQuestions": lambda: {"questions": []},
                    "vaCounts": lambda: {"queue": 0, "tasks": 1, "checkin": 0, "mail": 0}, "vaMessages": lambda: {"waiting": 0}}
             route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": now[fn]() if fn in now else data}))
@@ -2776,6 +2778,20 @@ def eta_choices(browser, session):
     page.wait_for_timeout(500)
     check("R70: the button sends the same time again", len(calls()) == 3 and calls()[2]["eta"] == calls()[1]["eta"] == "2026-12-17T01:00:00.000Z" and page.get_by_role("alert").filter(has_text="Something went wrong").count() == 0, str(calls()))
     check("R70: an ETA after the day it is needed by says so once it is saved, with the way to tell why", "Later than needed: tomorrow" in text(page) and page.locator("button:text-is('Tell Jarvis why it is late')").count() == 1, text(page)[:600])
+
+    # Another VA saves another time right after, before the page has loaded the ticket again.
+    server["other"] = "2026-12-17T18:00:00.000Z"
+    choice(page, "Tomorrow 5 PM").click()
+    page.wait_for_timeout(2500)
+    check("R70: after a save the field holds the time that the ticket holds, also when another VA saved it", field(page).input_value() == "2026-12-17T10:00" and choice(page, "Update").is_disabled(), field(page).input_value())
+    server["other"] = None
+
+    # The save arrives and the load after it does not: the field differs from what the page knows, and that is said.
+    server["lost"] = True
+    choice(page, "Today 5 PM").click()
+    page.wait_for_timeout(2500)
+    check("R70: a time in the field that the page does not know as saved never stands there without a word", field(page).input_value() == "2026-12-14T17:00" and "Jarvis will see today" in text(page), text(page)[:400])
+    server["lost"] = False
     ctx.close()
 
     # The ETA was given for an older day: the same choice keeps it for the new one.
