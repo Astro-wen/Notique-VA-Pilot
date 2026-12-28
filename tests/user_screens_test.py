@@ -2598,10 +2598,11 @@ def whose_sections(browser, session):
     numbers = {"user0": (12, 38, 26, 3), "user1": (1, 2, 3, 4), "user2": (5, 6, 7, 8)}
     ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=three, assistant=None, mail=True)
     errors, late = [], []
-    hold = {"counts": None}
+    hold = {"counts": None, "news": False}
+    news = {"waiting": 36, "fail": False}
     pages = {
         "vaCounts": lambda a: dict(zip(("queue", "tasks", "checkin", "mail"), numbers[a["agent_id"]])),
-        "vaMessages": lambda a: {"waiting": 36},
+        "vaMessages": lambda a: {"waiting": news["waiting"]},
         "vaWorklist": lambda a: {"groups": []},
         "vaQueue": lambda a: {"events": [], "processing": [], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []},
         "vaTasks": lambda a: [],
@@ -2613,8 +2614,10 @@ def whose_sections(browser, session):
         fn, args = body.get("fn"), body.get("args") or {}
         data = pages[fn](args) if fn in pages else handle(fn, args)
         send = lambda: route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
-        if fn == "vaCounts" and args["agent_id"] == hold["counts"]:
+        if (fn == "vaCounts" and args["agent_id"] == hold["counts"]) or (fn == "vaMessages" and hold["news"]):
             return late.append(send)
+        if (fn == "vaMessages" and news["fail"]) or fn == "getEvent":
+            return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
         send()
 
     def opened(path, tips=False, **more):
@@ -2634,8 +2637,8 @@ def whose_sections(browser, session):
         return ctx, page
 
     side = lambda page: page.locator("nav[aria-label=Sections]").first
-    # What the sidebar reads beside a section, without the names.
-    beside = lambda page: [side(page).get_by_role("button", name=n).inner_text().split()[-1] for n in ("Today", "Conversations", "Tickets", "Check-in", "Email")]
+    # What the eye reads beside a section, without the names.
+    beside = lambda page: [side(page).get_by_role("button", name=n).evaluate("e => [...e.querySelectorAll('span:not(.sr-only)')].at(-1).firstChild.textContent") for n in ("Today", "Conversations", "Tickets", "Check-in", "Email")]
     shown = lambda page: page.locator("[data-tour=agent-select]:visible")
     named = lambda page: page.get_by_role("combobox", name="User", exact=True).evaluate("e => e.selectedOptions[0].textContent")
 
@@ -2812,6 +2815,86 @@ def whose_sections(browser, session):
     seen = pressed("Clients")
     check("R76: the marked section stays as it is under the finger", seen == ([], 0), str(seen))
     ctx.close()
+
+    # R77: a number says what it counts to whoever hears the page.
+    called = lambda page, *names: [n for n in names if side(page).get_by_role("button", name=n, exact=True).count() != 1]
+    numbers.update(user0=(12, 38, 26, 3), user1=(1, 1, 1, 1), user2=(0, 0, 0, 0))
+    news["waiting"] = 2
+    ctx, page = opened("/va?view=today&agent=user0", viewport={"width": 1440, "height": 900})
+    missing = called(page, "Today 2 new messages", "Conversations 12 to verify", "Tickets 38 open", "Check-in 26 things to ask", "Clients", "Email 3 senders", "Quality review")
+    check("R77: each number is heard with what it counts", not missing, str(missing))
+    check("R77: the eye reads the number alone", beside(page) == ["2", "12", "38", "26", "3"] and side(page).locator("button .sr-only").evaluate_all("all => all.length === 5 && all.every((e) => e.offsetWidth === 1 && e.offsetHeight === 1)") and side(page).locator("button[title]").count() == 0, str(beside(page)))
+    news["waiting"] = 1
+    page.get_by_role("combobox", name="User", exact=True).select_option("user1")
+    page.evaluate(seen_again)
+    page.wait_for_timeout(400)
+    missing = called(page, "Today 1 new message", "Conversations 1 to verify", "Tickets 1 open", "Check-in 1 thing to ask", "Email 1 sender")
+    check("R77: one is heard as one", not missing, str(missing))
+    news["waiting"] = 0
+    page.get_by_role("combobox", name="User", exact=True).select_option("user2")
+    page.evaluate(seen_again)
+    page.wait_for_timeout(400)
+    missing = called(page, "Today", "Conversations", "Tickets", "Check-in", "Email")
+    check("R77: a line without a number has its name alone", not missing, str(missing))
+    ctx.close()
+
+    # What the console says by itself, each time it says something. It is there, and empty, before there is news.
+    LISTEN = "window.said = []; new MutationObserver(() => { const now = document.querySelector('p.sr-only[role=status]')?.textContent; if (now && now !== window.last) said.push(now); window.last = now; }).observe(document, { subtree: true, childList: true, characterData: true });"
+    said = lambda page: page.evaluate("said")
+
+    def told(page, waiting, fail=False):
+        news.update(waiting=waiting, fail=fail)
+        page.evaluate(seen_again)
+        page.wait_for_timeout(300)
+        return said(page)
+
+    def listening(path, **more):
+        ctx, page = opened("/login", **more)
+        page.add_init_script(LISTEN)
+        page.goto(f"{BASE}{path}")
+        page.wait_for_timeout(1500)
+        return ctx, page
+
+    news["waiting"] = 2
+    ctx, page = listening("/va?view=queue", viewport={"width": 1440, "height": 900})
+    region = page.locator("p.sr-only[role=status]")
+    check("R77: at the first answer nothing is said", region.count() == 1 and region.text_content() == "" and said(page) == [], str(said(page)))
+    check("R77: a new message is said, in the words of the sidebar", told(page, 3) == ["3 new messages"], str(said(page)))
+    check("R77: the same number again says nothing", told(page, 3) == ["3 new messages"], str(said(page)))
+    check("R77: a number that falls says nothing and leaves nothing to read", told(page, 2) == ["3 new messages"] and region.text_content() == "", str(said(page)))
+    check("R77: the same sentence can be said again", told(page, 3) == ["3 new messages"] * 2, str(said(page)))
+    check("R77: an answer that failed says nothing", told(page, 9, fail=True) == ["3 new messages"] * 2 and beside(page)[0] == "3", str(said(page)))
+    # An answer from before the VA opened the last one comes after the newer one.
+    late.clear()
+    hold["news"] = True
+    told(page, 3)
+    hold["news"] = False
+    told(page, 0)
+    for send in late:
+        send()
+    page.wait_for_timeout(300)
+    check("R77: an older answer that comes last does not count, and is not said", len(late) == 1 and said(page) == ["3 new messages"] * 2 and beside(page)[0] == "Today", f"{len(late)} {said(page)} {beside(page)}")
+    check("R77: the first one is one message", told(page, 1)[-1:] == ["1 new message"], str(said(page)))
+    side(page).get_by_role("button", name="Tickets").click()
+    page.wait_for_url("**view=tasks**")
+    page.wait_for_timeout(500)
+    check("R77: another page says nothing again", len(said(page)) == 3, str(said(page)))
+    ctx.close()
+    news["waiting"] = 2
+    ctx, page = listening("/va?view=event&id=e1", viewport={"width": 1440, "height": 900})
+    check("R77: beside a conversation, without the sidebar, it is said too", not side(page).is_visible() and said(page) == [] and told(page, 3) == ["3 new messages"], str(said(page)))
+    ctx.close()
+    news["waiting"] = 2
+    ctx, page = listening("/va", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    check("R77: and on a phone, where the strip has no numbers", said(page) == [] and told(page, 3) == ["3 new messages"] and page.locator("nav[aria-label=Sections]:visible").get_by_role("button", name="Today", exact=True).count() == 1, str(said(page)))
+    ctx.close()
+    ME["profile"]["role"] = "admin"
+    news["waiting"] = 2
+    ctx, page = listening("/va", viewport={"width": 1440, "height": 900})
+    missing = called(page, "Today 2", "Conversations 12 to verify")
+    check("R77: an admin's number beside Today is no message, so it is not called one, and nothing is said", not missing and told(page, 3) == [] and beside(page)[0] == "3", f"{missing} {said(page)}")
+    ctx.close()
+    ME["profile"]["role"] = role
     check("No script errors in the sidebar of the VA", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)

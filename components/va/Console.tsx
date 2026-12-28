@@ -48,6 +48,15 @@ const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[];
   { key: "qc", label: "Quality review", icon: <BarChart3 className="h-4 w-4" />, apart: true },
 ];
 
+/** What the number beside a section counts, for whoever hears it. The eye reads the number alone. */
+const COUNTED: Partial<Record<VaView, (n: number) => string>> = {
+  today: (n) => (n === 1 ? "new message" : "new messages"),
+  queue: () => "to verify",
+  tasks: () => "open",
+  checkin: (n) => (n === 1 ? "thing to ask" : "things to ask"),
+  sources: (n) => (n === 1 ? "sender" : "senders"),
+};
+
 /** A section line answers the press. Chrome calls a line active only once the finger has left it, so a finger is followed by hand until it lifts or scrolls. */
 const PRESSED = "active:bg-line data-pressed:bg-line";
 const lifted = (e: React.PointerEvent<HTMLElement>) => void delete e.currentTarget.dataset.pressed;
@@ -154,9 +163,20 @@ export function Console() {
 
   // It counts what all the Users wrote and did, so it is no part of the counts of one User.
   const [waiting, setWaiting] = useState(0);
+  // The number when it last went up, for whoever does not see it. Empty once it falls, so the same words can be said again.
+  const [risen, setRisen] = useState(0);
+  // An answer older than what is shown does not count. Before the first one nothing is known, so nothing is new.
+  const heard = useRef<{ asked: number; shown: number; waiting: number | null }>({ asked: 0, shown: 0, waiting: null });
   const refreshWaiting = useCallback(() => {
+    const turn = ++heard.current.asked;
     rpc<{ waiting: number }>("vaMessages")
-      .then((r) => setWaiting(r.waiting))
+      .then((r) => {
+        if (turn < heard.current.shown) return;
+        const before = heard.current.waiting;
+        heard.current = { ...heard.current, shown: turn, waiting: r.waiting };
+        setWaiting(r.waiting);
+        if (before !== null && r.waiting !== before) setRisen(r.waiting > before ? r.waiting : 0);
+      })
       .catch(() => {});
   }, []);
   // Every 30 seconds, as Today does, and with each page. Also behind another tab: that is where the title is read.
@@ -280,7 +300,9 @@ export function Console() {
     else if (params.get("from") === "qc") go("qc", { range: params.get("range") ?? undefined, open: params.get("open") ?? undefined });
     else go("queue");
   };
-  const verifyNav: VaNav | null = nav && { ...nav, /* What is wrong everywhere is no message that came in. */ waiting: me?.profile.role === "admin" ? 0 : waiting, go: (next, extra) => (next === "queue" ? goBack() : go(next, extra)) };
+  // What is wrong everywhere is no message that came in.
+  const admin = me?.profile.role === "admin";
+  const verifyNav: VaNav | null = nav && { ...nav, waiting: admin ? 0 : waiting, go: (next, extra) => (next === "queue" ? goBack() : go(next, extra)) };
 
   // On a phone the sections are a strip that scrolls sideways. The one in use is brought into view.
   const strip = useRef<HTMLElement>(null);
@@ -333,6 +355,10 @@ export function Console() {
         </div>
       </header>
 
+      <p role="status" className="sr-only">
+        {risen && !admin ? `${risen} ${COUNTED.today?.(risen)}` : null}
+      </p>
+
       <div className="flex flex-1">
         {/* Beside a conversation it is only out of sight, so on return it stands there whole. */}
         <nav aria-label="Sections" className={cx("sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 overflow-x-hidden overflow-y-auto", !focus && "md:flex")}>
@@ -340,12 +366,14 @@ export function Console() {
             const active = from ? n.key === from : n.key === view || n.also?.includes(view);
             // Today counts what everyone wrote. The others count the work of the User named above them.
             const count = n.key === "today" ? waiting : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
+            // An admin's number beside Today counts several kinds of things that are wrong. No one word is true of them all.
+            const said = count && !(admin && n.key === "today") ? COUNTED[n.key]?.(count) : null;
             return (
               <Fragment key={n.key}>
                 <button {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-accent" : cx("text-ink-2 hover:bg-page", PRESSED))}>
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
-                  {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
+                  {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}{said ? <> <span className="sr-only">{said}</span></> : null}</span> : null}
                 </button>
                 {n.key === "today" ? served(true) : null}
               </Fragment>
