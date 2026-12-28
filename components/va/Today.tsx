@@ -231,8 +231,9 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const trouble = admin ? [...(dailyLate ? [dailyLate.since ? `The daily check has not run since ${inSentence(dateOnly(dailyLate.since, zone))}.` : "The daily check has not run yet."] : []), ...(service ? serviceTrouble(service, zone) : [])] : [];
   const allDone = shown !== null && work.every((g) => left(g) === 0) && trouble.length === 0;
-  // What stands above "Coming up" is what there is to do now.
-  const nothingDue = shown !== null && !admin && !allDone && shown.slice(0, shown.findIndex((g) => g.key === "dates")).every((g) => left(g) === 0);
+  // What stands above "Coming up" is what there is to do now. So is a row under it that is due within two hours, past midnight for its User.
+  const soon = (shown ?? []).some((g) => g.rows.some((r) => !r.gone && r.item.soon));
+  const nothingDue = shown !== null && !admin && !allDone && !soon && shown.slice(0, shown.findIndex((g) => g.key === "dates")).every((g) => left(g) === 0);
 
   const part = (g: Shown[number], entering = false) => {
     const limit = open.includes(g.key) ? Infinity : FIRST;
