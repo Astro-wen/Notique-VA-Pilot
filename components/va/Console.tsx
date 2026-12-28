@@ -66,6 +66,8 @@ const finger = {
   },
   onPointerUp: lifted,
   onPointerCancel: lifted,
+  // A pen lifted beside the line sends its end elsewhere.
+  onPointerLeave: lifted,
 };
 
 const STORE_KEY = "notique.va.agent";
