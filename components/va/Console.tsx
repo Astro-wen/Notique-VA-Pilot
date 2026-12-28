@@ -57,8 +57,8 @@ const COUNTED: Partial<Record<VaView, (n: number) => string>> = {
   sources: (n) => (n === 1 ? "sender" : "senders"),
 };
 
-/** A section line answers the press. Chrome calls a line active only once the finger has left it, so a finger is followed by hand until it lifts or scrolls. */
-const PRESSED = "active:bg-line data-pressed:bg-line";
+/** A section line answers the press. Chrome calls a line active only once the finger has left it, so a finger is followed by hand until it lifts or scrolls. A key held down is no press: the mouse has to be on the line. */
+const PRESSED = "hover:active:bg-line data-pressed:bg-line";
 const lifted = (e: React.PointerEvent<HTMLElement>) => void delete e.currentTarget.dataset.pressed;
 const finger = {
   onPointerDown: (e: React.PointerEvent<HTMLElement>) => {

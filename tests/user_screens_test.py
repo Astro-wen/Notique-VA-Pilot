@@ -2778,6 +2778,14 @@ def whose_sections(browser, session):
     page.mouse.down()
     check("R76: the marked line stays as it is", ground(marked) == MARKED, ground(marked))
     page.mouse.up()
+    page.mouse.move(900, 600)
+    line = side(page).get_by_role("button", name="Tickets")
+    line.focus()
+    page.keyboard.down("Space")
+    held = ground(line)
+    page.keyboard.up("Space")
+    page.wait_for_timeout(500)
+    check("R76: Space opens a section as before and does not turn the line grey", held == PLAIN and "view=tasks" in page.url, f"{held} {page.url}")
     ctx.close()
     ME["profile"]["role"] = role
 
