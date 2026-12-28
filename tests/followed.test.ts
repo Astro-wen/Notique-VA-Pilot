@@ -8747,6 +8747,10 @@ test("R71: home gets what could not be read and does not wait on the User, and w
   Object.assign(slip, { status: "failed", error: "There is no text in this file. Ask for another copy." });
   const after = await card();
   assert.deepEqual([after.not_read.map((f: Row) => f.id), after.waiting.filter((w: Row) => w.kind === "unread").map((w: Row) => w.id).sort()], [[byVa.id], [slip.id, lost.id].sort()]);
+  // Several stand in the order of the client's page, so that a press on home marks the first of them there.
+  const [older, newer] = ["1", "2"].map((n) => talkOf(`Talk ${n}`, "We could not read this conversation.", { id: `0000000${n}-0000-4000-8000-000000000000`, occurred_at: `2026-12-2${n}T02:01:00.000Z` }));
+  const inOrder = ((await user("getProject", { project_id: PROJECT })).failedUploads as Row[]).map((f) => f.id).filter((id) => [older.id, newer.id].includes(id));
+  assert.deepEqual([inOrder, (await card()).not_read.map((f: Row) => f.id).filter((id: string) => inOrder.includes(id))], [[newer.id, older.id], inOrder]);
   // Staff read of it on their own pages, and nobody is told of it for a past client.
   assert.equal("not_read" in (await va("listProjects", { agent_id: USER.id }) as unknown as Row[]).find((p) => p.id === PROJECT)!, false);
   const project = tables.projects.find((p) => p.id === PROJECT) as Row;

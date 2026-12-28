@@ -2342,7 +2342,8 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   if (hers) for (const p of projects.filter((x) => !x.archived_at)) {
     const failed = stillUnread(events.filter((e) => e.project_id === p.id)).filter((e) => e.source !== "email");
     const lost = failed.filter((e) => e.created_by === agentId && needsCopy(e));
-    notRead.set(p.id, failed.filter((e) => !lost.includes(e)).map((e) => ({ id: e.id, title: e.title, ...(needsCopy(e) ? { unreadable: true as const } : {}) })));
+    // In the order of the client's page, where a press on home marks the first.
+    notRead.set(p.id, failed.filter((e) => !lost.includes(e)).sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at) || Date.parse(b.created_at) - Date.parse(a.created_at)).map((e) => ({ id: e.id, title: e.title, ...(needsCopy(e) ? { unreadable: true as const } : {}) })));
     if (lost.length) hers.waiting.set(p.id, [...(hers.waiting.get(p.id) ?? []), ...lost.map((e): WaitingRow => ({ kind: "unread", id: e.id, text: e.title }))]);
   }
   const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
