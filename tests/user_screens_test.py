@@ -2758,6 +2758,7 @@ def eta_choices(browser, session):
         held.pop()()
     server["hold"] = False
     page.wait_for_timeout(500)
+    check("R70: a screen reader hears that the choice is saved", page.locator("main [aria-live=polite]").get_by_text("Saved", exact=True).count() == 1)
     check("R70: the button says Saved, and the ticket is in progress", choice(page, "Saved").count() == 1 and "In progress" in text(page) and field(page).input_value() == "2026-12-15T09:00", text(page)[:400])
     page.wait_for_timeout(2200)
     check("R70: then the button is Update, with nothing left to save", choice(page, "Update").count() == 1 and choice(page, "Update").is_disabled())

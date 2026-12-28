@@ -846,6 +846,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                       Keep this ETA
                     </button>
                   </>
+                ) : flashed === "eta" ? (
+                  // The button says it for the eye. The hand is on the choice, so it is said here for a screen reader.
+                  <span className="sr-only">Saved</span>
                 ) : null}
               </p>
               {promised ? (
