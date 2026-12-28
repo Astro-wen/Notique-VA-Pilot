@@ -159,6 +159,37 @@ test("R75: a ticket under two hours says so in its place, and one that waits or 
   assert.deepEqual([older?.reason, older?.soon], ["Due today", undefined]);
 });
 
+test("R75: work needed by an hour under two hours away says how long is left, as an ETA does", () => {
+  const nine = ticket({ status: "received", promised: "2026-12-23", is_request: true, day_time: "9 AM" });
+  const row = (over: Partial<TicketIn>, now: Date) => { const p = placeTicket({ ...nine, ...over }, now, LA, "Jarvis"); return [p?.group, p?.rank, p?.reason, p?.tone, p?.soon]; };
+  assert.deepEqual(row({}, la(23, 8, 30)), ["tickets", 1, "30 minutes left", "today", true]);
+  assert.deepEqual(row({}, la(23, 7, 1)), ["tickets", 1, "1 hour left", "today", true]);
+  assert.deepEqual(row({}, la(23, 8, 59)), ["tickets", 1, "1 minute left", "today", true]);
+  // Exactly two hours is not near yet, as with an ETA. From the hour on it is late and has no mark.
+  assert.deepEqual(row({}, la(23, 7)), ["tickets", 1, "Due today", "today", undefined]);
+  assert.deepEqual(row({}, la(23, 9)).slice(0, 2).concat(row({}, la(23, 9)).slice(3)), ["tickets", 0, "late", undefined]);
+  assert.match(String(row({}, la(23, 9))[2]), /^Overdue by /);
+  // The words are the ones an ETA at that hour would get, minute by minute.
+  for (let m = 1; m <= 125; m += 4) {
+    const now = new Date(la(23, 9).getTime() - m * 60000);
+    assert.equal(row({}, now)[2], dueText(la(23, 9), now, LA).reason, `${m} minutes before`);
+  }
+  // Waiting on the User: the words, in grey, and no mark.
+  assert.deepEqual(row({ status: "waiting" }, la(23, 8, 30)), ["tickets", 3, "30 minutes left, waiting on Jarvis", "waiting", undefined]);
+  // A day without an hour, and the hour of a showing, give no deadline within the day.
+  assert.deepEqual(row({ day_time: null }, la(23, 8, 30)).slice(2), ["Due today", "today", undefined]);
+  assert.deepEqual(row({ day_kind: "for", day_time: "9 AM", is_request: false }, la(23, 8, 30)).slice(2), ["Due today", "today", undefined]);
+  assert.deepEqual(row({ day_kind: "before", day_time: null, promised: "2026-12-24" }, la(23, 23, 30)).slice(2), ["Due today", "today", undefined]);
+  // An ETA after that hour does not make it in time: the row goes by the hour, and that day keeps the colour it has.
+  assert.deepEqual(row({ status: "in_progress", eta: la(23, 17).toISOString() }, la(23, 8, 30)), ["tickets", 1, "30 minutes left", "late", true]);
+  // An ETA before that hour is what the row goes by.
+  assert.deepEqual(row({ status: "in_progress", eta: la(23, 8, 45).toISOString() }, la(23, 8, 30)), ["tickets", 1, "15 minutes left", "today", true]);
+  // Past midnight for the User: it keeps its place and says how long is left.
+  const night = row({ promised: "2026-12-24", day_time: "12:30 AM" }, la(23, 23, 45));
+  assert.deepEqual(night, ["eta", -2, "45 minutes left", "plain", true]);
+  assert.deepEqual(row({ promised: "2026-12-24", day_time: "12:30 AM" }, la(23, 22, 29)), ["eta", -2, "Due tomorrow", "plain", undefined]);
+});
+
 test("R75: a conversation under two hours says so on Today, and the day it has to be verified by reads as before", () => {
   const e = conversation({ due_at: inMin(50).toISOString() });
   assert.deepEqual(placeConversation(e, NOW, LA), { group: "conversations", rank: -1, at: inMin(50).getTime(), reason: "50 minutes left", tone: "today", when: "2:30 PM PST", soon: true });
@@ -1348,13 +1379,15 @@ test("f13: a day that a thing is named with comes up, whoever cannot be there", 
 test("f51: work without an ETA is overdue once the hour it is needed by has passed, on Today, on Tickets and for the admin", () => {
   const nine = ticket({ status: "received", promised: "2026-12-23", is_request: true, day_time: "9 AM" });
   const row = (over: Partial<TicketIn>, now: Date) => { const p = placeTicket({ ...nine, ...over }, now, LA, "Jarvis"); return [p?.group, p?.rank, p?.reason, p?.tone, p?.when]; };
-  assert.deepEqual(row({}, la(23, 8, 30)), ["tickets", 1, "Due today", "today", "Needed by today at 9 AM PST"]);
+  assert.deepEqual(row({}, la(23, 6, 30)), ["tickets", 1, "Due today", "today", "Needed by today at 9 AM PST"]);
+  assert.deepEqual(row({}, la(23, 8, 30)), ["tickets", 1, "30 minutes left", "today", "Needed by today at 9 AM PST"]);
   assert.deepEqual(row({}, la(23, 11)), ["tickets", 0, "Overdue by 2 hours", "late", "Needed by today at 9 AM PST"]);
   assert.deepEqual(row({}, la(23, 23, 30)).slice(0, 4), ["tickets", 0, "Overdue by 14 hours", "late"]);
   assert.deepEqual(row({ status: "waiting" }, la(23, 11)).slice(0, 4), ["tickets", 3, "Overdue by 2 hours, waiting on Jarvis", "waiting"]);
   // An ETA that comes after that hour does not make it in time.
   assert.deepEqual(row({ eta: la(23, 17).toISOString() }, la(23, 11)).slice(0, 4), ["tickets", 0, "Overdue by 2 hours", "late"]);
-  assert.equal(row({ eta: la(23, 17).toISOString() }, la(23, 8))[2], "Due today");
+  assert.equal(row({ eta: la(23, 17).toISOString() }, la(23, 6))[2], "Due today");
+  assert.equal(row({ eta: la(23, 17).toISOString() }, la(23, 8))[2], "1 hour left");
   // The hour is the one of the User.
   assert.equal(placeTicket({ ...nine, agent_id: MORGAN.id }, la(23, 8, 30), DENVER, "Morgan")?.reason, "Overdue by 30 minutes");
   // Without an hour, before a day, and at the hour of a showing, the day itself is in time.

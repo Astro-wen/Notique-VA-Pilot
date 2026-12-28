@@ -25,7 +25,7 @@ import { SENT } from "./sentBy";
 import { backAt, lapsedAt, metDays } from "./cameBack";
 import { firstName } from "@/lib/client/who";
 import { practiceMailAllowed } from "./mail/practice/allowed";
-import { dayText as dayIn, missesDay, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
+import { dayText as dayIn, fromLocalInput, missesDay, promisedAt, spanWords, tzAbbr, wantedText } from "@/lib/client/format";
 import type { AmountPart } from "@/lib/client/amounts";
 import { CALLED_OFF, HAPPENED, NOT_THEN, STREET_NEXT, WEEK_OF, oneDay, writtenDates } from "@/lib/client/figures";
 import { hourPassed, standsAt } from "@/lib/ticketOrder";
@@ -475,10 +475,13 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
   /** The hour as every row says one, "6 PM HST". */
   const hour = (day: number) => ({ day_time: t.day_time ? `${t.day_time} ${tzAbbr(tz, new Date(day * DAY_MS + DAY_MS / 2))}` : null });
   const passed = hourPassed(t, now, tz);
-  /** What the row says of the last day it is in time. */
-  const dueOn = (day: number): { reason: string; tone: WorkTone } => {
-    const { reason, tone }: { reason: string; tone: WorkTone } = passed !== null ? { reason: `Overdue by ${spanWords(passed, now.getTime(), tz)}`, tone: "late" } : day < today ? { reason: `Overdue by ${today - day === 1 ? "1 day" : `${today - day} days`}`, tone: "late" } : { reason: `Due ${dayReason(day, today).reason.toLowerCase()}`, tone: day === today ? "today" : "plain" };
-    return waiting ? { reason: `${reason}, waiting on ${userFirst}`, tone: "waiting" } : { reason, tone };
+  /** The hour it is needed or promised by, while that is still to come. The same moment hourPassed goes by. */
+  const byHour = passed === null ? (fromLocalInput(promisedAt(t) ?? "", tz)?.getTime() ?? null) : null;
+  /** What the row says of the last day it is in time. With an hour less than two hours away it says how long is left, as an ETA does. */
+  const dueOn = (day: number): { reason: string; tone: WorkTone; soon?: true } => {
+    const left = byHour !== null && day >= today && byHour - now.getTime() < SOON_MS ? `${spanWords(now.getTime(), byHour, tz)} left` : null;
+    const { reason, tone }: { reason: string; tone: WorkTone } = passed !== null ? { reason: `Overdue by ${spanWords(passed, now.getTime(), tz)}`, tone: "late" } : day < today ? { reason: `Overdue by ${today - day === 1 ? "1 day" : `${today - day} days`}`, tone: "late" } : { reason: left ?? `Due ${dayReason(day, today).reason.toLowerCase()}`, tone: day === today ? "today" : "plain" };
+    return waiting ? { reason: `${reason}, waiting on ${userFirst}`, tone: "waiting" } : { reason, tone, ...(left ? { soon: true as const } : {}) };
   };
 
   const { rank, at } = standsAt(t, now, tz);
