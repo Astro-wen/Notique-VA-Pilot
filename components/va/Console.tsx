@@ -322,7 +322,7 @@ export function Console() {
 
       <div className="flex flex-1">
         {/* Beside a conversation it is only out of sight: words typed in About and not saved are kept in it. */}
-        <nav aria-label="Sections" className={cx("sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 overflow-x-clip", !focus && "md:flex")}>
+        <nav aria-label="Sections" className={cx("sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 overflow-x-hidden overflow-y-auto", !focus && "md:flex")}>
           {sections.map((n, i) => {
             const active = from ? n.key === from : n.key === view || n.also?.includes(view);
             // Today counts what everyone wrote. The others count the work of the User named above them.
@@ -339,7 +339,7 @@ export function Console() {
             );
           })}
           {me?.profile.role === "admin" ? (
-            <Link href="/admin" className="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
+            <Link href="/admin" className="flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
               <Users className="h-4 w-4" /> People
             </Link>
           ) : null}

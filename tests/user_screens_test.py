@@ -2646,6 +2646,17 @@ def whose_sections(browser, session):
         check(f"R69: at {width} the tip about the User covers no section", card["x"] >= nav["x"] + nav["width"] and card["x"] + card["width"] <= width, str(card))
         ctx.close()
 
+    # A phone on its side has the sidebar and little height.
+    role = ME["profile"]["role"]
+    ME["profile"]["role"] = "admin"
+    ctx, page = opened("/va", viewport={"width": 844, "height": 390}, is_mobile=True, has_touch=True)
+    last = side(page).get_by_role("link", name="People")
+    last.scroll_into_view_if_needed()
+    box = last.bounding_box()
+    check("R69: the last section can be reached on a low screen, at its full height", box["y"] + box["height"] <= 390 and box["height"] == 36, str(box))
+    ctx.close()
+    ME["profile"]["role"] = role
+
     ctx, page = opened("/va", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     check("R69: on a phone Today names no User", shown(page).count() == 0)
     page.locator("nav[aria-label=Sections]:visible").get_by_role("button", name="Conversations").click()
