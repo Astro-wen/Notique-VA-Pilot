@@ -445,8 +445,8 @@ async function main() {
     });
 
     await step("The VA sets an ETA", async (check) => {
+      // The press on a time choice saves it.
       await press(desk, desk.getByRole("button", { name: / 5 PM$/ }).last());
-      await press(desk, desk.getByRole("button", { name: "Set ETA" }));
       await desk.locator("main").getByRole("button", { name: "Update", exact: true }).waitFor();
       const text = await ticketText();
       check("the ticket is in progress", () => assert.match(text, /In progress/));

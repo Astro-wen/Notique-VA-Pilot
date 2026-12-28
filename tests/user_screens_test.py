@@ -945,6 +945,7 @@ def main():
         one_client(browser, session)
         staff_look(browser, session)
         whose_sections(browser, session)
+        eta_choices(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
@@ -2675,6 +2676,118 @@ def whose_sections(browser, session):
     check("R69: and the other pages do, in the header", shown(page).count() == 1 and page.locator("header [data-tour=agent-select]:visible").count() == 1)
     ctx.close()
     check("No script errors in the sidebar of the VA", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def eta_choices(browser, session):
+    """R70: on the VA's ticket a press on a time choice saves the ETA. A typed time waits for its button."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    errors, held = [], []
+    server = {"hold": False, "fail": False}
+    # In the list it is a request of the User, needed by the next day.
+    mine = S["tasks"][1]
+    mine.update(origin_fact_id=None, needed_by="2026-12-15", is_request=True)
+    asked = {"id": "m1", "task_id": mine["id"], "sender_id": UID, "sender_role": "agent", "channel": "in_app", "body": "Any news?", "created_at": NOW, "sender_name": "Jarvis Lin"}
+    whole = lambda: dict(mine, promised=promised(mine), day_kind="by", corrected=None, new_message=None, changed_since=[], agent_name="Jarvis Lin", eta_older=mine.get("eta_older", False), maybe_dropped=None)
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        data = handle(fn, args)
+
+        def send():
+            if fn == "setTaskEta" and server["fail"]:
+                return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
+            if fn == "setTaskEta":
+                mine.update(eta=args["eta"], status="in_progress", eta_older=False)
+            now = {"getTask": lambda: dict(data, task=whole(), messages=[asked], draft=None, eta_set_at=NOW if mine["eta"] else None), "vaTasks": lambda: [whole()], "setTaskEta": whole, "clientQuestions": lambda: {"questions": []},
+                   "vaCounts": lambda: {"queue": 0, "tasks": 1, "checkin": 0, "mail": 0}, "vaMessages": lambda: {"waiting": 0}}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": now[fn]() if fn in now else data}))
+
+        if fn == "setTaskEta" and server["hold"]:
+            return held.append(send)
+        send()
+
+    calls = lambda: [a for f, a in S["calls"] if f == "setTaskEta"]
+
+    def opened(**more):
+        ctx = browser.new_context(timezone_id="Asia/Manila", **more)
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.clock.set_fixed_time(NOW)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}/va?view=project&agent={UID}&id={PID}&tab=tickets&task={mine['id']}")
+        page.get_by_label("ETA in Jarvis's time").wait_for()
+        page.wait_for_timeout(800)
+        # The tips of a first visit lie over the ticket.
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    field = lambda page: page.get_by_label("ETA in Jarvis's time")
+    choice = lambda page, name: page.locator("main").get_by_role("button", name=name, exact=True)
+    text = lambda page: " ".join(page.inner_text("main").split())
+
+    ctx, page = opened(viewport={"width": 1440, "height": 900})
+    boxes = [choice(page, n).bounding_box() for n in ("Today 5 PM", "Tomorrow 9 AM", "Tomorrow 5 PM")]
+    check("R70: the time choices are 28 high and stand 8 apart", all(b["height"] >= 28 for b in boxes) and all(abs(b["x"] - a["x"] - a["width"] - 8) < 0.1 for a, b in zip(boxes, boxes[1:])), str(boxes))
+
+    # A typed time waits for its button.
+    field(page).fill("2026-12-14T15:30")
+    page.wait_for_timeout(400)
+    check("R70: a typed time is not saved before the button is pressed", calls() == [] and "Jarvis will see today" in text(page) and choice(page, "Set ETA").is_enabled(), str(calls()))
+
+    # The press on a choice does. While the answer is out nothing sends a second one.
+    server["hold"] = True
+    choice(page, "Tomorrow 9 AM").click()
+    page.wait_for_timeout(300)
+    check("R70: a press on a time choice saves it as the ETA at once, with what was on the screen", calls() == [{"task_id": mine["id"], "eta": "2026-12-15T17:00:00.000Z", "seen": "m1"}], str(calls()))
+    if held:
+        choice(page, "Today 5 PM").click(force=True)
+        page.locator("main button[aria-busy=true]").click(force=True)
+        page.wait_for_timeout(200)
+        check("R70: a second press while it is saved does nothing", len(calls()) == 1 and field(page).input_value() == "2026-12-15T09:00" and "Jarvis will see" not in text(page), str(calls()))
+        held.pop()()
+    server["hold"] = False
+    page.wait_for_timeout(500)
+    check("R70: the button says Saved, and the ticket is in progress", choice(page, "Saved").count() == 1 and "In progress" in text(page) and field(page).input_value() == "2026-12-15T09:00", text(page)[:400])
+    page.wait_for_timeout(2200)
+    check("R70: then the button is Update, with nothing left to save", choice(page, "Update").count() == 1 and choice(page, "Update").is_disabled())
+
+    # The choice that is saved already only puts the field back.
+    field(page).fill("2026-12-14T15:30")
+    choice(page, "Tomorrow 9 AM").click()
+    page.wait_for_timeout(300)
+    check("R70: the choice that is the ETA already makes no call and puts the field back", len(calls()) == 1 and field(page).input_value() == "2026-12-15T09:00" and choice(page, "Update").is_disabled(), str(calls()))
+
+    # It fails: the time stays, the button sends it again, and nothing reads as done.
+    server["fail"] = True
+    choice(page, "Wed 5 PM").click()
+    page.get_by_role("alert").filter(has_text="Something went wrong. Try again in a moment.").wait_for()
+    check("R70: a choice that could not be saved stays in the field, and nothing says that it is saved", field(page).input_value() == "2026-12-16T17:00" and "Jarvis will see" not in text(page) and choice(page, "Update").is_enabled() and choice(page, "Saved").count() == 0, text(page)[:400])
+    server["fail"] = False
+    choice(page, "Update").click()
+    page.wait_for_timeout(500)
+    check("R70: the button sends the same time again", len(calls()) == 3 and calls()[2]["eta"] == calls()[1]["eta"] == "2026-12-17T01:00:00.000Z" and page.get_by_role("alert").filter(has_text="Something went wrong").count() == 0, str(calls()))
+    check("R70: an ETA after the day it is needed by says so once it is saved, with the way to tell why", "Later than needed: tomorrow" in text(page) and page.locator("button:text-is('Tell Jarvis why it is late')").count() == 1, text(page)[:600])
+    ctx.close()
+
+    # The ETA was given for an older day: the same choice keeps it for the new one.
+    mine.update(eta="2026-12-15T17:00:00.000Z", eta_older=True)
+    ctx, page = opened(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    check("R70: on a touch screen the time choices keep their height", choice(page, "Tomorrow 9 AM").bounding_box()["height"] >= 34, str(choice(page, "Tomorrow 9 AM").bounding_box()))
+    count = len(calls())
+    choice(page, "Tomorrow 9 AM").tap()
+    page.wait_for_timeout(500)
+    check("R70: the choice keeps an ETA that is older than the new day", len(calls()) == count + 1 and calls()[-1]["eta"] == "2026-12-15T17:00:00.000Z" and "Keep this ETA" not in text(page), str(calls()[count:]))
+    ctx.close()
+    check("No script errors in the ETA of the VA", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 

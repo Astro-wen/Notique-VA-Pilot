@@ -331,6 +331,8 @@ function useFieldStays(root: React.RefObject<HTMLElement | null>, moving: React.
 export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string; onChanged: () => void }) {
   const { data, error, loading, reload } = useLoad(() => rpc<TaskDetail>("getTask", { task_id: taskId }), [taskId], { refreshMs: 15000 });
   const [eta, setEta] = useState("");
+  // The time choice that was pressed last. The press saves it, so nothing says about it what a typed time says before it is saved.
+  const [chosen, setChosen] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [fail, setFail] = useState<{ key: string; message: string } | null>(null);
   // The thing whose text for the User was copied, by when it happened. Something new she is given starts over.
@@ -427,6 +429,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   }, [overtaken]);
 
   const etaDirty = useRef(false);
+  const etaSending = useRef(false);
   useEffect(() => {
     etaDirty.current = false;
     setFail(null);
@@ -566,6 +569,25 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
     if (!longRun) return void run("timer", "taskTimer", { action: "pause" });
     setTypedMinutes(null);
     setAskTime(true);
+  }
+
+  /** One at a time, also while something else on the ticket is saved. */
+  async function saveEta(at: string | null) {
+    if (etaSending.current) return;
+    etaSending.current = true;
+    await run("eta", "setTaskEta", { eta: at, seen });
+    etaSending.current = false;
+  }
+
+  /** A press on a time choice is the ETA. The one that is saved already only puts the field back, unless it was given for an older day, or the last try failed: then it is not certain what is saved. */
+  function choose(value: string) {
+    if (etaSending.current) return;
+    const saved = task?.eta && toLocalInput(task.eta, tz) === value ? task.eta : null;
+    etaDirty.current = !saved;
+    setEta(value);
+    if (saved && !task?.eta_older && fail?.key !== "eta") return;
+    setChosen(value);
+    void saveEta(saved ?? fromLocalInput(value, tz)?.toISOString() ?? null);
   }
 
   async function saveDay() {
@@ -785,23 +807,22 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                   max="2099-12-31T23:59"
                   onChange={(e) => {
                     etaDirty.current = true;
+                    setChosen(null);
                     setEta(e.target.value);
                   }}
                 />
-                <Button className={cx(rowH, "shrink-0")} variant={task.eta ? "outline" : "primary"} disabled={!picked && !(eta && busy === "eta")} busy={busy === "eta"} onClick={() => run("eta", "setTaskEta", { eta: picked, seen })}>
+                <Button className={cx(rowH, "shrink-0")} variant={task.eta ? "outline" : "primary"} disabled={!picked && !(eta && busy === "eta")} busy={busy === "eta"} onClick={() => void saveEta(picked)}>
                   <Swap a={task.eta ? "Update" : "Set ETA"} b="Saved" second={flashed === "eta"} />
                 </Button>
               </div>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <div className="mt-1.5 flex flex-wrap gap-2">
                 {etaPresets(task, tz).map((p) => (
                   <button
                     key={p.label}
                     type="button"
-                    className="btn rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:bg-page pointer-coarse:py-2"
-                    onClick={() => {
-                      etaDirty.current = true;
-                      setEta(p.value);
-                    }}
+                    className="btn min-h-7 rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:bg-page pointer-coarse:py-2"
+                    aria-disabled={busy === "eta" || undefined}
+                    onClick={() => choose(p.value)}
                   >
                     {p.label}
                   </button>
@@ -809,11 +830,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </div>
               <p className="mt-1.5 text-xs tabular-nums text-ink-3" aria-live="polite">
                 {picked ? (
-                  `${first} will see ${etaWords(picked, tz, true)}`
+                  eta === chosen ? null : `${first} will see ${etaWords(picked, tz, true)}`
                 ) : task.eta_older ? (
                   <>
                     This ETA is older than the new day, so {first} does not see it.{" "}
-                    <button className="font-medium text-accent hover:underline" disabled={busy === "eta"} onClick={() => void run("eta", "setTaskEta", { eta: task.eta, seen })}>
+                    <button className="font-medium text-accent hover:underline" disabled={busy === "eta"} onClick={() => void saveEta(task.eta)}>
                       Keep this ETA
                     </button>
                   </>
