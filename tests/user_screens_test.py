@@ -2851,7 +2851,11 @@ def eta_choices(browser, session):
     choice(page, "Wed 5 PM").click()
     page.get_by_role("alert").filter(has_text="Something went wrong. Try again in a moment.").wait_for()
     check("R70: a choice that could not be saved stays in the field, and nothing says that it is saved", field(page).input_value() == "2026-12-16T17:00" and "Jarvis will see" not in text(page) and choice(page, "Update").is_enabled() and choice(page, "Saved").count() == 0, text(page)[:400])
+    # Something else on the ticket takes the red line away. The time is still not saved, and that is still said.
     server["fail"] = False
+    page.locator("main").get_by_role("button", name="Start", exact=True).click()
+    page.wait_for_timeout(500)
+    check("R70: once the red line has gone, a choice that was not saved is still said to be unsaved", field(page).input_value() == "2026-12-16T17:00" and "Jarvis will see" in text(page) and page.get_by_role("alert").filter(has_text="Something went wrong").count() == 0 and choice(page, "Update").is_enabled() and len(calls()) == 2, text(page)[:400])
     choice(page, "Update").click()
     page.wait_for_timeout(500)
     check("R70: the button sends the same time again", len(calls()) == 3 and calls()[2]["eta"] == calls()[1]["eta"] == "2026-12-17T01:00:00.000Z" and page.get_by_role("alert").filter(has_text="Something went wrong").count() == 0, str(calls()))

@@ -331,7 +331,7 @@ function useFieldStays(root: React.RefObject<HTMLElement | null>, moving: React.
 export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string; onChanged: () => void }) {
   const { data, error, loading, reload } = useLoad(() => rpc<TaskDetail>("getTask", { task_id: taskId }), [taskId], { refreshMs: 15000 });
   const [eta, setEta] = useState("");
-  // The time choice that was pressed last. The press saves it, so nothing says about it what a typed time says before it is saved.
+  // The time choice that was pressed last. The press saves it, so while it is saved, or its failure stands there, nothing says about it what a typed time says before it is saved.
   const [chosen, setChosen] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [fail, setFail] = useState<{ key: string; message: string } | null>(null);
@@ -473,7 +473,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       }
       return null;
     } finally {
-      setBusy(null);
+      // Only its own: something else on the ticket may have been pressed since, and is still out.
+      setBusy((now) => (now === key ? null : now));
     }
   }
 
@@ -838,7 +839,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </div>
               <p className="mt-1.5 text-xs tabular-nums text-ink-3" aria-live="polite">
                 {picked ? (
-                  eta === chosen ? null : `${first} will see ${etaWords(picked, tz, true)}`
+                  eta === chosen && (busy === "eta" || fail?.key === "eta") ? null : `${first} will see ${etaWords(picked, tz, true)}`
                 ) : task.eta_older ? (
                   <>
                     This ETA is older than the new day, so {first} does not see it.{" "}
