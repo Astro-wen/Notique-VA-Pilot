@@ -2810,6 +2810,15 @@ def whose_sections(browser, session):
 
     seen = pressed("Tickets")
     check("R76: on a phone the section under the finger turns grey, and no longer when the page has changed", seen == (["Tickets"], 0) and "view=tasks" in page.url, f"{seen} {page.url}")
+    line = strip.get_by_role("button", name="Check-in")
+    label = lambda: line.evaluate("e => getComputedStyle(e).color")
+    rest = label()
+    touch("touchStart", middle("Check-in"))
+    page.wait_for_timeout(200)
+    held = label()
+    touch("touchCancel")
+    page.wait_for_timeout(200)
+    check("R76: its name turns darker with the ground, so it stays easy to read", [rest, held, label()] == ["rgb(107, 107, 107)", "rgb(64, 64, 64)", "rgb(107, 107, 107)"], f"{rest} {held} {label()}")
     x, y = middle("Check-in")
     touch("touchStart", (x, y))
     for step in range(1, 13):

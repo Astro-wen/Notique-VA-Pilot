@@ -441,7 +441,7 @@ export function Console() {
           {sections.map((n) => {
             const active = from ? n.key === from : n.key === view || n.also?.includes(view);
             return (
-              <button key={n.key} {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : cx("text-ink-3", PRESSED))}>
+              <button key={n.key} {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : cx("text-ink-3 hover:active:text-ink-2 data-pressed:text-ink-2", PRESSED))}>
                 {n.icon}
                 {n.label}
               </button>
