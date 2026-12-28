@@ -997,7 +997,7 @@ const IMAGE = /\.(png|jpe?g|webp|gif|heic)$/i;
 const triedInVain = (e: any): boolean => conversationProblem(e.error) === UNREADABLE || (e.error === NO_TEXT && !e.audio_path && !IMAGE.test(e.source_path ?? ""));
 
 /** The User has to add another copy. A VA may still try a recording or a screenshot again, and the User is not told to wait for that. */
-const needsCopy = (e: any): boolean => triedInVain(e) || [NO_SPEECH, NO_TEXT].includes(conversationProblem(e.error) ?? "");
+const needsCopy = (e: any): boolean => triedInVain(e) || [NO_SPEECH, NO_TEXT, FILE_MISSING].includes(conversationProblem(e.error) ?? "");
 
 function stripEvent(e: any, forAgent = false, withUnverified = false): EventRow {
   const { raw_text: _r, stt_id: _s, source_path: _p, submitted_by: _b, created_by: _c, ...rest } = e;

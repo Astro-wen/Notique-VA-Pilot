@@ -8710,12 +8710,14 @@ test("hm2-3: a recording without speech and a screenshot without text ask the Us
   const picture = talkOf("Texts of Sunday", "There is no text in this file. Ask for another copy.", { source: "text_thread", audio_path: null, source_path: "a/x.png" });
   const slip = talkOf("Kitchen talk", "We could not read this conversation.");
   const byVa = talkOf("From the VA", silent.error, { created_by: VA.id });
-  assert.deepEqual((await onHome()).filter((w) => w.kind === "unread").map((w) => w.id).sort(), [silent.id, picture.id].sort());
+  // Nothing of it is kept that a second try could read.
+  const gone = talkOf("Porch texts", "The file is missing. Delete this and add it again.", { source: "text_upload", audio_path: null, source_path: "a/y.png" });
+  assert.deepEqual((await onHome()).filter((w) => w.kind === "unread").map((w) => w.id).sort(), [silent.id, picture.id, gone.id].sort());
   const page = async (who: typeof user) => ((await who("getProject", { project_id: PROJECT })).failedUploads as Row[]).filter((f) => f.unreadable).map((f) => f.id).sort();
-  assert.deepEqual(await page(user), [silent.id, picture.id, byVa.id].sort());
+  assert.deepEqual(await page(user), [silent.id, picture.id, byVa.id, gone.id].sort());
   assert.deepEqual(await page(va), []);
   const queue = await va("vaQueue", { agent_id: USER.id });
-  assert.deepEqual([silent, picture, slip].map((row) => "no_retry" in (queue.processing as Row[]).find((e) => e.id === row.id)!), [false, false, false]);
+  assert.deepEqual([silent, picture, slip, gone].map((row) => "no_retry" in (queue.processing as Row[]).find((e) => e.id === row.id)!), [false, false, false, false]);
 });
 
 test("R71: home gets what could not be read and does not wait on the User, and which of it another copy ends", async () => {
