@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Users, X } from "lucide-react";
@@ -106,7 +106,7 @@ export function Console() {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [counts, setCounts] = useState<{ queue: number; tasks: number; checkin?: number; mail?: number } | null>(null);
 
-  // The address says whose work this is. It is read once each time it changes, so a choice made in the header stands.
+  // The address says whose work this is. It is read once each time it changes, so a choice made on the page stands.
   const readParams = useRef<typeof params | null>(null);
   useEffect(() => {
     if (agents.length === 0) return;
@@ -166,19 +166,22 @@ export function Console() {
     };
   }, [waiting, params]);
 
+  // The numbers stand under the User's name. An answer about the one before does not count.
+  const counted = useRef(agentId);
   const refreshCounts = useCallback(() => {
     if (!agentId) return;
     rpc<{ queue: number; tasks: number; checkin?: number; mail?: number }>("vaCounts", { agent_id: agentId })
-      .then(setCounts)
+      .then((r) => counted.current === agentId && setCounts(r))
       .catch(() => {});
   }, [agentId]);
 
   useEffect(() => {
+    counted.current = agentId;
     setCounts(null);
     refreshCounts();
     const id = window.setInterval(() => document.visibilityState === "visible" && refreshCounts(), 30000);
     return () => window.clearInterval(id);
-  }, [refreshCounts]);
+  }, [agentId, refreshCounts]);
 
   const go = useCallback(
     (next: VaView, extra?: Record<string, string | undefined>) => {
@@ -210,6 +213,8 @@ export function Console() {
     if (mustStay()) return;
     serve(id);
     refresh();
+    // Today is about everyone. It stays as it is, and only the numbers under the name change.
+    if (view === "today") return;
     go(afterSwitch(view, !!params.get("task")), { agent: id });
   }
 
@@ -260,6 +265,35 @@ export function Console() {
     strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [section]);
 
+  /** Who is served, to read and to change. It stands over that User's sections in the sidebar, and in the header where there is no sidebar: on a phone and beside a conversation. */
+  const served = (sidebar: boolean) =>
+    agents.length > 0 && agent ? (
+      <div data-tour="agent-select" className={cx("min-w-0 items-center text-[13px] text-ink-3", sidebar ? "mb-1 mt-4 flex flex-wrap gap-x-2 px-2.5" : "flex gap-2", !sidebar && !focus && "md:hidden")}>
+        {agents.length === 1 ? (
+          <span className={cx("text-sm font-medium text-ink", sidebar && "w-full truncate")} title={sidebar ? agent.name : undefined}>
+            <span className="sr-only">User </span>
+            {agent.name}
+          </span>
+        ) : (
+          <Select aria-label="User" className={cx("!h-8 min-w-0 font-medium text-ink", sidebar ? "-mx-2.5 !w-[calc(100%+1.25rem)] truncate !pl-1.5 !pr-1" : "!w-auto max-w-56 sm:max-w-72")} value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
+            {agents.includes(agent) ? null : (
+              <option value={agent.id} hidden>
+                {agent.name}
+              </option>
+            )}
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+                {a.id !== agent.id && a.pending_events ? ` (${a.pending_events} to verify)` : ""}
+              </option>
+            ))}
+          </Select>
+        )}
+        <AboutUser user={agent} />
+        <span className={cx("text-xs", sidebar ? "ml-auto leading-6" : "hidden md:inline")}>{tzAbbr(agent.timezone)}</span>
+      </div>
+    ) : null;
+
   return (
     <div className="flex min-h-screen flex-col">
       <Coach name="va" steps={vaHelp(me, agent?.name ?? null, view)} about={agentId} ready={!!agent} primary />
@@ -268,58 +302,35 @@ export function Console() {
           <Logo />
         </Link>
         <div className="ml-auto flex min-w-0 items-center gap-3">
-          {agents.length > 0 && agent && view !== "today" ? (
-            <div data-tour="agent-select" className="flex min-w-0 items-center gap-2 text-[13px] text-ink-3">
-              {agents.length === 1 ? (
-                <span className="text-sm font-medium text-ink">
-                  <span className="sr-only">User </span>
-                  {agent.name}
-                </span>
-              ) : (
-                <Select aria-label="User" className="!h-8 !w-auto min-w-0 max-w-56 font-medium text-ink sm:max-w-72" value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
-                  {agents.includes(agent) ? null : (
-                    <option value={agent.id} hidden>
-                      {agent.name}
-                    </option>
-                  )}
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                      {a.id !== agent.id && a.pending_events ? ` (${a.pending_events} to verify)` : ""}
-                    </option>
-                  ))}
-                </Select>
-              )}
-              <AboutUser user={agent} />
-              <span className="hidden text-xs md:inline">{tzAbbr(agent.timezone)}</span>
-            </div>
-          ) : null}
+          {view === "today" ? null : served(false)}
           <UserMenu />
         </div>
       </header>
 
       <div className="flex flex-1">
-        {!focus ? (
-          <nav aria-label="Sections" className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 md:flex">
-            {sections.map((n, i) => {
-              const active = from ? n.key === from : n.key === view || n.also?.includes(view);
-              // Today counts what everyone wrote. The others count one User's work, so on Today they are left out.
-              const count = n.key === "today" ? waiting : view === "today" ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
-              return (
-                <button key={n.key} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
+        {/* Beside a conversation it is only out of sight: words typed in About and not saved are kept in it. */}
+        <nav aria-label="Sections" className={cx("sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 overflow-x-clip", !focus && "md:flex")}>
+          {sections.map((n, i) => {
+            const active = from ? n.key === from : n.key === view || n.also?.includes(view);
+            // Today counts what everyone wrote. The others count the work of the User named above them.
+            const count = n.key === "today" ? waiting : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
+            return (
+              <Fragment key={n.key}>
+                <button onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
                   {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}
                 </button>
-              );
-            })}
-            {me?.profile.role === "admin" ? (
-              <Link href="/admin" className="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
-                <Users className="h-4 w-4" /> People
-              </Link>
-            ) : null}
-          </nav>
-        ) : null}
+                {n.key === "today" ? served(true) : null}
+              </Fragment>
+            );
+          })}
+          {me?.profile.role === "admin" ? (
+            <Link href="/admin" className="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page">
+              <Users className="h-4 w-4" /> People
+            </Link>
+          ) : null}
+        </nav>
 
         <main className={cx("min-w-0 flex-1", focus ? nav && "lg:flex lg:h-[calc(100dvh-3.5rem)] lg:flex-col" : "px-4 py-5 pb-24 md:px-6 md:pb-8")}>
           <Fold open={lost.open && !!nav} enter className="sticky top-14 z-20 shrink-0">
