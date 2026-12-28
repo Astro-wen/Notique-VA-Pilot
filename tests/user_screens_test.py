@@ -2780,6 +2780,23 @@ def whose_sections(browser, session):
     check("R76: the marked line stays as it is", ground(marked) == MARKED, ground(marked))
     page.mouse.up()
     page.mouse.move(900, 600)
+    # A pen lifted beside the line sends its end elsewhere, so the line clears when the pen leaves it.
+    line = side(page).get_by_role("button", name="Tickets")
+    at = line.bounding_box()
+    x, y = at["x"] + 60, at["y"] + at["height"] / 2
+    pen_ = ctx.new_cdp_session(page)
+    pen = lambda kind, x, down: pen_.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left" if down or kind != "mouseMoved" else "none", "buttons": 1 if down else 0, "clickCount": 1, "pointerType": "pen"})
+    pen("mouseMoved", x, False)
+    pen("mousePressed", x, True)
+    page.wait_for_timeout(100)
+    seen = [ground(line)]
+    for step in range(1, 6):
+        pen("mouseMoved", x + 120 * step, True)
+    pen("mouseReleased", x + 600, False)
+    page.wait_for_timeout(300)
+    seen += [ground(line), line.evaluate("e => 'pressed' in e.dataset")]
+    check("R76: a pen that slides off a line and lifts beside it leaves nothing grey", seen == [PRESSED, PLAIN, False] and "view=tasks" not in page.url, f"{seen} {page.url}")
+    page.mouse.move(900, 600)
     line = side(page).get_by_role("button", name="Tickets")
     line.focus()
     page.keyboard.down("Space")

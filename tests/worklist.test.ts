@@ -188,6 +188,16 @@ test("R75: work needed by an hour under two hours away says how long is left, as
   const night = row({ promised: "2026-12-24", day_time: "12:30 AM" }, la(23, 23, 45));
   assert.deepEqual(night, ["eta", -2, "45 minutes left", "plain", true]);
   assert.deepEqual(row({ promised: "2026-12-24", day_time: "12:30 AM" }, la(23, 22, 29)), ["eta", -2, "Due tomorrow", "plain", undefined]);
+  // Waiting, with an ETA after the hour: the words, the tone such a row always had, and no mark.
+  assert.deepEqual(row({ status: "waiting", eta: la(23, 17).toISOString() }, la(23, 8, 30)), ["tickets", 3, "30 minutes left, waiting on Jarvis", "late", undefined]);
+  // The hour is the User's: 9 AM in Denver is an hour earlier.
+  assert.deepEqual([placeTicket(nine, la(23, 7, 30), DENVER, "Morgan")?.reason, placeTicket(nine, la(23, 7, 30), DENVER, "Morgan")?.soon], ["30 minutes left", true]);
+  // The words and the mark reach the row of the list, and for an admin nothing that is only near stands under Late.
+  const list = (admin: boolean) => buildWorklist({ users: [JARVIS], clients: [], tickets: [nine], conversations: [], notes: [], watched: [], lastActivity: new Map(), activityComplete: true, senders: [], admin, ...(admin ? { assistants: new Map() } : {}) }, la(23, 8, 30));
+  const rows = (admin: boolean) => list(admin).groups.flatMap((g) => g.items.filter((i) => i.kind === "ticket").map((i) => [g.key, i.reason, i.tone, i.soon]));
+  assert.deepEqual(rows(false), [["tickets", "30 minutes left", "today", true]]);
+  assert.deepEqual(rows(true), [["tickets", "30 minutes left", "today", true]]);
+  assert.equal(wrongOn(list(true)), wrongOn(buildWorklist({ users: [JARVIS], clients: [], tickets: [nine], conversations: [], notes: [], watched: [], lastActivity: new Map(), activityComplete: true, senders: [], admin: true, assistants: new Map() }, la(23, 6, 30))));
 });
 
 test("R75: a conversation under two hours says so on Today, and the day it has to be verified by reads as before", () => {
