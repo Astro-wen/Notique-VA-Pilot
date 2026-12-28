@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Mail, Phone } from "lucide-react";
 import { rpc } from "@/lib/client/api";
@@ -8,15 +8,16 @@ import type { AgentSummary, UserNote } from "@/lib/types";
 import { userGone } from "@/lib/words";
 import { Button, ErrorNote, Modal, Spinner, Textarea, useLoad, useToast } from "../ui";
 
+// The words typed here, by User, with the version they were typed over. Closed by accident they are there again. newer:
+// somebody saved while they were being typed. dropped: Cancel was pressed, so they go once the window has closed.
+export type AboutDrafts = Record<string, { body: string; seen: string | null; newer?: UserNote; dropped?: true } | undefined>;
+
 /** The link beside the User's name, and the window behind it: how to reach the User, and what the VAs wrote down for each other. */
-export function AboutUser({ user }: { user: AgentSummary }) {
+export function AboutUser({ user, words: [drafts, setDrafts] }: { user: AgentSummary; words: [AboutDrafts, Dispatch<SetStateAction<AboutDrafts>>] }) {
   const first = user.name.split(" ")[0];
   const toast = useToast();
   const { data, error, reload } = useLoad(() => rpc<UserNote | null>("userNote", { agent_id: user.id }), [user.id]);
   const [open, setOpen] = useState(false);
-  // The words typed here, by User, with the version they were typed over. Closed by accident they are there again. newer:
-  // somebody saved while they were being typed. dropped: Cancel was pressed, so they go once the window has closed.
-  const [drafts, setDrafts] = useState<Record<string, { body: string; seen: string | null; newer?: UserNote; dropped?: true } | undefined>>({});
   const draft = drafts[user.id];
   const newer = draft?.newer;
   const setDraft = (next: typeof draft) => setDrafts((all) => ({ ...all, [user.id]: next }));

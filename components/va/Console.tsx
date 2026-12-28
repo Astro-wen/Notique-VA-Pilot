@@ -21,7 +21,7 @@ import { Qc } from "./Qc";
 import { Checkin } from "./Checkin";
 import { AgentPreview } from "./AgentPreview";
 import { Today } from "./Today";
-import { AboutUser } from "./AboutUser";
+import { AboutUser, type AboutDrafts } from "./AboutUser";
 import { afterSwitch, tabTitle } from "./words";
 
 export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "preview";
@@ -278,6 +278,8 @@ export function Console() {
     strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [section]);
 
+  // Shared by the two places About opens from.
+  const aboutWords = useState<AboutDrafts>({});
   /** Who is served, to read and to change. It stands over that User's sections in the sidebar, and in the header where there is no sidebar: on a phone and beside a conversation. */
   const served = (sidebar: boolean) =>
     agents.length > 0 && agent ? (
@@ -302,7 +304,7 @@ export function Console() {
             ))}
           </Select>
         )}
-        <AboutUser user={agent} />
+        <AboutUser user={agent} words={aboutWords} />
         <span className={cx("text-xs", sidebar ? "ml-auto leading-6" : "hidden md:inline")}>{tzAbbr(agent.timezone)}</span>
       </div>
     ) : null;
@@ -321,7 +323,7 @@ export function Console() {
       </header>
 
       <div className="flex flex-1">
-        {/* Beside a conversation it is only out of sight: words typed in About and not saved are kept in it. */}
+        {/* Beside a conversation it is only out of sight, so on return it stands there whole. */}
         <nav aria-label="Sections" className={cx("sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 overflow-x-hidden overflow-y-auto", !focus && "md:flex")}>
           {sections.map((n, i) => {
             const active = from ? n.key === from : n.key === view || n.also?.includes(view);

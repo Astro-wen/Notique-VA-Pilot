@@ -2657,6 +2657,16 @@ def whose_sections(browser, session):
     ctx.close()
     ME["profile"]["role"] = role
 
+    ctx, page = opened("/va?view=queue", viewport={"width": 1024, "height": 700})
+    page.locator("[data-tour=agent-select]:visible").get_by_role("button", name="About Jarvis").click()
+    page.get_by_role("dialog").get_by_role("textbox").fill("Texts in the morning")
+    page.keyboard.press("Escape")
+    page.get_by_role("dialog").wait_for(state="hidden")
+    page.set_viewport_size({"width": 700, "height": 700})
+    page.locator("header").get_by_role("button", name="About Jarvis").click()
+    check("R69: words typed in About and not saved are there in the header too", page.get_by_role("dialog").get_by_role("textbox").input_value() == "Texts in the morning")
+    ctx.close()
+
     ctx, page = opened("/va", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     check("R69: on a phone Today names no User", shown(page).count() == 0)
     page.locator("nav[aria-label=Sections]:visible").get_by_role("button", name="Conversations").click()
