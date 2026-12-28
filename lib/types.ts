@@ -669,6 +669,8 @@ export interface ProjectListItem extends Project {
   with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; day_met?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** As on a Task. */ title_parts?: AmountPart[]; seen_by?: string; }[];
   /** Uploads that could not be read. */
   failed_events?: number;
+  /** Those of them that do not wait on the User, for home. Only she gets it, and none of a past client. */
+  not_read?: { id: string; title: string; /** Another copy is needed, so nobody tries it again. */ unreadable?: true }[];
   /** Notes that ask the User for a yes or no. */
   to_confirm?: number;
   /** Her notes with a day in the next week, the soonest first. Only she gets it, and what was finished. */

@@ -8718,6 +8718,41 @@ test("hm2-3: a recording without speech and a screenshot without text ask the Us
   assert.deepEqual([silent, picture, slip].map((row) => "no_retry" in (queue.processing as Row[]).find((e) => e.id === row.id)!), [false, false, false]);
 });
 
+test("R71: home gets what could not be read and does not wait on the User, and which of it another copy ends", async () => {
+  const at = "2026-12-26T02:01:00.000Z";
+  const talkOf = (title: string, error: string, more: Row = {}) => {
+    const row: Row = { id: randomUUID(), project_id: PROJECT, agent_id: USER.id, created_by: USER.id, title, source: "note", status: "failed", event_type: "note", audio_path: null, source_path: null, occurred_at: at, created_at: at, error, settles: [], ...more };
+    tables.events.push(row);
+    return row;
+  };
+  const card = async () => (await user("listProjects", {}) as unknown as Row[]).find((p) => p.id === PROJECT) as Row;
+  assert.deepEqual((await card()).not_read, []);
+  const slip = talkOf("Note about Ruth", "We could not read this conversation.");
+  const byVa = talkOf("From the VA", "This file could not be read. Ask for another copy.", { created_by: VA.id, source_path: "a/x.docx" });
+  const lost = talkOf("Offer letter", "This file could not be read. Ask for another copy.", { source_path: "a/y.docx" });
+  talkOf("Closing date", "We could not read this conversation.", { source: "email", created_by: null });
+  // The one to add again is said once, in what waits. Nobody is told of the email.
+  const home = await card();
+  assert.deepEqual([...home.not_read].sort((a: Row, b: Row) => a.title.localeCompare(b.title)), [{ id: byVa.id, title: "From the VA", unreadable: true }, { id: slip.id, title: "Note about Ruth" }]);
+  assert.deepEqual(home.waiting.filter((w: Row) => w.kind === "unread").map((w: Row) => w.id), [lost.id]);
+  assert.equal(home.failed_events, 3);
+  // Home and the page of the client say the same of each.
+  const page = (await user("getProject", { project_id: PROJECT })).failedUploads as Row[];
+  assert.deepEqual(page.map((f) => [f.id, !!f.unreadable]).sort(), [[slip.id, false], [byVa.id, true], [lost.id, true]].sort());
+  // Tried again it is gone while it is read, and it waits on the User once no try can help.
+  slip.status = "extracting";
+  assert.deepEqual((await card()).not_read.map((f: Row) => f.id), [byVa.id]);
+  Object.assign(slip, { status: "failed", error: "There is no text in this file. Ask for another copy." });
+  const after = await card();
+  assert.deepEqual([after.not_read.map((f: Row) => f.id), after.waiting.filter((w: Row) => w.kind === "unread").map((w: Row) => w.id).sort()], [[byVa.id], [slip.id, lost.id].sort()]);
+  // Staff read of it on their own pages, and nobody is told of it for a past client.
+  assert.equal("not_read" in (await va("listProjects", { agent_id: USER.id }) as unknown as Row[]).find((p) => p.id === PROJECT)!, false);
+  const project = tables.projects.find((p) => p.id === PROJECT) as Row;
+  project.archived_at = at;
+  assert.equal((await card()).not_read.length, 0);
+  project.archived_at = null;
+});
+
 test("es3-2: a question that was answered already closes the older one it replaces", async () => {
   const OLD = { section: "questions", statement: "Is the porch fixed before the photographer comes on Tuesday, January 5 at 1 PM?" };
   const NEW = { section: "questions", statement: "Is the porch fixed before the photographer comes on Thursday, January 7 at 1 PM?" };

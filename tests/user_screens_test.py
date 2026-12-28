@@ -108,7 +108,7 @@ def handle(fn, a):
         return [dict(PROJECT, event_count=2, pending_events=1, open_tasks=len(ts), needs_answer=int(bool(S.get("question"))), waiting=waiting_rows(),
                      suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
                      with_assistant=[{"id": t["id"], "title": t["title"], "title_parts": t.get("title_parts"), "eta": t["eta"], "status": t["status"], "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "seen_by": t.get("seen_by"), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
-                     failed_events=0, to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
+                     failed_events=len(S.get("not_read", [])), not_read=S.get("not_read", []), to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
         return {"project": dict(PROJECT, **S.get("own", {})), "agent": {"id": UID, "name": "Jarvis Lin", "timezone": "America/Los_Angeles"}, "va": {"id": "va1", "name": "VA1"},
                 "events": [e for e in (event(EV2, "Texts: add Irvine to the list", "ready"), dict(event(EV1, "Office meeting", "submitted"), verified_by="Aaron Wen"), *S.get("earlier", [])) if e["id"] != S.get("moved")], "processingEvents": 0,
@@ -1433,6 +1433,49 @@ def clients(browser, session):
     page.go_back()
     page.wait_for_timeout(800)
     check("Back does not lead to the client that is gone", page.url == f"{BASE}/agent" and page.locator("[data-tour='project-list']").count() == 1, page.url)
+
+    # What could not be read, above the heading. rows[1] is Nora Beck, rows[2] Lena Duarte, rows[3] Irene Sato.
+    slip = lambda i, title, **more: {"id": f"u{i}", "title": title, **more}
+    rows[1].update(failed_events=1, not_read=[slip(4, "Walk through")])
+    rows[2].update(failed_events=3, not_read=[slip(5, "Kitchen talk"), slip(6, "Porch talk")], waiting=[{"kind": "unread", "id": "u3", "text": "broken.docx"}])
+    rows[3].update(failed_events=1, not_read=[slip(7, "From the VA", unreadable=True)])
+    rows[4].update(failed_events=1, not_read=[], waiting=[{"kind": "unread", "id": "u8", "text": "Offer letter.docx"}])
+    rows[-1].update(failed_events=1, not_read=[])
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("[data-tour='project-list']")
+    lines = page.locator("[data-tour='home-not-read'] button")
+    said = [" ".join(t.split()) for t in lines.all_inner_texts()]
+    check("R71: home says for each client what could not be read, and promises a second try only where one comes", said == ["We could not read a conversation with Nora Beck. VA1 will try again.", "We could not read 2 conversations with Lena Duarte. VA1 will try again.", "We could not read a conversation with Irene Sato."], str(said))
+    check("R71: it stands between Add conversation and the heading", said and page.locator("[data-tour='add-conversation']").bounding_box()["y"] < lines.first.bounding_box()["y"] < lines.last.bounding_box()["y"] < page.locator("h1").bounding_box()["y"])
+    check("R71: what the User has to add again is said once, in what waits", main().count("Offer letter.docx") == 1 and main().count("broken.docx") == 1 and "Hugo Marchetti" not in " ".join(said) and "Offer letter.docx" in page.inner_text("[data-tour='home-waiting']"), main()[:400])
+    check("R71: nothing of it is said again on the rows of the clients", "Could not read" not in page.inner_text("[data-tour='project-list']"))
+    page.click("button:has-text('Past clients')")
+    check("R71: a past client keeps its line, as nothing else says it", "Could not read a conversation" in page.locator("[data-tour='project-list'] li", has_text="Jonas Pike").inner_text())
+    if said:
+        lines.first.tap()
+        page.wait_for_url(lambda u: "project=c1" in u)
+        check("R71: a tap opens that client at the conversation", "show=u4" in page.url, page.url)
+    for r in rows:
+        r.update(failed_events=0, not_read=[], waiting=[])
+    rows[1].update(failed_events=1)
+    rows[1].pop("not_read")
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("[data-tour='project-list']")
+    check("R71: where the top does not say it, the row does", lines.count() == 0 and page.inner_text("h1") == "Nothing is waiting on you" and "Could not read a conversation" in page.locator("[data-tour='project-list'] li", has_text="Nora Beck").inner_text(), main()[:300])
+    alone = [dict(rows[1], not_read=[slip(4, "Note about Nora Beck")])]
+    everyone, rows[:] = rows[:], alone
+    page.reload()
+    page.wait_for_selector("[data-tour='project-list']")
+    check("R71: with one client the conversation has its name, as on the page of the client", 'We could not read "Note about Nora Beck". VA1 will try again. Nothing is waiting on you' in main() and main().lower().count("could not read") == 1, main()[:300])
+    ME.pop("assistant")
+    page.reload()
+    page.wait_for_selector("[data-tour='project-list']")
+    check("R71: without an assistant it is Notique that tries again", 'We could not read "Note about Nora Beck". We will try again.' in main(), main()[:300])
+    ME["assistant"] = "VA1"
+    rows[:] = [dict(r, failed_events=0, not_read=[]) for r in everyone]
+    page.reload()
+    page.wait_for_selector("[data-tour='project-list']")
+    check("R71: once it is read, nothing of it is left", "ould not read" not in main(), main()[:300])
     check("Nothing on home reaches past the side", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
     check("No script errors with many clients", not errors, "; ".join(errors)[:300])
     ctx.close()
@@ -2432,6 +2475,7 @@ def staff_look(browser, session):
     before = copy.deepcopy(ME)
     S.update(fresh_state())
     S["tasks"][0]["maybe_dropped"] = "Call with Dana"
+    S["not_read"] = [{"id": "u4", "title": "Walk through"}]
     # A request that a VA has opened, with words of everybody on it.
     asked = S["tasks"][1]
     asked["seen_by"] = "VA1"
@@ -2488,6 +2532,7 @@ def staff_look(browser, session):
     for press in ("Got it", "Add conversation", "Still need it", "Cancel request", "New request", "New client"):
         check(f"A26: the home that staff see has no {press}", press in hers and frame.locator(f"button:text-is('{press}')").count() == 0)
         hers = hers.replace(press, "")
+    check("R71: staff read there too that a conversation could not be read", 'We could not read "Walk through". VA1 will try again.' in words(frame), words(frame))
     check("A26: apart from the buttons it is word for word what the User reads", words(frame) == " ".join(hers.split()), f"{words(frame)} | {hers}")
     check("A26: it says whose home it is, and leads back to the ticket", page.get_by_text("What Jarvis sees").count() == 1 and page.locator("button:text-is('Back to ticket')").count() == 1)
     reads = {"getProject", "getTask", "previewHome", "listProjects", "me", "userNote", "vaCounts", "vaMessages", "notiqueContact"}

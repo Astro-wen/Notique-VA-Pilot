@@ -2337,9 +2337,12 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
     forHer ? comingFor(agentId, projects.filter((p) => !p.is_own && !p.archived_at).map((p) => p.id), settled) : [],
     forHer ? onlyPeople(events) : new Set<string>(),
   ]);
-  // What she handed in and nobody can read is lost until she adds it again.
+  const notRead = new Map<string, NonNullable<ProjectListItem["not_read"]>>();
+  // What she handed in and nobody can read is lost until she adds it again. The rest does not wait on her.
   if (hers) for (const p of projects.filter((x) => !x.archived_at)) {
-    const lost = stillUnread(events.filter((e) => e.project_id === p.id)).filter((e) => e.source !== "email" && e.created_by === agentId && needsCopy(e));
+    const failed = stillUnread(events.filter((e) => e.project_id === p.id)).filter((e) => e.source !== "email");
+    const lost = failed.filter((e) => e.created_by === agentId && needsCopy(e));
+    notRead.set(p.id, failed.filter((e) => !lost.includes(e)).map((e) => ({ id: e.id, title: e.title, ...(needsCopy(e) ? { unreadable: true as const } : {}) })));
     if (lost.length) hers.waiting.set(p.id, [...(hers.waiting.get(p.id) ?? []), ...lost.map((e): WaitingRow => ({ kind: "unread", id: e.id, text: e.title }))]);
   }
   const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
@@ -2361,7 +2364,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       with_assistant: going.filter((t) => t.project_id === p.id).map(row),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: stillUnread(ev).filter((e) => e.source !== "email").length,
-      ...(hers ? { waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : struck.has(r.id) && r.kind !== "wrote" ? { ...r, title_parts: struck.get(r.id) } : r)).map((r) => (r.kind === "ready" && after?.get(r.id)?.length ? { ...r, changed: true } : r)), to_confirm: hers.confirm.get(p.id) ?? 0, coming: coming.filter((c) => c.project_id === p.id).map((c) => ({ id: c.id, day: c.day, text: c.text, unverified: c.unverified, ...(c.said ? { said: true } : {}) })), finished: (finished.get(p.id) ?? []).map((t) => ({ ...t, title_parts: struck.get(t.id) })) } : {}),
+      ...(hers ? { not_read: notRead.get(p.id) ?? [], waiting: (hers.waiting.get(p.id) ?? []).map((r) => (r.kind === "question" ? { ...r, request: row(tasks.find((t) => t.id === r.id)) } : struck.has(r.id) && r.kind !== "wrote" ? { ...r, title_parts: struck.get(r.id) } : r)).map((r) => (r.kind === "ready" && after?.get(r.id)?.length ? { ...r, changed: true } : r)), to_confirm: hers.confirm.get(p.id) ?? 0, coming: coming.filter((c) => c.project_id === p.id).map((c) => ({ id: c.id, day: c.day, text: c.text, unverified: c.unverified, ...(c.said ? { said: true } : {}) })), finished: (finished.get(p.id) ?? []).map((t) => ({ ...t, title_parts: struck.get(t.id) })) } : {}),
       last_activity: last,
     };
   });
