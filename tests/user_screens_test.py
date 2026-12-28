@@ -2593,6 +2593,30 @@ def whose_sections(browser, session):
     page.wait_for_url("**view=queue**")
     page.wait_for_timeout(500)
     check("R69: the numbers and the place are the same on Conversations", beside(page) == ["36", "5", "6", "7", "8"] and shown(page).count() == 1 and shown(page).bounding_box()["y"] < top("Conversations"), str(beside(page)))
+    # The work goes on while the page is open.
+    numbers["user2"] = (6, 6, 7, 8)
+    side(page).get_by_role("button", name="Tickets").click()
+    page.wait_for_url("**view=tasks**")
+    page.wait_for_timeout(500)
+    check("R69: another page asks for the numbers again", beside(page)[1] == "6", str(beside(page)))
+    numbers["user2"] = (7, 6, 7, 8)
+    hold["counts"] = "user2"
+    late.clear()
+    seen_again = "document.dispatchEvent(new Event('visibilitychange'))"
+    page.evaluate(seen_again)
+    page.wait_for_timeout(300)
+    check("R69: while they are asked again the ones before stay", len(late) == 1 and beside(page)[1] == "6", f"{len(late)} {beside(page)}")
+    hold["counts"] = None
+    numbers["user2"] = (8, 6, 7, 8)
+    page.evaluate(seen_again)
+    page.wait_for_timeout(300)
+    check("R69: so does the tab when it is seen again", beside(page)[1] == "8", str(beside(page)))
+    for send in late:
+        send()
+    page.wait_for_timeout(300)
+    check("R69: an older answer that comes last does not count", beside(page)[1] == "8", str(beside(page)))
+    side(page).get_by_role("button", name="Conversations").click()
+    page.wait_for_url("**view=queue**")
     pick.select_option("user0")
     page.wait_for_url("**agent=user0**")
     page.wait_for_timeout(500)

@@ -166,22 +166,35 @@ export function Console() {
     };
   }, [waiting, params]);
 
-  // The numbers stand under the User's name. An answer about the one before does not count.
-  const counted = useRef(agentId);
+  // The numbers stand under the User's name. An answer about the one before does not count, nor one older than what is shown.
+  const counted = useRef({ user: agentId, asked: 0, shown: 0 });
   const refreshCounts = useCallback(() => {
     if (!agentId) return;
+    const turn = ++counted.current.asked;
     rpc<{ queue: number; tasks: number; checkin?: number; mail?: number }>("vaCounts", { agent_id: agentId })
-      .then((r) => counted.current === agentId && setCounts(r))
+      .then((r) => {
+        if (counted.current.user !== agentId || turn < counted.current.shown) return;
+        counted.current.shown = turn;
+        setCounts(r);
+      })
       .catch(() => {});
   }, [agentId]);
 
   useEffect(() => {
-    counted.current = agentId;
+    counted.current.user = agentId;
     setCounts(null);
+  }, [agentId]);
+  // As often as the lists beside them, so the two agree. Until the answer is there the numbers stay.
+  useEffect(() => {
     refreshCounts();
-    const id = window.setInterval(() => document.visibilityState === "visible" && refreshCounts(), 30000);
-    return () => window.clearInterval(id);
-  }, [agentId, refreshCounts]);
+    const again = () => document.visibilityState === "visible" && refreshCounts();
+    const id = window.setInterval(again, 30000);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [refreshCounts, view]);
 
   const go = useCallback(
     (next: VaView, extra?: Record<string, string | undefined>) => {
