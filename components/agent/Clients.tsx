@@ -14,6 +14,9 @@ const MANY = 10;
 /** Offers shown before "Show all". */
 const OFFERS = 3;
 
+/** Clients with a conversation that could not be read, shown before "Show all". */
+const NOT_READ = 3;
+
 /** The clients the assistant has offers for that wait for a yes. Those on a past one stay on its row. */
 export const offering = (projects: ProjectListItem[]): ProjectListItem[] => currentClients(projects).filter((p) => p.suggested);
 
@@ -52,9 +55,11 @@ export const withNotRead = (projects: ProjectListItem[]): ProjectListItem[] => c
 
 /** What could not be read, by client, in the words of the client's page. Each opens the client there. */
 export function NotRead({ clients, alone, va, className, onOpen }: { clients: ProjectListItem[]; /** The User has one client, so nobody has to be told whose it is. */ alone: boolean; /** Her assistant's first name. */ va: string | null; className?: string; onOpen: (id: string, conversation: string) => void }) {
+  const [all, setAll] = useState(false);
+  const shown = all || clients.length <= NOT_READ + 1 ? clients : clients.slice(0, NOT_READ);
   return (
     <div className={cx("space-y-2.5", className)} data-tour="home-not-read">
-      {clients.map((p) => {
+      {shown.map((p) => {
         const failed = p.not_read ?? [];
         const what = failed.length > 1 ? `${failed.length} conversations with ${p.client_name}` : alone ? `"${failed[0].title}"` : `a conversation with ${p.client_name}`;
         return (
@@ -67,6 +72,11 @@ export function NotRead({ clients, alone, va, className, onOpen }: { clients: Pr
           </button>
         );
       })}
+      {shown.length < clients.length ? (
+        <Button variant="link" size="sm" onClick={() => setAll(true)}>
+          Show all {clients.length}
+        </Button>
+      ) : null}
     </div>
   );
 }

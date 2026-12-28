@@ -1455,6 +1455,20 @@ def clients(browser, session):
         lines.first.tap()
         page.wait_for_url(lambda u: "project=c1" in u)
         check("R71: a tap opens that client at the conversation", "show=u4" in page.url, page.url)
+    # Many at once, as when the reading service is down.
+    more = page.locator("[data-tour='home-not-read'] button:text-is('Show all 5')")
+    for count in (4, 5):
+        for i, r in enumerate(rows):
+            r.update(failed_events=int(1 <= i <= count), not_read=[slip(i, "Walk through")] if 1 <= i <= count else [], waiting=[])
+        page.goto(f"{BASE}/agent")
+        page.wait_for_selector("[data-tour='project-list']")
+        if count == 4:
+            check("R71: four lines stand without a fold", lines.count() == 4 and "Show all 4" not in page.inner_text("[data-tour='home-not-read']"), page.inner_text("[data-tour='home-not-read']"))
+    check("R71: of more, three stand above the heading, and the rest behind Show all", lines.count() == 4 and more.count() == 1 and lines.last.bounding_box()["y"] < page.locator("h1").bounding_box()["y"], page.inner_text("[data-tour='home-not-read']"))
+    if more.count():
+        more.tap()
+        page.wait_for_timeout(300)
+        check("R71: Show all brings them all, and goes", lines.count() == 5 and more.count() == 0, page.inner_text("[data-tour='home-not-read']"))
     for r in rows:
         r.update(failed_events=0, not_read=[], waiting=[])
     rows[1].update(failed_events=1)
