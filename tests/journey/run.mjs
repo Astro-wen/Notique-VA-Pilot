@@ -397,6 +397,8 @@ async function main() {
       await sleep(1500);
       await shot(desk, "va-today");
       await section(/^(Queue|Conversations)/);
+      // The sidebar names the User on Today too, so the page itself has to be there before a User is chosen.
+      await desk.getByRole("heading", { name: "Conversations", level: 1 }).waitFor();
       await desk.locator('[data-tour="agent-select"]:visible').waitFor();
       // A VA with several Users picks the one whose client this is. With one User there is nothing to pick.
       const users = desk.getByRole("combobox", { name: "User", exact: true });
