@@ -11,7 +11,7 @@ import { RowTitle } from "../Amounts";
 import { useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { Button, Card, Fold, SectionTitle, cx } from "../ui";
-import { Clients, NotRead, Offers, offering, withNotRead } from "./Clients";
+import { Clients, NotRead, Offers, notReadShown, offering, withNotRead } from "./Clients";
 import { ComingUp } from "./ComingUp";
 import { Finished } from "./Finished";
 import { NewAssistantCard } from "./NewAssistant";
@@ -77,6 +77,8 @@ export function Home({
   // With nothing waiting, what the assistant offers is the next thing to read, so it stands up here and not on the rows of the clients.
   const offered = calm ? offering(projects) : [];
   const notRead = withNotRead(projects);
+  const [allNotRead, setAllNotRead] = useState(false);
+  const notReadTold = notReadShown(notRead, allNotRead);
   // A heading with nothing under it is not drawn.
   const nothingWith = !!va && !withVa.length && !own && !projects.some((p) => p.finished?.length);
   const newRequest = acts ? (
@@ -104,7 +106,7 @@ export function Home({
         </div>
       ) : null}
       {acts ? <NotSent className="mt-4" nameOf={(id) => projects.find((p) => p.id === id)?.client_name} onAgain={acts.addConversation} /> : null}
-      {notRead.length ? <NotRead className={acts && "mt-4"} clients={notRead} alone={clientsOnly(projects).length === 1} va={va} onOpen={(id, conversation) => onOpen(id, { show: conversation })} /> : null}
+      {notRead.length ? <NotRead className={acts && "mt-4"} clients={notRead} shown={notReadTold} alone={clientsOnly(projects).length === 1} va={va} onAll={() => setAllNotRead(true)} onOpen={(id, conversation) => onOpen(id, { show: conversation })} /> : null}
       {projects.length ? <h1 className={cx("text-xl font-semibold", (acts || notRead.length > 0) && "mt-5")}>{calm ? "Nothing is waiting on you" : "Waiting on you"}</h1> : null}
       {projects.length ? (
         <>
@@ -191,7 +193,7 @@ export function Home({
             >
               All clients
             </SectionTitle>
-            <Clients clients={clientsOnly(projects)} offered={offered} notRead={notRead} va={va} tz={tz} onOpen={(id) => onOpen(id)} />
+            <Clients clients={clientsOnly(projects)} offered={offered} notRead={notReadTold} va={va} tz={tz} onOpen={(id) => onOpen(id)} />
           </section>
         </>
       ) : null}

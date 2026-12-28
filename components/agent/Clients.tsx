@@ -53,10 +53,11 @@ export function Offers({ clients, va, onOpen }: { clients: ProjectListItem[]; /*
 /** The clients with a conversation that could not be read and that does not wait on the User. */
 export const withNotRead = (projects: ProjectListItem[]): ProjectListItem[] => currentClients(projects).filter((p) => p.not_read?.length);
 
+/** Those of them who have a line at the top of home. The others are behind "Show all" and keep the line on their row. */
+export const notReadShown = (clients: ProjectListItem[], all: boolean): ProjectListItem[] => (all || clients.length <= NOT_READ + 1 ? clients : clients.slice(0, NOT_READ));
+
 /** What could not be read, by client, in the words of the client's page. Each opens the client there. */
-export function NotRead({ clients, alone, va, className, onOpen }: { clients: ProjectListItem[]; /** The User has one client, so nobody has to be told whose it is. */ alone: boolean; /** Her assistant's first name. */ va: string | null; className?: string; onOpen: (id: string, conversation: string) => void }) {
-  const [all, setAll] = useState(false);
-  const shown = all || clients.length <= NOT_READ + 1 ? clients : clients.slice(0, NOT_READ);
+export function NotRead({ clients, shown, alone, va, className, onAll, onOpen }: { clients: ProjectListItem[]; shown: ProjectListItem[]; /** The User has one client, so nobody has to be told whose it is. */ alone: boolean; /** Her assistant's first name. */ va: string | null; className?: string; onAll: () => void; onOpen: (id: string, conversation: string) => void }) {
   return (
     <div className={cx("space-y-2.5", className)} data-tour="home-not-read">
       {shown.map((p) => {
@@ -73,7 +74,7 @@ export function NotRead({ clients, alone, va, className, onOpen }: { clients: Pr
         );
       })}
       {shown.length < clients.length ? (
-        <Button variant="link" size="sm" onClick={() => setAll(true)}>
+        <Button variant="link" size="sm" onClick={onAll}>
           Show all {clients.length}
         </Button>
       ) : null}

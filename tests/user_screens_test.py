@@ -1465,10 +1465,13 @@ def clients(browser, session):
         if count == 4:
             check("R71: four lines stand without a fold", lines.count() == 4 and "Show all 4" not in page.inner_text("[data-tour='home-not-read']"), page.inner_text("[data-tour='home-not-read']"))
     check("R71: of more, three stand above the heading, and the rest behind Show all", lines.count() == 4 and more.count() == 1 and lines.last.bounding_box()["y"] < page.locator("h1").bounding_box()["y"], page.inner_text("[data-tour='home-not-read']"))
+    grey = lambda: [r["client_name"] for r in rows[1:6] if "Could not read a conversation" in page.locator("[data-tour='project-list'] li", has_text=r["client_name"]).inner_text()]
+    check("R73: a client whose line is folded away keeps it on its own row", grey() == [r["client_name"] for r in rows[4:6]], str(grey()))
     if more.count():
         more.tap()
         page.wait_for_timeout(300)
         check("R71: Show all brings them all, and goes", lines.count() == 5 and more.count() == 0, page.inner_text("[data-tour='home-not-read']"))
+        check("R73: with the fold opened no row says it a second time", grey() == [], str(grey()))
     for r in rows:
         r.update(failed_events=0, not_read=[], waiting=[])
     rows[1].update(failed_events=1)
