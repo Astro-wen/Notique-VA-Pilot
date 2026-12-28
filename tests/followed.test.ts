@@ -917,7 +917,8 @@ test("a note with a question is a question on home, and only the other ones are 
   assert.deepEqual([(await home()).waiting.map((r: Row) => r.id), (await home()).to_confirm], [[price.id], 0]);
 });
 
-test("va12s-3: a promise due before Monday has its conversation checked by Sunday, on Today, in the queue and with its ticket", async () => {
+// The days are written out, so the day of this test stands still.
+stillDay("va12s-3: a promise due before Monday has its conversation checked by Sunday, on Today, in the queue and with its ticket", async () => {
   const words = "Diane will email Connie the carpenter's name before Monday, December 28.";
   const open = async (over: Row = {}) => {
     clean();
@@ -5022,7 +5023,8 @@ test("e11: a correction is read as the Day field reads it, from the day it was t
 
 const detailsOf = () => JSON.parse(asked.user).request.details as string;
 
-test("e2: the day a request is needed by never reaches the draft writer as a correction", async () => {
+// The days are written out, so the day of this test stands still.
+stillDay("e2: the day a request is needed by never reaches the draft writer as a correction", async () => {
   const note = { section: "timeline", tag: "Milestone", statement: "The inspection of 1418 Alder Street is on Wednesday, December 30 at 10:00 AM." };
   await submit(await add(user, "Inspection", "text_upload", [note]));
   const { id } = await user("createTask", { project_id: PROJECT, title: "Write an email to Paula and Greg about the inspection on Wednesday", description: "Tell them when to be there.", needed_by: "2026-12-28" });
