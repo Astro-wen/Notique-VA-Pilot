@@ -239,7 +239,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
         <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
           <div role="radiogroup" aria-label="Role" className="grid grid-cols-3 rounded-md border border-line-strong p-0.5">
             {(["agent", "va", "admin"] as Role[]).map((r) => (
-              <button key={r} type="button" role="radio" aria-checked={role === r} onClick={() => setRole(r)} className={cx("btn h-8 rounded text-sm pointer-coarse:h-10", role === r ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")}>
+              <button key={r} type="button" role="radio" aria-checked={role === r} onClick={() => setRole(r)} className={cx("btn h-8 rounded text-sm pointer-coarse:h-10", role === r ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}>
                 {ROLE_LABEL[r]}
               </button>
             ))}

@@ -331,7 +331,7 @@ export function Console() {
             const count = n.key === "today" ? waiting : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
             return (
               <Fragment key={n.key}>
-                <button onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-[#2f55cc]" : "text-ink-2 hover:bg-page")}>
+                <button onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-accent" : "text-ink-2 hover:bg-page")}>
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
                   {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}</span> : null}

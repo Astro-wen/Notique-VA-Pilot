@@ -392,7 +392,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                 type="button"
                 role="radio"
                 aria-checked={other === someone}
-                className={cx("btn min-h-8 min-w-0 rounded px-2 py-1 text-sm leading-tight [overflow-wrap:anywhere] pointer-coarse:min-h-10", other === someone ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")}
+                className={cx("btn min-h-8 min-w-0 rounded px-2 py-1 text-sm leading-tight [overflow-wrap:anywhere] pointer-coarse:min-h-10", other === someone ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}
                 onClick={() => {
                   setOther(someone);
                   setLacks(null);

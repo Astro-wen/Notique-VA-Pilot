@@ -131,7 +131,7 @@ function KindLine({ project, line, onSaved, onPast }: { project: Project; line: 
             {KINDS.map((k) => {
               const on = (busy && busy !== "past" ? busy : picked) === k.value;
               return (
-                <button key={k.value} type="button" role="radio" aria-checked={on} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", on ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")} onClick={() => void pick(k.value)}>
+                <button key={k.value} type="button" role="radio" aria-checked={on} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", on ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")} onClick={() => void pick(k.value)}>
                   {k.label}
                 </button>
               );
@@ -816,7 +816,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           <ConfirmItems items={toConfirm} vaName={vaName} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} handed={handed} onHanded={() => setHanded(null)} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && hasNotes ? (
-            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc] pointer-coarse:text-sm">
+            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-accent pointer-coarse:text-sm">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <div className="min-w-0">
                 <p>{reading === 1 ? "Reading your new conversation." : `Reading ${reading} new conversations.`} The notes show here in a few minutes.</p>
@@ -826,7 +826,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           ) : null}
           {unread}
           {newer ? (
-            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-[#2f55cc] pointer-coarse:text-sm">
+            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-accent pointer-coarse:text-sm">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>{newer === 1 ? "Your newer conversation is still being checked. Something here may change." : `Your ${newer} newer conversations are still being checked. Something here may change.`}</span>
             </div>

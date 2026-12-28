@@ -307,7 +307,7 @@ export function Coach({ name, steps, about, ready = true, primary }: { name: str
         {shown.person ? (
           <>
             <div className="flex items-center gap-3">
-              <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[15px] font-semibold text-[#2f55cc]">
+              <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[15px] font-semibold text-accent">
                 {initials(shown.person)}
               </span>
               <div>

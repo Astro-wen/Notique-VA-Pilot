@@ -449,7 +449,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                                       {item.notice ? <span>{noticeWords(item.notice, first, tz)}</span> : null}
                                       {inMessage ? (
                                         <>
-                                          <span className="inline-flex items-center gap-1 font-medium text-[#2f55cc]">
+                                          <span className="inline-flex items-center gap-1 font-medium text-accent">
                                             <Check className="h-3.5 w-3.5" aria-hidden /> In your message
                                           </span>
                                           <button className="btn text-accent hover:underline" onClick={() => choose(item, false)}>

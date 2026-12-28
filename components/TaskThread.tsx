@@ -383,7 +383,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
               <div className="inline-flex rounded-md border border-line p-0.5">
                 {(["send", "log"] as const).map((key) => (
-                  <button key={key} onClick={() => setMode(key)} aria-pressed={mode === key} className={cx("btn h-7 rounded px-2.5", mode === key ? "bg-accent-soft text-[#2f55cc]" : "text-ink-2 hover:bg-black/5")}>
+                  <button key={key} onClick={() => setMode(key)} aria-pressed={mode === key} className={cx("btn h-7 rounded px-2.5", mode === key ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}>
                     {key === "send" ? `Message ${otherName}` : `Log what ${otherName} said`}
                   </button>
                 ))}

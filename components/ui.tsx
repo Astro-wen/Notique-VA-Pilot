@@ -182,7 +182,7 @@ export type Tone = "neutral" | "accent" | "ok" | "warn" | "bad";
 export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: React.ReactNode; className?: string }) {
   const tones: Record<Tone, string> = {
     neutral: "bg-[#eef0f2] text-ink-2",
-    accent: "bg-accent-soft text-[#2f55cc]",
+    accent: "bg-accent-soft text-accent",
     ok: "bg-ok-soft text-ok",
     warn: "bg-warn-soft text-warn",
     bad: "bg-bad-soft text-bad",
@@ -351,7 +351,7 @@ export function Fold({ open, onGone, enter, as = "div", className, children }: {
 /* ---------- Form ---------- */
 
 // On a touch screen the text is 16px, because a phone zooms the page when a smaller field takes the focus.
-const inputBase = "w-full rounded-md border border-[#cfd3d8] bg-white px-3 text-sm pointer-coarse:text-base placeholder:text-[#9aa0a6] focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-page";
+const inputBase = "w-full rounded-md border border-[#cfd3d8] bg-white px-3 text-sm pointer-coarse:text-base placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-page";
 // One line fields are tall enough for a finger there.
 const inputLine = "h-9 pointer-coarse:h-11";
 

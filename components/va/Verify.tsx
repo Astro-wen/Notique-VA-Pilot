@@ -1722,7 +1722,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                     <input
                       type="checkbox"
                       aria-label={`Select line ${l.idx + 1}`}
-                      className={cx("mt-1 h-3.5 w-3.5 shrink-0 accent-[#4b75f2]", isSelected || problems.lines ? "" : "lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")}
+                      className={cx("mt-1 h-3.5 w-3.5 shrink-0 accent-accent", isSelected || problems.lines ? "" : "lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")}
                       checked={isSelected}
                       onChange={(e) => {
                         setSelected((cur) => (e.target.checked ? [...cur, l.id].slice(-4) : cur.filter((id) => id !== l.id)));
@@ -1955,7 +1955,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                           onClick={() => {
                             if (!movedOn.current) setFocusId(f.id);
                           }}
-                          className={cx("scroll-mb-20 scroll-mt-3 rounded-xl border bg-white p-3.5 transition-shadow lg:scroll-mb-3", focused ? "border-accent shadow-[0_0_0_3px_rgba(75,117,242,0.15)]" : "border-line", done && !editing && f.verdict === "declined" && "opacity-60")}
+                          className={cx("scroll-mb-20 scroll-mt-3 rounded-xl border bg-white p-3.5 transition-shadow lg:scroll-mb-3", focused ? "border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_15%,transparent)]" : "border-line", done && !editing && f.verdict === "declined" && "opacity-60")}
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
                             {f.origin === "va" ? <Badge>{addedBy(f)}</Badge> : f.change_type === "changed" && !namesOldAmount(f) ? <Badge tone="warn" className="!whitespace-normal">{f.changed_from ? changedFrom(f.changed_from) : "Changed"}</Badge> : null}

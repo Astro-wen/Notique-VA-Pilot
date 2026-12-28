@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const root = join(import.meta.dirname, "..");
+const css = readFileSync(join(root, "app/globals.css"), "utf8");
+const token = (name: string) => {
+  const hex = css.match(new RegExp(`--color-${name}:\\s*(#[0-9a-f]{6});`, "i"))?.[1];
+  assert.ok(hex, `app/globals.css names --color-${name}`);
+  return hex.toLowerCase();
+};
+
+/** How far two colours stand apart, by the WCAG formula. Text needs 4.5. */
+const light = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+const readable = (text: string, on: string, what: string) => assert.ok(contrast(text, on) >= 4.5, `${what}: ${contrast(text, on).toFixed(2)} to 1`);
+
+test("every text colour can be read on the page and on white", () => {
+  for (const name of ["ink", "ink-2", "ink-3", "accent", "ok", "warn", "bad"]) {
+    readable(token(name), "#ffffff", `${name} on white`);
+    readable(token(name), token("page"), `${name} on the page`);
+  }
+});
+
+test("links can be read on the soft grounds they stand on, and white on the blue", () => {
+  readable(token("accent"), token("accent-soft"), "accent on accent-soft");
+  readable(token("accent"), token("warn-soft"), "accent on warn-soft");
+  readable("#ffffff", token("accent"), "white on accent");
+});
+
+test("the hint in an empty field can be read", () => {
+  const hints = [...readFileSync(join(root, "components/ui.tsx"), "utf8").matchAll(/placeholder:text-(?:\[(#[0-9a-f]{6})\]|([a-z][a-z0-9-]*))/gi)];
+  assert.ok(hints.length > 0, "components/ui.tsx names the colour of the hint");
+  for (const [all, hex, name] of hints) readable(hex ?? token(name), "#ffffff", all);
+});
+
+test("the blue is written once, in globals.css, and the old colours nowhere", () => {
+  const files = ["app", "components", "lib"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).map((f) => join(dir, f))).filter((f) => /\.(tsx?|css)$/.test(f));
+  assert.ok(files.length > 50, "the files of the product were read");
+  // The same colours as hex and as the three numbers of rgb().
+  const typed = /#4b75f2|#9aa0a6|#2f55cc|\b75[, ]\s*117[, ]\s*242\b|\b154[, ]\s*160[, ]\s*166\b|\b47[, ]\s*85[, ]\s*204\b/i;
+  const found = files.flatMap((f) =>
+    readFileSync(join(root, f), "utf8")
+      .split("\n")
+      .flatMap((line, i) => (typed.test(line) && !(f === join("app", "globals.css") && /^\s*--color-accent: #2f55cc;$/.test(line)) ? [`${f}:${i + 1}`] : [])),
+  );
+  assert.deepEqual(found, []);
+});
