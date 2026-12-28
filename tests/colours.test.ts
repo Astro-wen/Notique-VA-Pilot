@@ -53,3 +53,15 @@ test("the blue is written once, in globals.css, and the old colours nowhere", ()
   );
   assert.deepEqual(found, []);
 });
+
+test("on Check-in the words that say a row is in the message do not look like the link beside them", () => {
+  const page = readFileSync(join(root, "components/va/Checkin.tsx"), "utf8");
+  const state = page.match(/<span className="([^"]*)">\s*<Check [^>]*\/> In your message/)?.[1];
+  const link = page.match(/<button className="([^"]*)"[^\n]*>\s*Take out\s*<\/button>/)?.[1];
+  assert.ok(state && link, "Check-in names the state and the link");
+  assert.match(link, /\btext-accent\b/);
+  assert.doesNotMatch(state, /\btext-accent\b/);
+  const name = state.match(/\btext-(ink(?:-\d)?)\b/)?.[1];
+  assert.ok(name, "the state is written in one of the greys");
+  readable(token(name), token("accent-soft"), "the state on the row that is in the message");
+});
