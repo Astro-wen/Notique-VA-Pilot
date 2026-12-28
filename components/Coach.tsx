@@ -386,6 +386,6 @@ export function vaHelp(me: MeResult | null, user: string | null, view: string): 
     // It opens upward, over the end of the message field, so it waits while that is in use.
     { id: "deliver", on: 'main:not(:has([data-tour="ticket-thread"] :is(textarea:focus, [data-writing]))) [data-tour="ticket-deliver"]', title: `This goes to ${who}`, body: `${who} reads it and sends it to the client. You never contact the client yourself.` },
     { id: "checkin", on: '[data-tour="checkin"]', title: `Check in with ${who} once a day`, body: "Ask about what is waiting." },
-    ...(one || !["queue", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Switch to another User here.", side: "left" as const }]),
+    ...(one || !["queue", "checkin"].includes(view) ? [] : [{ id: "switch", on: '[data-tour="agent-select"]', title: `This is ${who}'s work`, body: "Switch to another User here.", side: "right" as const }]),
   ];
 }

@@ -2540,7 +2540,7 @@ def whose_sections(browser, session):
             return late.append(send)
         send()
 
-    def opened(path, **more):
+    def opened(path, tips=False, **more):
         ctx = browser.new_context(timezone_id="America/Los_Angeles", **more)
         ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
         page = ctx.new_page()
@@ -2551,7 +2551,7 @@ def whose_sections(browser, session):
         page.locator("header").wait_for()
         page.wait_for_timeout(800)
         # The tips of a first visit lie over the page.
-        while page.locator("button:text-is('Got it')").count():
+        while not tips and page.locator("button:text-is('Got it')").count():
             page.locator("button:text-is('Got it')").first.click()
             page.wait_for_timeout(300)
         return ctx, page
@@ -2611,6 +2611,17 @@ def whose_sections(browser, session):
     ctx.close()
 
     ME.update(agents=three)
+    # A first visit, whenever this runs.
+    ME["profile"]["onboarded_at"] = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+    for width, height in ((1440, 900), (768, 1024)):
+        ctx, page = opened("/va?view=queue", tips=True, viewport={"width": width, "height": height})
+        tip = page.locator("[data-coach] [role=status]", has_text="This is Jarvis's work")
+        tip.wait_for()
+        page.wait_for_timeout(500)
+        nav, card = side(page).bounding_box(), tip.bounding_box()
+        check(f"R69: at {width} the tip about the User covers no section", card["x"] >= nav["x"] + nav["width"] and card["x"] + card["width"] <= width, str(card))
+        ctx.close()
+
     ctx, page = opened("/va", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     check("R69: on a phone Today names no User", shown(page).count() == 0)
     page.locator("nav[aria-label=Sections]:visible").get_by_role("button", name="Conversations").click()
