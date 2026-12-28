@@ -946,6 +946,7 @@ def main():
         staff_look(browser, session)
         whose_sections(browser, session)
         eta_choices(browser, session)
+        time_left(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
@@ -3085,6 +3086,67 @@ def eta_choices(browser, session):
     check("R70: the choice keeps an ETA that is older than the new day", len(calls()) == count + 1 and calls()[-1]["eta"] == "2026-12-15T17:00:00.000Z" and "Keep this ETA" not in text(page), str(calls()[count:]))
     ctx.close()
     check("No script errors in the ETA of the VA", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def time_left(browser, session):
+    """R75: on Today what is due in less than two hours says how long is left, in amber, and keeps its hour."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    errors = []
+    # The rows as the server gives them at 9:10 AM. One that waits on the User, or goes by a promised day, has no mark.
+    row = lambda i, kind, title, reason, tone, when, **more: {"key": f"{kind}:{i}", "kind": kind, "user_id": UID, "user_name": "Jarvis Lin", "client": "Dana Whitfield", "title": title, "reason": reason, "tone": tone, "when": when,
+                                                              "open": {"to": "ticket", "project_id": PID, "task_id": f"t{i}"} if kind == "ticket" else {"to": "conversation", "event_id": f"e{i}"}, **more}
+    soon = row(1, "ticket", "Get the HOA rules", "50 minutes left", "today", "10:00 AM PST", soon=True)
+    rows = {
+        "tickets": [row(2, "ticket", "Revise the offer", "Overdue by 1 day", "late", "ETA today. Promised for yesterday."), soon, row(3, "ticket", "Find three movers", "Due today", "today", "5:00 PM PST"), row(4, "ticket", "Compare the insurance quotes", "1 hour left, waiting on Jarvis", "waiting", "10:40 AM PST")],
+        "conversations": [row(5, "conversation", "Call with Dana", "1 hour left", "today", "11:00 AM PST", soon=True)],
+        # Past midnight where the User is.
+        "dates": [row(6, "ticket", "Draft the flyer", "50 minutes left", "plain", "Tue, Dec 15, 12:00 AM PST", soon=True), row(7, "ticket", "Check the schools", "Due tomorrow", "plain", "Tue, Dec 15, 5:00 PM PST")],
+    }
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        now = {"vaWorklist": lambda: {"groups": [{"key": k, "items": v, "total": len(v), "more": None} for k, v in rows.items()]}, "vaDone": lambda: [], "vaCounts": lambda: {"queue": 1, "tasks": 4, "checkin": 0, "mail": 0}, "vaMessages": lambda: {"waiting": 0}}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": now[fn]() if fn in now else handle(fn, args)}))
+
+    INK, INK_2, AMBER, RED = "rgb(13, 13, 13)", "rgb(64, 64, 64)", "rgb(154, 91, 0)", "rgb(180, 35, 24)"
+    for size, more in (("at the desk", {"viewport": {"width": 1440, "height": 900}}), ("on a phone", {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True})):
+        ctx = browser.new_context(timezone_id="Asia/Manila", **more)
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}/va")
+        page.locator("main button", has_text="Get the HOA rules").wait_for()
+        # The words of a row and how they are drawn: the reason, then the line under it.
+        said = lambda title: page.locator("main button", has_text=title).locator("> span").last.locator("> span").evaluate_all("all => all.map(e => [e.textContent, getComputedStyle(e).color, getComputedStyle(e).fontWeight])")
+        reason = lambda title: said(title)[0][:2]
+        check(f"R75: {size} a ticket under two hours says how long is left in amber, in the weight of every reason", said("Get the HOA rules")[0] == ["50 minutes left", AMBER, "500"] and said("Find three movers")[0][2] == "500", str(said("Get the HOA rules")))
+        check(f"R75: {size} it keeps its hour, as quiet as before", said("Get the HOA rules")[1] == ["10:00 AM PST", *said("Find three movers")[1][1:]], str(said("Get the HOA rules")))
+        check(f"R75: {size} a ticket due later today still says so in black", reason("Find three movers") == ["Due today", INK], str(reason("Find three movers")))
+        check(f"R75: {size} a conversation under two hours reads the same", reason("Call with Dana") == ["1 hour left", AMBER], str(reason("Call with Dana")))
+        check(f"R75: {size} past midnight it is amber too, and the day after stays grey", reason("Draft the flyer") == ["50 minutes left", AMBER] and reason("Check the schools") == ["Due tomorrow", INK_2], str(reason("Draft the flyer")))
+        check(f"R75: {size} what waits on the User stays grey, and what is late stays red", reason("Compare the insurance") == ["1 hour left, waiting on Jarvis", INK_2] and reason("Revise the offer") == ["Overdue by 1 day", RED], str(reason("Compare the insurance")))
+        # The words are as fresh as the list.
+        seen_again = "document.dispatchEvent(new Event('visibilitychange'))"
+        soon.update(reason="1 minute left")
+        page.evaluate(seen_again)
+        page.wait_for_timeout(400)
+        nearer = reason("Get the HOA rules")
+        soon.update(reason="Overdue by 1 minute", tone="late", when="Today, 10:00 AM PST")
+        soon.pop("soon")
+        page.evaluate(seen_again)
+        page.wait_for_timeout(400)
+        check(f"R75: {size} the next list says the time anew, and red once it has passed", nearer == ["1 minute left", AMBER] and reason("Get the HOA rules") == ["Overdue by 1 minute", RED], f"{nearer} {reason('Get the HOA rules')}")
+        check(f"R75: {size} nothing is wider than the screen", not page.evaluate("document.documentElement.scrollWidth > innerWidth"))
+        soon.update(reason="50 minutes left", tone="today", when="10:00 AM PST", soon=True)
+        ctx.close()
+    check("No script errors on Today of the VA", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 

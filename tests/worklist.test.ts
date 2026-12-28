@@ -29,7 +29,7 @@ import { checkBy,
 import { afterPromise, byDue, etaWords, openDue } from "@/components/va/due";
 import { laterThanPromised } from "@/components/va/promisedHour";
 import { oneDay, writtenDates } from "@/lib/client/figures";
-import { dueOrder, expected, toLocalInput } from "@/lib/client/format";
+import { dueOrder, expected, remaining, toLocalInput } from "@/lib/client/format";
 import { inOrder, standsAt } from "@/lib/ticketOrder";
 import type { Task } from "@/lib/types";
 import type { News } from "@/lib/server/news";
@@ -95,7 +95,7 @@ test("dayText names the day, with the year only when it is far away", () => {
 test("dueText says how late or how soon, in the user's own time", () => {
   assert.deepEqual(dueText(la(22, 17), NOW, LA), { reason: "Overdue by 20 hours", tone: "late", when: "Tue, Dec 22, 5:00 PM PST" });
   assert.deepEqual(dueText(la(23, 9), NOW, LA), { reason: "Overdue by 4 hours", tone: "late", when: "Today, 9:00 AM PST" });
-  assert.deepEqual(dueText(la(23, 15), NOW, LA), { reason: "Due today", tone: "today", when: "3:00 PM PST" });
+  assert.deepEqual(dueText(la(23, 17), NOW, LA), { reason: "Due today", tone: "today", when: "5:00 PM PST" });
   assert.deepEqual(dueText(la(24, 9), NOW, LA), { reason: "Due tomorrow", tone: "plain", when: "Thu, Dec 24, 9:00 AM PST" });
   assert.deepEqual(dueText(la(28, 12), NOW, LA), { reason: "Due in 5 days", tone: "plain", when: "Mon, Dec 28, 12:00 PM PST" });
 });
@@ -105,6 +105,73 @@ test("dueText judges today on the user's calendar, not the server's", () => {
   const late = la(23, 23, 30);
   assert.equal(dueText(late, NOW, LA).reason, "Due today");
   assert.deepEqual(dueText(late, NOW, DENVER), { reason: "Due tomorrow", tone: "plain", when: "Thu, Dec 24, 12:30 AM MST" });
+});
+
+/** So many minutes after NOW. */
+const inMin = (minutes: number) => new Date(NOW.getTime() + minutes * 60000);
+
+test("R75: dueText says how long is left under two hours", () => {
+  const soon = (reason: string, when: string) => ({ reason, tone: "today", when, soon: true });
+  assert.deepEqual(dueText(inMin(50), NOW, LA), soon("50 minutes left", "2:30 PM PST"));
+  assert.deepEqual(dueText(inMin(1), NOW, LA), soon("1 minute left", "1:41 PM PST"));
+  // Under a minute it is still one minute, never none.
+  assert.equal(dueText(new Date(NOW.getTime() + 1000), NOW, LA).reason, "1 minute left");
+  assert.equal(dueText(inMin(59), NOW, LA).reason, "59 minutes left");
+  assert.equal(dueText(inMin(60), NOW, LA).reason, "1 hour left");
+  assert.deepEqual(dueText(new Date(inMin(120).getTime() - 1), NOW, LA), soon("1 hour left", "3:39 PM PST"));
+  // Exactly two hours is not under two hours, and what has passed is late.
+  assert.deepEqual(dueText(inMin(120), NOW, LA), { reason: "Due today", tone: "today", when: "3:40 PM PST" });
+  assert.deepEqual(dueText(NOW, NOW, LA), { reason: "Overdue by 1 minute", tone: "late", when: "Today, 1:40 PM PST" });
+  assert.deepEqual(dueText(inMin(-1), NOW, LA), { reason: "Overdue by 1 minute", tone: "late", when: "Today, 1:39 PM PST" });
+});
+
+test("R75: under two hours Today says what the Conversations page says, minute by minute", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  for (let s = 1; s <= 130 * 60; s += 7) {
+    const at = new Date(NOW.getTime() + s * 1000);
+    const [due, left] = [dueText(at, NOW, LA), remaining(at.toISOString(), LA)];
+    assert.equal(!!due.soon, left?.tone === "soon", `${s} seconds`);
+    assert.equal(due.reason, due.soon ? left?.text : "Due today", `${s} seconds`);
+  }
+});
+
+test("R75: a time after midnight and under two hours away says how long is left, and stays among the days to come", () => {
+  const late = la(23, 23, 40);
+  const eta = la(24, 0, 30);
+  assert.deepEqual(dueText(eta, late, LA), { reason: "50 minutes left", tone: "plain", when: "Thu, Dec 24, 12:30 AM PST", soon: true });
+  const { group: where, rank, day, reason, when } = placeTicket(ticket({ eta: eta.toISOString() }), late, LA, "Jarvis")!;
+  assert.deepEqual([where, rank, day, reason, when], ["dates", 0, TODAY + 1, "50 minutes left", "Thu, Dec 24, 12:30 AM PST"]);
+});
+
+test("R75: a ticket under two hours says so in its place, and one that waits or goes by a promised day has no mark", () => {
+  const eta = inMin(50).toISOString();
+  const place = (over: Partial<TicketIn>) => placeTicket(ticket({ eta, ...over }), NOW, LA, "Jarvis");
+  const at = inMin(50).getTime();
+  assert.deepEqual(place({}), { group: "tickets", rank: 1, at, reason: "50 minutes left", tone: "today", when: "2:30 PM PST", soon: true });
+  assert.deepEqual(place({ promised: "2026-12-28" }), place({}));
+  assert.deepEqual(place({ status: "waiting" }), { group: "tickets", rank: 3, at, reason: "50 minutes left, waiting on Jarvis", tone: "waiting", when: "2:30 PM PST" });
+  // The day the User gave decides, and no hour of it is known. Nor does an ETA count that is older than the day.
+  const byDay = place({ promised: "2026-12-22" });
+  assert.deepEqual([byDay?.reason, byDay?.tone, byDay?.when, byDay?.soon], ["Overdue by 1 day", "late", "ETA today. Promised for yesterday.", undefined]);
+  const before = place({ promised: "2026-12-23", day_kind: "before" });
+  assert.deepEqual([before?.reason, before?.soon], ["Overdue by 1 day", undefined]);
+  const older = place({ eta_older: true, promised: "2026-12-23" });
+  assert.deepEqual([older?.reason, older?.soon], ["Due today", undefined]);
+});
+
+test("R75: a conversation under two hours says so on Today, and the day it has to be verified by reads as before", () => {
+  const e = conversation({ due_at: inMin(50).toISOString() });
+  assert.deepEqual(placeConversation(e, NOW, LA), { group: "conversations", rank: -1, at: inMin(50).getTime(), reason: "50 minutes left", tone: "today", when: "2:30 PM PST", soon: true });
+  assert.deepEqual(checkBy(e, NOW, LA), { text: "Verify by 2:30 PM PST", reason: null, tone: "today" });
+  assert.deepEqual(checkBy({ due_at: la(24, 0, 30).toISOString() }, la(23, 23, 40), LA), { text: "Verify by Thu, Dec 24, 12:30 AM PST", reason: null, tone: "plain" });
+});
+
+test("R75: the mark reaches the row, and nothing under two hours is late for an admin", () => {
+  const work = { tickets: [ticket({ id: "soon", eta: inMin(50).toISOString() }), ticket({ id: "evening", eta: la(23, 17).toISOString() })], conversations: [conversation({ due_at: inMin(50).toISOString() })] };
+  const list = buildWorklist(input(work), NOW);
+  assert.deepEqual(["tickets", "conversations"].map((key) => group(list, key).items.map((i) => [i.reason, i.tone, i.soon])), [[["50 minutes left", "today", true], ["Due today", "today", undefined]], [["50 minutes left", "today", true]]]);
+  const admins = buildWorklist(input({ ...work, admin: true, assistants: new Map([[JARVIS.id, "Tess"], [MORGAN.id, "Tess"]]) }), NOW);
+  assert.deepEqual([group(admins, "late").total, wrongOn(admins)], [0, 0]);
 });
 
 test("dayReason counts whole days", () => {
@@ -202,11 +269,11 @@ test("a check-in is listed until it is done on the user's today", () => {
 });
 
 test("a ticket with an ETA later today is due today", () => {
-  const placed = placeTicket(ticket({ eta: la(23, 15).toISOString() }), NOW, LA, "Jarvis");
+  const placed = placeTicket(ticket({ eta: la(23, 17).toISOString() }), NOW, LA, "Jarvis");
   assert.equal(placed?.group, "tickets");
   assert.equal(placed?.rank, 1);
   assert.equal(placed?.reason, "Due today");
-  assert.equal(placed?.when, "3:00 PM PST");
+  assert.equal(placed?.when, "5:00 PM PST");
 });
 
 test("a ticket due in the next days is coming up, and a later one is not on the list", () => {
@@ -998,7 +1065,7 @@ test("I5: work promised for today with an ETA of tomorrow is due today, and a mi
   assert.deepEqual(ids("tickets"), ["missed", "eta-late", "missed-week", "eta-today", "net-sheet"]);
   assert.deepEqual(ids("dates"), ["tomorrow"]);
   // An ETA before the promised day still leads.
-  assert.equal(placeTicket(ticket({ eta: la(23, 15).toISOString(), promised: "2026-12-28" }), NOW, LA, "Jarvis")?.reason, "Due today");
+  assert.equal(placeTicket(ticket({ eta: la(23, 17).toISOString(), promised: "2026-12-28" }), NOW, LA, "Jarvis")?.reason, "Due today");
 });
 
 test("I6: conversations due within two hours come before those that hold a promise for today, in the queue and on Today", () => {
@@ -1017,7 +1084,7 @@ test("I6: conversations due within two hours come before those that hold a promi
   assert.deepEqual([...list].sort(byVerify(LA, now)).map((e) => e.id), order);
   const rows = group(buildWorklist(input({ conversations: list }), now), "conversations").items;
   assert.deepEqual(rows.map((i) => i.key.split(":")[1]), order);
-  assert.deepEqual(rows.map((i) => i.reason), ["Overdue by 22 hours", "Due today", "Due today", "Has a promise for today", "Due today"]);
+  assert.deepEqual(rows.map((i) => i.reason), ["Overdue by 22 hours", "1 hour left", "1 hour left", "Has a promise for today", "Due today"]);
 });
 
 /* ---------- What is wrong, for an admin ---------- */

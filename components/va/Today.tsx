@@ -103,7 +103,7 @@ function WorkRow({ item, who, admin, onOpen }: { item: WorkItem; who: string | n
         ) : null}
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 sm:block sm:text-right">
-        <span className={cx("block text-[13px] font-medium tabular-nums", item.kind === "user" ? "text-accent" : item.tone === "late" && !missed ? "text-bad" : item.tone === "today" || missed ? "text-ink" : "text-ink-2")}>{item.reason}</span>
+        <span className={cx("block text-[13px] font-medium tabular-nums", item.kind === "user" ? "text-accent" : item.tone === "late" && !missed ? "text-bad" : item.soon ? "text-warn" : item.tone === "today" || missed ? "text-ink" : "text-ink-2")}>{item.reason}</span>
         {item.new_message ? <span className="block text-xs font-medium text-warn">New message</span> : null}
         {item.back_from ? <span className="block text-xs font-medium text-warn">Back from {item.back_from}</span> : null}
         {item.maybe_dropped ? <span className="block text-xs text-warn">{MAYBE_DROPPED}</span> : null}

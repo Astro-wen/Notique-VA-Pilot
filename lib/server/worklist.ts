@@ -55,6 +55,8 @@ export const wrongOn = (list: Worklist): number => list.groups.reduce((n, g) => 
 
 /** A message that waits longer than this is late. */
 const WAITED_MS = 24 * 3600 * 1000;
+/** Work due sooner than this says how long is left. The same limit as in remaining(), which the Conversations page uses. */
+const SOON_MS = 2 * 3600 * 1000;
 /** An admin reads what was finished in this many days. */
 const FINISHED_DAYS = 14;
 
@@ -260,15 +262,17 @@ export function isRequest(note: TicketNote | null | undefined): boolean {
   return note?.section === "next_steps" && note.tag === "Request";
 }
 
-/** Why now, for work due at an exact time. Days are the user's calendar days. */
-export function dueText(at: Date, now: Date, tz: string): { reason: string; tone: WorkTone; when: string } {
+/** Why now, for work due at an exact time. Days are the user's calendar days. Under two hours it says how long is left, in the words of the Conversations page. */
+export function dueText(at: Date, now: Date, tz: string): { reason: string; tone: WorkTone; when: string; soon?: true } {
   const today = localDay(now, tz);
   const day = localDay(at, tz);
   const time = timeText(at, tz);
   const full = `${dayText(day, today)}, ${time}`;
   if (at.getTime() <= now.getTime()) return { reason: `Overdue by ${spanWords(at.getTime(), now.getTime(), tz)}`, tone: "late", when: day === today ? `Today, ${time}` : full };
-  if (day === today) return { reason: "Due today", tone: "today", when: time };
-  if (day === today + 1) return { reason: "Due tomorrow", tone: "plain", when: full };
+  // The tone stays that of its day: only the words and the mark say that it is near.
+  const soon = at.getTime() - now.getTime() < SOON_MS ? { reason: `${spanWords(now.getTime(), at.getTime(), tz)} left`, soon: true as const } : {};
+  if (day === today) return { reason: "Due today", tone: "today", when: time, ...soon };
+  if (day === today + 1) return { reason: "Due tomorrow", tone: "plain", when: full, ...soon };
   return { reason: `Due in ${day - today} days`, tone: "plain", when: full };
 }
 
@@ -440,6 +444,7 @@ export interface Placed {
   reason: string;
   tone: WorkTone;
   when: string | null;
+  soon?: true;
 }
 
 /**
@@ -490,6 +495,8 @@ export function placeTicket(t: TicketIn, now: Date, tz: string, userFirst: strin
       at,
       ...(byDay ? dueOn(first) : { reason: waiting ? `${due.reason}, waiting on ${userFirst}` : due.reason, tone: waiting ? ("waiting" as const) : due.tone }),
       ...(byDay && first >= today && passed === null ? { tone: "late" as const } : {}),
+      // Only where the row goes by its hour, and the next move is the VA's.
+      ...(due.soon && !byDay && !waiting ? { soon: true as const } : {}),
       // Both are named. The time of the ETA is said when it is all that misses.
       when: first === null || promised === null ? due.when : `ETA ${dayWords(day, today)}${day === promised ? `, ${timeText(eta, tz)}` : ""}. ${wantedText({ ...t, ...hour(promised) }, dayWords(promised, today), promised < today)}.`,
     };
@@ -558,7 +565,7 @@ export function earlyWork(e: Pick<ConversationIn, "due_at" | "created_at">, work
 
 /** Whether the check itself is due within two hours, or late. These come before everything that is only due some time today. */
 export function pressing(e: Pick<ConversationIn, "due_at">, now: Date): boolean {
-  return !!e.due_at && new Date(e.due_at).getTime() - now.getTime() < 2 * 3600 * 1000;
+  return !!e.due_at && new Date(e.due_at).getTime() - now.getTime() < SOON_MS;
 }
 
 /** Where a conversation to verify stands in its list: by its due time, or by the start of the day of the work inside it when that comes first. */
@@ -787,7 +794,7 @@ export function buildWorklist(input: WorklistInput, now: Date): Worklist {
     user_name: users.get(userId)?.name ?? "",
     client: (projectId && clientOf(clients.get(projectId))) || null,
   });
-  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, day: placed.day ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when } });
+  const add = (placed: Placed, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie = {}) => rows[placed.group].push({ rank: placed.rank, day: placed.day ?? 0, at: placed.at, tie, item: { ...item, reason: placed.reason, tone: placed.tone, when: placed.when, ...(placed.soon ? { soon: true } : {}) } });
 
   /** For an admin the row stands under what is late as well, with the VA it is with. */
   const late = (placed: Pick<Placed, "at" | "reason" | "tone" | "when">, item: Omit<WorkItem, "reason" | "tone" | "when">, tie: Tie) => add({ ...placed, group: "late", rank: 0 }, { ...item, key: `late:${item.key}`, va: input.assistants?.get(item.user_id) ?? null }, tie);

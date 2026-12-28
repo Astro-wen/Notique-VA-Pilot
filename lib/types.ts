@@ -796,6 +796,8 @@ export interface WorkItem {
   tone: WorkTone;
   /** The date behind the reason, in words, in the user's time zone. */
   when: string | null;
+  /** Due at an exact time less than two hours away, and the next move is the VA's. */
+  soon?: true;
   open: WorkTarget;
   /** Among the new messages: what the User wrote on the ticket. Under Late: that there is one. The ticket's own row leaves it to them. */
   new_message?: NewMessage | null;
