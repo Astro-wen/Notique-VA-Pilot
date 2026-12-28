@@ -944,6 +944,7 @@ def main():
         her_requests(browser, session)
         one_client(browser, session)
         staff_look(browser, session)
+        whose_sections(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
@@ -2508,6 +2509,116 @@ def staff_look(browser, session):
     check("A26: looking only reads", {f for f, _ in S["calls"]} <= reads, str(S["calls"]))
     check("No script errors where staff look", not errors, "; ".join(errors)[:300])
     ctx.close()
+    ME.clear()
+    ME.update(before)
+
+
+def whose_sections(browser, session):
+    """The sidebar of the VA names the User whose work it counts, on every page that has it. Without a sidebar the header does."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    three = [{"id": f"user{i}", "name": name, "company": None, "timezone": "America/Los_Angeles", "pending_events": i} for i, name in enumerate(["Jarvis Lin", "Alexandria Montgomery-Featherstonehaugh of Laguna Niguel", "Diane Okafor"])]
+    numbers = {"user0": (12, 38, 26, 3), "user1": (1, 2, 3, 4), "user2": (5, 6, 7, 8)}
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=three, assistant=None, mail=True)
+    errors, late = [], []
+    hold = {"counts": None}
+    pages = {
+        "vaCounts": lambda a: dict(zip(("queue", "tasks", "checkin", "mail"), numbers[a["agent_id"]])),
+        "vaMessages": lambda a: {"waiting": 36},
+        "vaWorklist": lambda a: {"groups": []},
+        "vaQueue": lambda a: {"events": [], "processing": [], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []},
+        "vaTasks": lambda a: [],
+        "userNote": lambda a: {"body": "", "phone": None, "email": "user@example.test", "updated_at": None, "updated_by": None},
+    }
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        data = pages[fn](args) if fn in pages else handle(fn, args)
+        send = lambda: route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+        if fn == "vaCounts" and args["agent_id"] == hold["counts"]:
+            return late.append(send)
+        send()
+
+    def opened(path, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **more)
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("header").wait_for()
+        page.wait_for_timeout(800)
+        # The tips of a first visit lie over the page.
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    side = lambda page: page.locator("nav[aria-label=Sections]").first
+    # What the sidebar reads beside a section, without the names.
+    beside = lambda page: [side(page).get_by_role("button", name=n).inner_text().split()[-1] for n in ("Today", "Conversations", "Tickets", "Check-in", "Email")]
+    shown = lambda page: page.locator("[data-tour=agent-select]:visible")
+    named = lambda page: page.get_by_role("combobox", name="User", exact=True).evaluate("e => e.selectedOptions[0].textContent")
+
+    ctx, page = opened("/va", viewport={"width": 1024, "height": 700})
+    check("R69: on Today every section has its number", beside(page) == ["36", "12", "38", "26", "3"], str(beside(page)))
+    top = lambda name: side(page).get_by_role("button", name=name).bounding_box()["y"]
+    check("R69: the User stands under Today and over the sections", shown(page).count() == 1 and top("Today") < shown(page).bounding_box()["y"] < top("Conversations"))
+    check("R69: the header does not name the User a second time", page.locator("header [data-tour=agent-select]:visible").count() == 0)
+    page.evaluate("document.querySelector('main').kept = 1")
+    where = (page.url, page.evaluate("history.length"))
+    pick = page.get_by_role("combobox", name="User", exact=True)
+    # The answer about the first one comes after the VA went on to the next.
+    hold["counts"] = "user1"
+    pick.select_option("user1")
+    page.wait_for_timeout(300)
+    check("R69: until the numbers of the new User are there, none are shown", beside(page) == ["36", "Conversations", "Tickets", "Check-in", "Email"], str(beside(page)))
+    right = side(page).bounding_box()
+    check("R69: a long name stays inside the sidebar", pick.bounding_box()["x"] + pick.bounding_box()["width"] <= right["x"] + right["width"] - 12 and pick.bounding_box()["height"] == 32, str(pick.bounding_box()))
+    pick.select_option("user2")
+    page.wait_for_timeout(300)
+    held = len(late)
+    for send in late:
+        send()
+    hold["counts"] = None
+    page.wait_for_timeout(500)
+    check("R69: another User on Today changes the numbers of the group", held > 0 and beside(page) == ["36", "5", "6", "7", "8"], f"{held} {beside(page)}")
+    check("R69: and Today stays as it was", (page.url, page.evaluate("history.length")) == where and page.evaluate("document.querySelector('main').kept") == 1, page.url)
+    page.reload()
+    page.wait_for_timeout(800)
+    check("R69: the choice holds after a reload", named(page) == "Diane Okafor" and beside(page)[1] == "5", named(page))
+    side(page).get_by_role("button", name="Conversations").click()
+    page.wait_for_url("**view=queue**")
+    page.wait_for_timeout(500)
+    check("R69: the numbers and the place are the same on Conversations", beside(page) == ["36", "5", "6", "7", "8"] and shown(page).count() == 1 and shown(page).bounding_box()["y"] < top("Conversations"), str(beside(page)))
+    pick.select_option("user0")
+    page.wait_for_url("**agent=user0**")
+    page.wait_for_timeout(500)
+    check("R69: choosing there opens the page of that User", "view=queue" in page.url and beside(page)[1] == "12", page.url)
+    # Taken away while Today is open.
+    side(page).get_by_role("button", name="Today").click()
+    page.wait_for_timeout(500)
+    ME.update(agents=three[1:])
+    page.reload()
+    page.wait_for_timeout(800)
+    check("R69: a User who was taken away gives way to the next, with that one's numbers", named(page).startswith("Alexandria") and beside(page)[1] == "1", f"{named(page)} {beside(page)}")
+    ME.update(agents=[])
+    page.reload()
+    page.wait_for_timeout(800)
+    check("R69: with no User there is no name and no number of one", shown(page).count() == 0 and beside(page)[1:] == ["Conversations", "Tickets", "Check-in", "Email"], str(beside(page)))
+    ctx.close()
+
+    ME.update(agents=three)
+    ctx, page = opened("/va", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    check("R69: on a phone Today names no User", shown(page).count() == 0)
+    page.locator("nav[aria-label=Sections]:visible").get_by_role("button", name="Conversations").click()
+    page.wait_for_url("**view=queue**")
+    page.wait_for_timeout(500)
+    check("R69: and the other pages do, in the header", shown(page).count() == 1 and page.locator("header [data-tour=agent-select]:visible").count() == 1)
+    ctx.close()
+    check("No script errors in the sidebar of the VA", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 

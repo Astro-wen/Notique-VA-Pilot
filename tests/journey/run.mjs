@@ -397,9 +397,9 @@ async function main() {
       await sleep(1500);
       await shot(desk, "va-today");
       await section(/^(Queue|Conversations)/);
-      await desk.locator('[data-tour="agent-select"]').waitFor();
+      await desk.locator('[data-tour="agent-select"]:visible').waitFor();
       // A VA with several Users picks the one whose client this is. With one User there is nothing to pick.
-      const users = desk.getByLabel("User", { exact: true });
+      const users = desk.getByRole("combobox", { name: "User", exact: true });
       const choices = await users.locator("option").evaluateAll((all) => all.map((o) => o.value));
       for (const choice of choices.length > 1 ? choices : []) {
         if ((await users.inputValue()) !== choice) await users.selectOption(choice);
