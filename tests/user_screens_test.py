@@ -2750,6 +2750,7 @@ def eta_choices(browser, session):
     choice(page, "Tomorrow 9 AM").click()
     page.wait_for_timeout(300)
     check("R70: a press on a time choice saves it as the ETA at once, with what was on the screen", calls() == [{"task_id": mine["id"], "eta": "2026-12-15T17:00:00.000Z", "seen": "m1"}], str(calls()))
+    check("R70: while it is saved the choices do not offer themselves to the mouse", choice(page, "Today 5 PM").evaluate("e => getComputedStyle(e).cursor") == "default")
     if held:
         choice(page, "Today 5 PM").click(force=True)
         page.locator("main button[aria-busy=true]").click(force=True)

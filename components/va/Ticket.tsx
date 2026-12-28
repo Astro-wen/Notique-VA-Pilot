@@ -828,7 +828,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                   <button
                     key={p.label}
                     type="button"
-                    className="btn min-h-7 rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:bg-page pointer-coarse:py-2"
+                    className="btn min-h-7 rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:bg-page pointer-coarse:py-2 aria-disabled:!cursor-default"
                     aria-disabled={busy === "eta" || undefined}
                     onClick={() => choose(p.value)}
                   >
