@@ -2761,8 +2761,8 @@ def eta_choices(browser, session):
     before = copy.deepcopy(ME)
     S.update(fresh_state())
     ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
-    errors, held = [], []
-    server = {"hold": False, "fail": False, "other": None, "lost": False}
+    errors, held, held_timer = [], [], []
+    server = {"hold": False, "hold_timer": False, "fail": False, "other": None, "lost": False}
     # In the list it is a request of the User, needed by the next day.
     mine = S["tasks"][1]
     mine.update(origin_fact_id=None, needed_by="2026-12-15", is_request=True)
@@ -2787,6 +2787,8 @@ def eta_choices(browser, session):
 
         if fn == "setTaskEta" and server["hold"]:
             return held.append(send)
+        if fn == "taskTimer" and server["hold_timer"]:
+            return held_timer.append(send)
         send()
 
     calls = lambda: [a for f, a in S["calls"] if f == "setTaskEta"]
@@ -2874,6 +2876,42 @@ def eta_choices(browser, session):
     page.wait_for_timeout(2500)
     check("R70: a time in the field that the page does not know as saved never stands there without a word", field(page).input_value() == "2026-12-14T17:00" and "Jarvis will see today" in text(page), text(page)[:400])
     server["lost"] = False
+    ctx.close()
+
+    # Something else on the ticket is pressed while a choice is saved, after it or before it: the ETA keeps its own sign that it is busy.
+    ctx, page = opened(viewport={"width": 1440, "height": 900})
+    start = page.locator("main").get_by_role("button", name="Start", exact=True)
+    eta_busy = lambda: choice(page, "Today 5 PM").get_attribute("aria-disabled") == "true" and page.locator("main button[aria-busy=true]").count() == 1 and "Jarvis will see" not in text(page)
+    count = len(calls())
+    server["hold"] = True
+    choice(page, "Wed 5 PM").click()
+    page.wait_for_timeout(300)
+    start.click()
+    page.wait_for_timeout(800)
+    check("R70: the timer pressed while a choice is saved does not make the ETA look idle", len(held) == 1 and eta_busy(), text(page)[:400])
+    choice(page, "Tomorrow 9 AM").click(force=True)
+    page.wait_for_timeout(200)
+    while held:
+        held.pop()()
+    server["hold"] = False
+    page.wait_for_timeout(700)
+    check("R70: and the choice that was pressed first is the one that is saved", len(calls()) == count + 1 and field(page).input_value() == "2026-12-16T17:00", str(calls()[count:]))
+    page.wait_for_timeout(2000)
+    server["hold"], server["hold_timer"] = True, True
+    start.click()
+    page.wait_for_timeout(200)
+    choice(page, "Tomorrow 9 AM").click()
+    page.wait_for_timeout(300)
+    while held_timer:
+        held_timer.pop()()
+    server["hold_timer"] = False
+    page.wait_for_timeout(800)
+    check("R70: nor does the answer of the timer that was pressed before the choice", len(held) == 1 and eta_busy(), text(page)[:400])
+    while held:
+        held.pop()()
+    server["hold"] = False
+    page.wait_for_timeout(700)
+    check("R70: and that choice is saved when its own answer comes", len(calls()) == count + 2 and field(page).input_value() == "2026-12-15T09:00" and choice(page, "Saved").count() == 1, str(calls()[count:]))
     ctx.close()
 
     # The ETA was given for an older day: the same choice keeps it for the new one.

@@ -430,6 +430,8 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
 
   const etaDirty = useRef(false);
   const etaSending = useRef(false);
+  // The same for the eye. The ETA has a sign of its own, so nothing else that is pressed on the ticket makes it look idle while its answer is out.
+  const [etaOut, setEtaOut] = useState(false);
   useEffect(() => {
     etaDirty.current = false;
     setFail(null);
@@ -576,6 +578,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   async function saveEta(at: string | null) {
     if (etaSending.current) return;
     etaSending.current = true;
+    setEtaOut(true);
     // Nobody is entering a time any more: after the save the field takes what the ticket holds, also when somebody else saved another time right after.
     const entered = etaDirty.current;
     etaDirty.current = false;
@@ -586,6 +589,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
       setEta(toLocalInput(at, tz));
     }
     etaSending.current = false;
+    setEtaOut(false);
   }
 
   /** A press on a time choice is the ETA. The one that is saved already only puts the field back, unless it was given for an older day, or the last try failed: then it is not certain what is saved. */
@@ -820,7 +824,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                     setEta(e.target.value);
                   }}
                 />
-                <Button className={cx(rowH, "shrink-0")} variant={task.eta ? "outline" : "primary"} disabled={!picked && !(eta && busy === "eta")} busy={busy === "eta"} onClick={() => void saveEta(picked)}>
+                <Button className={cx(rowH, "shrink-0")} variant={task.eta ? "outline" : "primary"} disabled={!picked && !(eta && etaOut)} busy={etaOut} onClick={() => void saveEta(picked)}>
                   <Swap a={task.eta ? "Update" : "Set ETA"} b="Saved" second={flashed === "eta"} />
                 </Button>
               </div>
@@ -830,7 +834,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                     key={p.label}
                     type="button"
                     className="btn min-h-7 rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:bg-page pointer-coarse:py-2 aria-disabled:!cursor-default"
-                    aria-disabled={busy === "eta" || undefined}
+                    aria-disabled={etaOut || undefined}
                     onClick={() => choose(p.value)}
                   >
                     {p.label}
@@ -839,11 +843,11 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
               </div>
               <p className="mt-1.5 text-xs tabular-nums text-ink-3" aria-live="polite">
                 {picked ? (
-                  eta === chosen && (busy === "eta" || fail?.key === "eta") ? null : `${first} will see ${etaWords(picked, tz, true)}`
+                  eta === chosen && (etaOut || fail?.key === "eta") ? null : `${first} will see ${etaWords(picked, tz, true)}`
                 ) : task.eta_older ? (
                   <>
                     This ETA is older than the new day, so {first} does not see it.{" "}
-                    <button className="font-medium text-accent hover:underline" disabled={busy === "eta"} onClick={() => void saveEta(task.eta)}>
+                    <button className="font-medium text-accent hover:underline" disabled={etaOut} onClick={() => void saveEta(task.eta)}>
                       Keep this ETA
                     </button>
                   </>
