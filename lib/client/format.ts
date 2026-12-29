@@ -3,25 +3,57 @@ import { namesDay, oldDayIn } from "./figures";
 
 const DEFAULT_TZ = "America/Los_Angeles";
 
+/**
+ * One way to write a moment, as a formatter for each zone. To build one costs far more than to use it, and a list asks
+ * many times for each row, so each is built once and kept. Without a zone it follows the clock of this device, which can
+ * change zone while the page is open, so that one is built each time. A name that is no zone throws, as it does in Intl.
+ */
+export function written(locale: string, options: Intl.DateTimeFormatOptions): (tz: string | undefined) => Intl.DateTimeFormat {
+  const kept = new Map<string, Intl.DateTimeFormat>();
+  return (tz) => {
+    const known = tz === undefined ? undefined : kept.get(tz);
+    if (known) return known;
+    const made = new Intl.DateTimeFormat(locale, { ...options, timeZone: tz });
+    if (tz !== undefined) kept.set(tz, made);
+    return made;
+  };
+}
+
+/** "2026-12-25", the day it is in that zone. */
+export const isoDay = written("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
+const timeOfDay = written("en-US", { hour: "numeric", minute: "2-digit" });
+const zoneShort = written("en-US", { timeZoneName: "short" });
+const shortDay = written("en-US", { weekday: "short", month: "short", day: "numeric" });
+const shortDayYear = written("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const fieldParts = written("en-US", { hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+/** What each zone name stands for: itself, or the default when it names no zone. */
+const zones = new Map<string, string>();
 function safeTz(tz?: string | null): string {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz || DEFAULT_TZ });
-    return tz || DEFAULT_TZ;
-  } catch {
-    return DEFAULT_TZ;
+  const asked = tz || DEFAULT_TZ;
+  let zone = zones.get(asked);
+  if (zone === undefined) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: asked });
+      zone = asked;
+    } catch {
+      zone = DEFAULT_TZ;
+    }
+    zones.set(asked, zone);
   }
+  return zone;
 }
 
 /** "PST" at that moment. In summer it is "PDT". */
 export function tzAbbr(tz?: string | null, at = new Date()): string {
-  const part = new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), timeZoneName: "short" })
+  const part = zoneShort(safeTz(tz))
     .formatToParts(at)
     .find((p) => p.type === "timeZoneName");
   return part?.value ?? "";
 }
 
 function dayKey(d: Date, tz: string): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return isoDay(tz).format(d);
 }
 
 /**
@@ -33,7 +65,7 @@ export function dayText(ymd: string, today: string): string {
   const at = Date.parse(`${ymd}T00:00:00Z`);
   if (Number.isNaN(at)) return "";
   const far = Math.abs(at - Date.parse(`${today}T00:00:00Z`)) > 180 * 86400000;
-  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", ...(far ? { year: "numeric" } : {}) }).format(at);
+  return (far ? shortDayYear : shortDay)("UTC").format(at);
 }
 
 /** "Today 4:30 PM", "Tomorrow 9:00 AM", "Thu, Nov 12, 9:00 AM". */
@@ -41,7 +73,7 @@ export function dateTime(iso: string | null | undefined, tz?: string | null, wit
   if (!iso) return "";
   const zone = safeTz(tz);
   const d = new Date(iso);
-  const time = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(d);
+  const time = timeOfDay(zone).format(d);
   const today = dayKey(new Date(), zone);
   const tomorrow = dayKey(new Date(Date.now() + 86400000), zone);
   const yesterday = dayKey(new Date(Date.now() - 86400000), zone);
@@ -55,7 +87,7 @@ export function dateTime(iso: string | null | undefined, tz?: string | null, wit
 }
 
 /** "4:30 PM PST" */
-export const clockWithZone = (iso: string, tz?: string | null): string => `${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(iso))} ${tzAbbr(tz, new Date(iso))}`;
+export const clockWithZone = (iso: string, tz?: string | null): string => `${timeOfDay(safeTz(tz)).format(new Date(iso))} ${tzAbbr(tz, new Date(iso))}`;
 
 export function dateOnly(iso: string | null | undefined, tz?: string | null): string {
   if (!iso) return "";
@@ -71,7 +103,7 @@ export function dateOnly(iso: string | null | undefined, tz?: string | null): st
 export function plainDate(ymd: string | null | undefined): string {
   if (!ymd) return "";
   const [y, m, d] = ymd.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
+  return shortDayYear("UTC").format(new Date(Date.UTC(y, m - 1, d)));
 }
 
 /** "Fri, Dec 25" for the day 2026-12-25, as seen from today. */
@@ -285,7 +317,7 @@ export function phoneParts(text: string): { text: string; tel?: string }[] {
 
 /** A moment as a date and time field holds it, "2026-12-23T10:00". Now when there is none. On the clock of `tz`, or of this device when left out. */
 export function toLocalInput(iso: string | null | undefined, tz?: string | null): string {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz ? safeTz(tz) : undefined, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(iso ? new Date(iso) : new Date());
+  const parts = fieldParts(tz ? safeTz(tz) : undefined).formatToParts(iso ? new Date(iso) : new Date());
   const of = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${of("year")}-${of("month")}-${of("day")}T${of("hour")}:${of("minute")}`;
 }
@@ -473,7 +505,7 @@ export function wantedText(task: Pick<Task, "is_request" | "day_kind" | "day_tim
 
 /** "at 3:12 PM" for today, "yesterday at 3:12 PM", "Mon, Dec 28 at 3:12 PM". */
 function atTime(iso: string, tz?: string | null): string {
-  const time = new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+  const time = timeOfDay(safeTz(tz)).format(new Date(iso));
   const day = dateOnly(iso, tz);
   return day === "Today" ? `at ${time}` : `${inSentence(day)} at ${time}`;
 }
@@ -487,7 +519,7 @@ export function noticeWords({ state, at, by, who, words }: Notice, first: string
   if (state === "due") return `${first} gets a notice soon.`;
   if (!at || state === "none") return `${first} will see this in Notique.${words ? " If it is urgent, send a text." : ""}`;
   // It leaves on the next morning, so the hour alone names one moment.
-  if (state === "held") return `${first} gets a notice at ${new Intl.DateTimeFormat("en-US", { timeZone: safeTz(tz), hour: "numeric", minute: "2-digit" }).format(new Date(at))} ${tzAbbr(tz, new Date(at))}.`;
+  if (state === "held") return `${first} gets a notice at ${timeOfDay(safeTz(tz)).format(new Date(at))} ${tzAbbr(tz, new Date(at))}.`;
   const when = atTime(at, tz);
   if (state === "opened") return openedLine(first, at, tz);
   if (state === "hand") return `${who ?? "A VA"} ${by === "email" ? "emailed" : "texted"} ${first} ${when}.`;

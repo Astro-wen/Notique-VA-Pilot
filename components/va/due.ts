@@ -1,5 +1,5 @@
 /* Where an open ticket stands on the screens of the VA: its group, its words and its place. Pure functions. */
-import { dateTime, dayText, inSentence, remaining, spanWords } from "@/lib/client/format";
+import { dateTime, dayText, inSentence, isoDay, remaining, spanWords, written } from "@/lib/client/format";
 import { nextWorkDay } from "@/lib/server/time";
 import { hourPassed, inOrder, standsAt, type Standing } from "@/lib/ticketOrder";
 import type { Task } from "@/lib/types";
@@ -8,13 +8,23 @@ import { dayLine, etaOf, missedDay, wantedText } from "./words";
 export type DueGroup = "overdue" | "today" | "soon" | "new" | "later" | "waiting";
 
 const ymd = (tz: string, at = new Date()) => {
-  const of = (zone?: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
   try {
-    return of(tz);
+    return isoDay(tz).format(at);
   } catch {
-    return of("America/Los_Angeles");
+    return isoDay("America/Los_Angeles").format(at);
   }
 };
+
+const weekday = written("en-US", { weekday: "long" });
+
+/** The next working day by zone and day. It is the same all day long, and a list asks for it many times for each ticket. */
+const workDays = new Map<string, number>();
+function nextWork(tz: string, now: Date, today: string): number {
+  const key = `${tz} ${today}`;
+  const known = workDays.get(key) ?? Date.parse(nextWorkDay(now, tz));
+  workDays.set(key, known);
+  return known;
+}
 
 /** The ETA as the VA reads it back: "tomorrow, Mon, Dec 28, at 11:00 AM PST". The User's tomorrow can be the VA's today, so the day is named as well. */
 export function etaWords(eta: string, tz: string, withZone = false): string {
@@ -22,12 +32,16 @@ export function etaWords(eta: string, tz: string, withZone = false): string {
 }
 
 /** The days after today that cannot wait for later: tomorrow, and every day before the next working day. */
-const soonEnd = (tz: string) => Math.max(Date.parse(ymd(tz)) + 86400000, Date.parse(nextWorkDay(new Date(), tz)) - 86400000);
+const soonEnd = (tz: string) => {
+  const now = new Date();
+  const today = ymd(tz, now);
+  return Math.max(Date.parse(today) + 86400000, nextWork(tz, now, today) - 86400000);
+};
 
 /** The heading over them: "Due tomorrow", or "Due before Monday" when that is further than tomorrow. */
 export function soonLabel(tz: string): string {
   const [last, today] = [soonEnd(tz), Date.parse(ymd(tz))];
-  return last === today + 86400000 ? "Due tomorrow" : `Due before ${new Date(last + 86400000).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })}`;
+  return last === today + 86400000 ? "Due tomorrow" : `Due before ${weekday("UTC").format(last + 86400000)}`;
 }
 
 /** The day the User promised the client, for a ticket with no ETA that counts. */
