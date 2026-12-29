@@ -946,6 +946,7 @@ def main():
         staff_look(browser, session)
         whose_sections(browser, session)
         soft_lines(browser, session)
+        at_once(browser, session)
         eta_choices(browser, session)
         time_left(browser, session)
         browser.close()
@@ -3196,6 +3197,206 @@ def soft_lines(browser, session):
     check("R85: after a first answer of none, the first message comes up as a whole pill", [(m["on"], m["what"]) for m in got] == [("Today", "pill")], str(got))
     ctx.close()
     check("No script errors in the lines of the sidebar", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def at_once(browser, session):
+    """R87: a press marks its section in the next frame, also when the address waits for the server. The page behind stays until the new one is there."""
+    before = copy.deepcopy(ME)
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="admin", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": "user0", "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None, mail=True)
+    errors = []
+    row = lambda i, title, to: {"key": f"row:{i}", "kind": "ticket", "user_id": "user0", "user_name": "Jarvis Lin", "client": None, "title": title, "reason": "New", "tone": "neutral", "when": None, "open": to}
+    rows = [row(1, "Order the yard sign", {"to": "ticket", "project_id": PID, "task_id": "t1"}), row(2, "Call about the lockbox", {"to": "conversation", "event_id": "e1"})]
+    pages = {
+        "vaCounts": lambda a: {"queue": 12, "tasks": 38, "checkin": 26, "mail": 3},
+        "vaMessages": lambda a: {"waiting": 2},
+        "vaWorklist": lambda a: {"groups": [{"key": "escalated", "items": rows, "total": 2, "more": None}]},
+        "vaQueue": lambda a: {"events": [], "processing": [], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []},
+        "vaTasks": lambda a: [],
+        "userNote": lambda a: {"body": "", "phone": None, "email": "user@example.test", "updated_at": None, "updated_by": None},
+    }
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        if fn in pages or fn == "me":
+            return route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": pages[fn](args) if fn in pages else handle(fn, args)}))
+        # What stands beside the sidebar is not looked at here.
+        route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
+
+    # `slow` holds each request for a page that long, and `old()` makes the browser's copy of the page too old, so the next press waits for one.
+    # From each press on, every frame writes down what is marked, where the address is and what the page behind says.
+    WATCH = """
+      window.slow = 0; window.broken = false; window.asked = []; window.glides = []; window.frames = [];
+      const now = Date.now; let on = 0; Date.now = () => now() + on; window.old = () => { on += 301000; };
+      const sent = window.fetch;
+      window.fetch = async (u, o) => {
+        const url = String(u?.url ?? u), page = url.includes('_rsc');
+        if (page || url.includes('/api/rpc')) asked.push([page ? 'page' : 'rpc', Math.round(performance.now() - (window.t0 ?? 0))]);
+        if (page && slow) await new Promise((r) => setTimeout(r, slow));
+        if (page && broken) throw new TypeError('Failed to fetch');
+        return sent(u, o);
+      };
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...a) { if (this.ariaHidden && this.closest('nav button')) glides.push(this.closest('button').innerText.trim().split('\\n')[0]); return animate.apply(this, a); };
+      const nav = () => [...document.querySelectorAll('nav[aria-label=Sections]')].find((n) => getComputedStyle(n).display !== 'none');
+      const look = () => {
+        const all = [...(nav()?.querySelectorAll('[aria-current=page]') ?? [])], line = all[0];
+        return { on: all.map((l) => l.innerText.trim().split('\\n')[0]).join(), blue: line ? getComputedStyle(line).color : null, view: new URLSearchParams(location.search).get('view') ?? location.pathname, title: document.querySelector('main h1')?.innerText ?? null, glides: glides.length, at: Math.round(performance.now() - t0) };
+      };
+      window.start = () => { frames.length = glides.length = asked.length = 0; window.t0 = performance.now(); };
+      addEventListener('click', () => { window.t0 ??= performance.now(); requestAnimationFrame(() => { const first = look(); window.first ??= first; }); }, true);
+      const each = () => { if (window.t0 !== undefined && document.body) { const l = look(), was = frames.at(-1); if (!was || was.on !== l.on || was.view !== l.view || was.title !== l.title) frames.push(l); } requestAnimationFrame(each); };
+      requestAnimationFrame(each);
+    """
+
+    def opened(path, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **{"viewport": {"width": 1440, "height": 900}, **more})
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});" + WATCH)
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("header").wait_for()
+        page.wait_for_timeout(1000)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    BLUE = "rgb(47, 85, 204)"
+    line = lambda page, name: page.locator("nav[aria-label=Sections]:visible").first.get_by_role("button", name=name)
+
+    def waits(page, ms):
+        """The next press waits this long for its page."""
+        page.wait_for_timeout(700)
+        page.evaluate("(ms) => { slow = ms; old(); window.first = undefined; start(); window.t0 = undefined; }", ms)
+
+    def seen(page, wait=700):
+        page.wait_for_timeout(wait)
+        return page.evaluate("({ first: window.first, frames: frames.slice(), glides: glides.slice(), asked: asked.slice() })")
+
+    marks = lambda got: [f["on"] for i, f in enumerate(got["frames"]) if i == 0 or got["frames"][i - 1]["on"] != f["on"]]
+    came = lambda got, view: next((f["at"] for f in got["frames"] if f["view"] == view), None)
+
+    ctx, page = opened("/va?view=tasks&agent=user0")
+    waits(page, 300)
+    line(page, "Quality review").click()
+    got = seen(page)
+    first = got["first"]
+    check("R87: the word is blue and the mark on its way in the frame after the press, while the page waits", first["on"] == "Quality review" and first["blue"] == BLUE and first["glides"] == 1 and first["at"] < 100 and (came(got, "qc") or 0) >= 300, f"{first} {got['frames']}")
+    check("R87: until then the page behind and its address stay, and nothing is asked for it", first["view"] == "tasks" and first["title"] == "Tickets" and [at for what, at in got["asked"] if what == "rpc" and at < came(got, "qc") - 20] == [], f"{first} {got['asked']}")
+    check("R87: when the page comes the mark stays where it is, without a second glide", marks(got)[-1] == "Quality review" and len(marks(got)) <= 2 and got["glides"] == ["Quality review"], f"{marks(got)} {got['glides']}")
+
+    waits(page, 900)
+    line(page, "Tickets").click()
+    page.wait_for_timeout(250)
+    line(page, "Check-in").click()
+    got = seen(page, 1800)
+    check("R87: a second press while the first waits: the mark goes on to the last one and never back", [m for m in marks(got) if m != "Quality review"] == ["Tickets", "Check-in"] and got["frames"][-1]["view"] == "checkin", str(got["frames"]))
+
+    waits(page, 900)
+    line(page, "Tickets").click()
+    page.wait_for_timeout(250)
+    line(page, "Check-in").click()
+    got = seen(page, 1800)
+    check("R87: a press on the section still open takes the waiting one back", marks(got)[-2:] == ["Tickets", "Check-in"] and got["frames"][-1]["view"] == "checkin" and got["glides"] == ["Tickets", "Check-in"], str(got["frames"]))
+
+    waits(page, 300)
+    line(page, "Check-in").click()
+    got = seen(page)
+    check("R87: a press on the section in use moves nothing", marks(got) == ["Check-in"] and got["glides"] == [], str(got["frames"]))
+
+    waits(page, 300)
+    order = ["Tickets", "Today", "Quality review", "Conversations", "Email", "Check-in", "Clients", "Today", "Quality review", "Clients"]
+    places = {n: line(page, n).bounding_box() for n in order}
+    for name in order:
+        page.mouse.click(places[name]["x"] + 60, places[name]["y"] + 18)
+        page.wait_for_timeout(40)
+    got = seen(page, 1200)
+    check("R87: ten quick presses while the page waits end on the last, each marked in its turn", got["glides"] == order and marks(got)[-1] == "Clients" and got["frames"][-1]["view"] == "projects", f"{got['glides']} {got['frames'][-1]}")
+
+    waits(page, 1200)
+    line(page, "Email").click()
+    page.wait_for_timeout(250)
+    held = page.evaluate("document.querySelector('nav[aria-label=Sections] [aria-current]').innerText.trim().split('\\n')[0]")
+    page.go_back()
+    got = seen(page, 1800)
+    back = got["frames"][-1]
+    check("R87: Back while a press waits: the mark is that of the page that is shown", held == "Email" and back["view"] != "sources" and {"checkin": "Check-in", "today": "Today", "qc": "Quality review", "projects": "Clients"}.get(back["view"]) == back["on"], f"{held} {back}")
+
+    # From a row of Today, by the logo and to People, each while a press on a section waits.
+    def today():
+        page.evaluate("slow = 0")
+        page.evaluate("window.next.router.push('/va?view=today')")
+        page.get_by_text("Order the yard sign").wait_for()
+
+    today()
+    waits(page, 900)
+    line(page, "Tickets").click()
+    page.wait_for_timeout(250)
+    page.get_by_text("Order the yard sign").click()
+    got = seen(page, 1800)
+    check("R87: a ticket opened from Today while a press waits: Today is marked again and stays", marks(got)[-2:] == ["Tickets", "Today"] and got["frames"][-1]["view"] == "project", str(got["frames"]))
+    today()
+    waits(page, 600)
+    page.get_by_text("Call about the lockbox").click()
+    got = seen(page, 1300)
+    check("R87: on the way into a conversation nothing in the sidebar moves", [m for m in marks(got) if m] == ["Today"] and got["glides"] == [] and got["frames"][-1]["view"] == "event", str(got["frames"]))
+    waits(page, 600)
+    page.evaluate("window.t0 = performance.now(), void window.next.router.push('/va?view=tasks&agent=user0')")
+    got = seen(page, 1300)
+    check("R87: back from it the sidebar stands there with its mark, without a glide", got["frames"][-1]["on"] == "Tickets" and got["glides"] == [], str(got["frames"]))
+    waits(page, 900)
+    line(page, "Clients").click()
+    page.wait_for_timeout(250)
+    page.get_by_role("link", name="Today", exact=True).click()
+    got = seen(page, 1800)
+    check("R87: the logo while a press waits marks Today at once", marks(got)[-2:] == ["Clients", "Today"] and got["frames"][-1]["on"] == "Today" and next(f["at"] for f in got["frames"] if f["on"] == "Today") < 700, str(got["frames"]))
+    waits(page, 900)
+    line(page, "Clients").click()
+    page.wait_for_timeout(250)
+    page.locator("nav[aria-label=Sections]").first.get_by_role("link", name="People").click()
+    page.wait_for_timeout(150)
+    held = page.evaluate("[frames.at(-1).on, location.pathname]")
+    page.wait_for_url("**/admin")
+    check("R87: People while a press waits gives the mark back to the page that is still shown", held[0] in ("Today", "") and (held[0] or held[1] == "/admin"), str(held))
+    ctx.close()
+
+    # The page cannot be had: the browser loads the address anew, and the section is right.
+    ctx, page = opened("/va?view=tasks&agent=user0")
+    waits(page, 300)
+    page.evaluate("broken = true")
+    line(page, "Clients").click()
+    page.wait_for_timeout(2500)
+    got = page.evaluate("[location.search, document.querySelector('nav[aria-label=Sections] [aria-current]')?.innerText.trim()]")
+    check("R87: when the page cannot be fetched the section and the address still agree", got == ["?view=projects&agent=user0", "Clients"] or got == ["?view=tasks&agent=user0", "Tickets"], str(got))
+    ctx.close()
+
+    ctx, page = opened("/va?view=tasks&agent=user0", reduced_motion="reduce")
+    waits(page, 300)
+    line(page, "Quality review").click()
+    got = seen(page)
+    check("R87: with reduced motion the mark stands on the pressed line in the next frame", got["first"]["on"] == "Quality review" and got["glides"] == [] and marks(got)[-1] == "Quality review" and got["first"]["view"] == "tasks", str(got["first"]))
+    ctx.close()
+
+    # The strip on a phone.
+    ctx, page = opened("/va?view=tasks&agent=user0", viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    waits(page, 300)
+    line(page, "Check-in").tap()
+    got = seen(page)
+    check("R87: the strip marks the section in the frame after the press too, and keeps it", got["first"]["on"] == "Check-in" and got["first"]["blue"] == BLUE and got["first"]["view"] == "tasks" and (came(got, "checkin") or 0) >= 300 and marks(got)[-1] == "Check-in" and len(marks(got)) <= 2, f"{got['first']} {got['frames']}")
+    line(page, "Quality review").scroll_into_view_if_needed()
+    waits(page, 900)
+    line(page, "Quality review").tap()
+    page.wait_for_timeout(200)
+    line(page, "Email").tap()
+    got = seen(page, 1800)
+    check("R87: and so with a second press there", [m for m in marks(got) if m != "Check-in"] == ["Quality review", "Email"] and got["frames"][-1]["view"] == "sources", str(got["frames"]))
+    ctx.close()
+    check("No script errors when a press waits", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 
