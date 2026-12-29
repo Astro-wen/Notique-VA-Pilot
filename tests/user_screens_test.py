@@ -949,6 +949,7 @@ def main():
         at_once(browser, session)
         eta_choices(browser, session)
         time_left(browser, session)
+        kept_numbers(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
@@ -3643,6 +3644,282 @@ def time_left(browser, session):
         rows.update(whole)
         ctx.close()
     check("No script errors on Today of the VA", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def kept_numbers(browser, session):
+    """R80: a User served before has the last numbers and About at once. The next answer corrects them, and nothing of one User ever stands under another's name."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    three = [{"id": i, "name": name, "company": None, "timezone": "America/Los_Angeles", "pending_events": 0} for i, name in ((UID, "Jarvis Lin"), ("user1", "Naomi Castellanos"), ("user2", "Diane Okafor"))]
+    first = [u["name"].split(" ")[0] for u in three]
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=three, assistant=None, mail=True)
+    errors, asked = [], []
+    # Every number of the first User is in the hundreds, of the second in the two hundreds, of the third in the three hundreds. While the work moves each answer is one higher.
+    more, moves, down = {u["id"]: 0 for u in three}, {"on": False}, set()
+    place = lambda a: next(i for i, u in enumerate(three) if u["id"] == a["agent_id"])
+
+    def numbers(a):
+        more[a["agent_id"]] += moves["on"]
+        return {k: 100 * (place(a) + 1) + 20 * n + more[a["agent_id"]] % 20 for n, k in enumerate(("queue", "tasks", "checkin", "mail"))}
+
+    pages = {
+        "vaCounts": numbers,
+        "vaMessages": lambda a: {"waiting": 36},
+        "vaWorklist": lambda a: {"groups": []},
+        "vaQueue": lambda a: {"events": [], "processing": [], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []},
+        "vaTasks": lambda a: [],
+        "userNote": lambda a: {"body": f"Note of {first[place(a)]}, {more[a['agent_id']]}", "phone": None, "email": f"{first[place(a)].lower()}@example.test", "updated_at": NOW, "updated_by": "Patrick"},
+    }
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        asked.append((fn, args.get("agent_id")))
+        if fn in down:
+            return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": pages[fn](args) if fn in pages else handle(fn, args)}))
+
+    # Both answers arrive as late as `waits` says, one after the other. Each frame and each change of the page is written down as it stands there.
+    WATCH = """
+window.waits = [0]; window.frames = [];
+const go = window.fetch; let turn = 0;
+window.fetch = async (...a) => {
+  const late = /"fn":"(vaCounts|userNote)"/.test(a[1]?.body ?? "") ? waits[turn++ % waits.length] : 0;
+  const answer = await go(...a);
+  if (late) await new Promise((r) => setTimeout(r, late));
+  return answer;
+};
+const take = () => {
+  const nav = document.querySelector("nav[aria-label=Sections]");
+  const blocks = [...document.querySelectorAll("[data-tour=agent-select]")];
+  if (!nav || !blocks.length) return;
+  const window_ = document.querySelector("[role=dialog]");
+  const now = JSON.stringify({
+    names: blocks.map((b) => b.querySelector("select")?.selectedOptions[0].textContent ?? b.querySelector("span").lastChild.textContent),
+    about: blocks.map((b) => b.querySelector("button")?.textContent ?? null),
+    numbers: ["Today", "Conversations", "Tickets", "Check-in", "Email"].map((n) => Number([...nav.querySelectorAll("button")].find((b) => b.textContent.startsWith(n))?.textContent.match(/\\d+/)?.[0] ?? 0)),
+    window: window_ && [window_.querySelector("h2")?.textContent, window_.querySelector("a[href^=mailto]")?.textContent, window_.querySelector("textarea")?.value],
+  });
+  if (now !== frames.last) frames.push(JSON.parse((frames.last = now)));
+};
+new MutationObserver(take).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+const each = () => { take(); requestAnimationFrame(each); };
+requestAnimationFrame(each);
+"""
+
+    def opened(path, **size):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **(size or {"viewport": {"width": 1440, "height": 900}}))
+        ctx.add_init_script(f"if (!sessionStorage.getItem('left')) localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        ctx.add_init_script(WATCH)
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("[data-tour=agent-select]:visible").wait_for()
+        page.wait_for_timeout(800)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    pick = lambda page, i: page.get_by_role("combobox", name="User", exact=True).select_option(three[i]["id"])
+    side = lambda page: page.locator("nav[aria-label=Sections]").first
+    slow = lambda page, *ms: page.evaluate("(ms) => void (waits = ms)", list(ms))
+    last = lambda page: page.evaluate("frames.at(-1)")
+    afresh = lambda page: page.evaluate("() => { frames.length = 0; frames.last = null; }")
+    calls = lambda: [c for c in asked if c[0] in ("vaCounts", "userNote")]
+    has = lambda f, i: [n // 100 for n in f["numbers"][1:]] == [i + 1] * 4
+    none = lambda f: f["numbers"][1:] == [0] * 4
+
+    def faults(page):
+        """Every moment in which something of one User stood under another's name, or a number went back to an older one."""
+        wrong, highest = [], {}
+        for f in page.evaluate("frames"):
+            who = f["names"][0].split(" ")[0]
+            i, w = first.index(who), f["window"]
+            fine = all(n.split(" ")[0] == who for n in f["names"]) and all(a in (None, f"About {who}") for a in f["about"]) and (none(f) or has(f, i)) and (f["numbers"][0] == 36 or f["numbers"] == [0] * 5)
+            fine = fine and (not w or (w[0] == f"About {who}" and w[1] == f"{who.lower()}@example.test" and w[2].startswith((f"Note of {who},", "Typed"))))
+            if not fine or f["numbers"][1] < highest.get(who, 0):
+                wrong.append(f)
+            highest[who] = max(highest.get(who, 0), f["numbers"][1])
+        return wrong
+
+    # One after the other on Today, each for the first time, then back.
+    ctx, page = opened("/va")
+    slow(page, 500)
+    afresh(page)
+    pick(page, 1)
+    page.wait_for_timeout(200)
+    early = last(page)
+    page.wait_for_timeout(700)
+    check("R80: a User chosen for the first time has no number and no About until the server has answered", none(early) and set(early["about"]) == {None} and has(last(page), 1) and last(page)["about"][0] == "About Naomi", f"{early} {last(page)}")
+    more[UID] = 3
+    afresh(page)
+    count = len(calls())
+    pick(page, 0)
+    page.wait_for_timeout(200)
+    seen = page.evaluate("frames")
+    check("R80: a User served before has the last numbers and About with the name, in no frame without them", all(has(f, 0) and f["numbers"][1] == 100 and f["about"][0] == "About Jarvis" for f in seen if f["names"][0] == "Jarvis Lin") and last(page)["names"][0] == "Jarvis Lin", str(seen))
+    page.wait_for_timeout(700)
+    check("R80: what changed meanwhile is right once the answer is there", last(page)["numbers"][1:] == [103, 123, 143, 163] and not faults(page), str(last(page)))
+    check("R80: the server was asked once for the numbers and once for the note, as for a User never seen", calls()[count:] in ([("vaCounts", UID), ("userNote", UID)], [("userNote", UID), ("vaCounts", UID)]), str(calls()[count:]))
+
+    # About opened before the new answer.
+    more["user1"] = 5
+    pick(page, 1)
+    afresh(page)
+    page.locator("[data-tour=agent-select]:visible").get_by_role("button", name="About Naomi").click()
+    page.wait_for_timeout(150)
+    early = last(page)["window"]
+    page.wait_for_timeout(1300)
+    check("R80: About opened at once holds the text read before, and then the new one", early == ["About Naomi", "naomi@example.test", "Note of Naomi, 0"] and last(page)["window"][2] == "Note of Naomi, 5" and not faults(page), f"{early} {last(page)['window']}")
+    page.keyboard.press("Escape")
+    page.get_by_role("dialog").wait_for(state="hidden")
+
+    # No answer at all: what was read before is still there, and is asked for again.
+    down.update(("vaCounts", "userNote"))
+    pick(page, 0)
+    page.wait_for_timeout(800)
+    page.locator("[data-tour=agent-select]:visible").get_by_role("button", name="About Jarvis").click()
+    page.wait_for_timeout(800)
+    check("R80: when an answer fails the last ones of that User stay", has(last(page), 0) and last(page)["window"][2].startswith("Note of Jarvis,"), str(last(page)))
+    down.clear()
+    page.keyboard.press("Escape")
+    page.get_by_role("dialog").wait_for(state="hidden")
+
+    # Fast, with answers that overtake each other.
+    script = [0, 1, 2, 0, 2, 1, 0, 1, 0, 2, 1, 2, 0, 1, 2, 1, 0, 2, 0, 1]
+    pauses = [40, 200, 90, 20, 350, 60, 120, 30, 500, 80]
+    for where, size in (("Today", {}), ("Tickets", {}), ("Tickets on a phone", {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True})):
+        ctx.close()
+        for k in more:
+            more[k] = 0
+        ctx, page = opened("/va" if where == "Today" else "/va?view=tasks", **size)
+        slow(page, 800, 50, 420, 130, 640, 90, 300, 700, 60, 510, 220)
+        moves["on"] = True
+        count = len(calls())
+        for n, i in enumerate(script[1:]):
+            pick(page, i)
+            page.wait_for_timeout(pauses[n % len(pauses)])
+        page.wait_for_timeout(1500)
+        moves["on"] = False
+        went, bad = calls()[count:], faults(page)
+        moments = len(page.evaluate("frames"))
+        check(f"R80: {where}: fast from one User to another with slow answers, never a number or About of one under another's name", moments > 20 and not bad, f"{moments} {bad[:3]}")
+        end = last(page)
+        check(f"R80: {where}: the last one chosen ends with the last numbers", end["names"][0] == "Naomi Castellanos" and end["numbers"][1] == 200 + more["user1"] % 20, f"{end} {more}")
+        # Beside a section the header holds a second About, which asks for itself.
+        tally = [sum(c[0] == fn for c in went) for fn in ("vaCounts", "userNote")]
+        check(f"R80: {where}: the server is asked once for the numbers and as often for the note as before", tally == [19, 19 if where == "Today" else 38], str(tally))
+    ctx.close()
+
+    # Another section of the same User.
+    for k in more:
+        more[k] = 0
+    ctx, page = opened("/va?view=tasks")
+    pick(page, 1)
+    page.wait_for_timeout(500)
+    pick(page, 0)
+    page.wait_for_timeout(500)
+    slow(page, 400)
+    side(page).get_by_role("button", name="Today").click()
+    page.wait_for_timeout(700)
+    afresh(page)
+    side(page).get_by_role("button", name="Tickets").click()
+    page.wait_for_timeout(700)
+    check("R80: from one section to another numbers and About stand still", all(has(f, 0) and set(f["about"]) == {"About Jarvis"} for f in page.evaluate("frames")), str(page.evaluate("frames"))[:600])
+
+    # Taken away while the console is open, with About open. The next User is served.
+    seen_gone = "window.dispatchEvent(new Event('notique:user-refused'))"
+    page.locator("[data-tour=agent-select]:visible").get_by_role("button", name="About Jarvis").click()
+    page.get_by_role("dialog").get_by_role("textbox").fill("Typed about Jarvis")
+    afresh(page)
+    ME.update(agents=three[1:])
+    page.evaluate(seen_gone)
+    page.wait_for_timeout(1500)
+    after = last(page)
+    notice = page.get_by_text("You no longer work with Jarvis. Everything you saved is still there.")
+    check("R80: a User who is taken away gives way to the next one, with that one's numbers and About", notice.is_visible() and after["names"][0] == "Naomi Castellanos" and has(after, 1) and after["about"][0] == "About Naomi" and not faults(page), f"{after} {faults(page)[:2]}")
+    check("R80: and the window about the first does not go on as one about the next", page.get_by_role("dialog").count() == 0, str(after["window"]))
+    # Given back: nothing was kept.
+    ME.update(agents=three)
+    page.evaluate(seen_gone)
+    page.wait_for_timeout(600)
+    afresh(page)
+    pick(page, 0)
+    page.wait_for_timeout(200)
+    early = last(page)
+    page.wait_for_timeout(700)
+    check("R80: nothing was kept of a User who was taken away", early["names"][0] == "Jarvis Lin" and none(early) and set(early["about"]) == {None} and has(last(page), 0), f"{early} {last(page)}")
+    # Taken away while a client of that User is open: that page stands as it was until the VA leaves it.
+    page.goto(f"{BASE}/va?view=project&id={PID}&agent={UID}")
+    page.wait_for_timeout(1200)
+    ME.update(agents=three[1:])
+    page.evaluate(seen_gone)
+    page.wait_for_timeout(700)
+    stays = last(page)
+    side(page).get_by_role("button", name="Tickets").click()
+    page.wait_for_timeout(1200)
+    check("R80: with a client open the numbers stay with the User who was taken away, and go when the VA leaves", notice.is_visible() and stays["names"][0] == "Jarvis Lin" and has(stays, 0) and last(page)["names"][0] == "Naomi Castellanos" and has(last(page), 1) and not faults(page), f"{stays} {last(page)}")
+    ME.update(agents=three)
+
+    # A reload and a sign out forget everything, and nothing was put away in the browser.
+    page.goto(f"{BASE}/va")
+    page.wait_for_timeout(800)
+    pick(page, 1)
+    page.wait_for_timeout(500)
+    held = page.evaluate("JSON.stringify([{ ...localStorage }, { ...sessionStorage }])")
+    check("R80: neither numbers nor note are put away in the browser", "Note of" not in held and '"queue' not in held and "tasks" not in held, held[-600:])
+    page.reload()
+    page.locator("[data-tour=agent-select]:visible").wait_for()
+    page.wait_for_timeout(800)
+    slow(page, 500)
+    pick(page, 0)
+    page.wait_for_timeout(200)
+    check("R80: after a reload a User is there for the first time again", none(last(page)) and last(page)["about"][0] is None, str(last(page)))
+    page.wait_for_timeout(700)
+    pick(page, 1)
+    page.wait_for_timeout(700)
+    page.route("**/auth/v1/token**", lambda r: r.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*", "access-control-allow-headers": "*"}, body=json.dumps(session)))
+    page.evaluate("sessionStorage.setItem('left', '1'); window.same = true")
+    page.locator("header").get_by_role("button").last.click()
+    page.get_by_text("Sign out", exact=True).click()
+    page.wait_for_url("**/login**")
+    page.locator("input[type=email]").fill("va@example.test")
+    page.locator("input[type=password]").fill("made-up-words")
+    page.evaluate("waits = [1500]")
+    page.locator("main button", has_text="Sign in").click()
+    page.wait_for_url("**/va**")
+    page.locator("[data-tour=agent-select]:visible").wait_for()
+    page.wait_for_timeout(300)
+    early = last(page)
+    page.wait_for_timeout(300)
+    pick(page, 0)
+    page.wait_for_timeout(200)
+    check("R80: after a sign out nothing is kept, in the same tab without a reload", page.evaluate("window.same") is True and none(early) and none(last(page)) and set(early["about"] + last(page)["about"]) == {None}, f"{early} {last(page)}")
+    ctx.close()
+
+    # A VA with one User, and an admin.
+    ME.update(agents=three[1:2])
+    ctx, page = opened("/va?view=tasks")
+    end = last(page)
+    check("R80: with one User the numbers and About are there as before", end["names"] == ["Naomi Castellanos"] * 2 and has(end, 1) and set(end["about"]) == {"About Naomi"} and page.get_by_role("combobox", name="User", exact=True).count() == 0 and not faults(page), str(end))
+    ctx.close()
+    ME.update(agents=three)
+    ME["profile"]["role"] = "admin"
+    ctx, page = opened("/va")
+    pick(page, 2)
+    page.wait_for_timeout(500)
+    slow(page, 500)
+    afresh(page)
+    pick(page, 0)
+    page.wait_for_timeout(200)
+    check("R80: an admin has them at once too, and the number beside Today is no part of it", all(has(f, 0) for f in page.evaluate("frames") if f["names"][0] == "Jarvis Lin") and not faults(page) and last(page)["numbers"][0] == 36, str(page.evaluate("frames"))[:600])
+    ctx.close()
+    check("No script errors while the VA goes from User to User", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 
