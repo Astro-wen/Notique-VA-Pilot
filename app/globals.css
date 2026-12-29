@@ -469,6 +469,8 @@ button[aria-busy="true"][aria-disabled="true"] {
   }
 
   .bold-room::after {
+    /* A browser that does not know the second line keeps the first, so the room is there too. */
+    content: attr(data-label);
     content: attr(data-label) / "";
     height: 0;
     overflow: hidden;
