@@ -99,6 +99,42 @@ function useMark(section: VaView, focus: boolean) {
   return mark;
 }
 
+/**
+ * The number beside a section. `user` is whose it is, null where it is everyone's. `n` is undefined until it is known.
+ * One that changes comes up once. The first numbers of a User who was chosen fade in together. Those already known when
+ * the name changes simply stand there, and so does everything on the first load and while the sidebar is out of sight.
+ */
+function Count({ user, n, said, pill }: { user: string | null; n: number | undefined; said: string | null; pill: boolean }) {
+  const el = useRef<HTMLSpanElement>(null);
+  // `chosen`: this User took the place of another, so it is not the first load.
+  const last = useRef<{ user: string | null; n: number | undefined; chosen: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const was = last.current;
+    const chosen = !!was && (was.user === user ? was.chosen : was.user !== null);
+    last.current = { user, n, chosen };
+    const count = el.current;
+    if (!was || !count) return;
+    const moving = count.getAnimations({ subtree: true });
+    if (was.user !== user) return moving.forEach((a) => a.cancel());
+    // One that is still coming up is not started again.
+    if (was.n === n || !count.offsetParent || moving.length) return;
+    if (was.n === undefined) {
+      if (chosen) count.animate([{ opacity: 0 }, { opacity: 1 }], timing("--motion-release"));
+      return;
+    }
+    // The pill stands still and its digit moves, unless the pill itself is new.
+    const what = pill && was.n ? count.firstElementChild : count;
+    what?.animate([{ opacity: 0, transform: "translateY(var(--motion-distance))" }, { opacity: 1, transform: "none" }], timing("--motion-overlay-enter"));
+  }, [user, n, pill]);
+  if (!n) return null;
+  return (
+    <span ref={el} className={cx("px-1.5 tabular-nums", pill ? "rounded-full bg-accent text-xs text-white" : "nav-count text-[13px] leading-5")}>
+      <span className="inline-block">{n}</span>
+      {said ? <> <span className="sr-only">{said}</span></> : null}
+    </span>
+  );
+}
+
 const STORE_KEY = "notique.va.agent";
 /** Pages that can hold something typed for one User. They stay open when that User is taken away. */
 const HOLDS: VaView[] = ["project", "event", "checkin", "preview"];
@@ -193,7 +229,8 @@ export function Console() {
   }, [notTheirs]);
 
   // It counts what all the Users wrote and did, so it is no part of the counts of one User.
-  const [waiting, setWaiting] = useState(0);
+  const [news, setWaiting] = useState<number | null>(null);
+  const waiting = news ?? 0;
   // The number when it last went up, for whoever does not see it. Empty once it falls, so the same words can be said again.
   const [risen, setRisen] = useState(0);
   // An answer older than what is shown does not count. Before the first one nothing is known, so nothing is new.
@@ -398,7 +435,7 @@ export function Console() {
           {sections.map((n, i) => {
             const active = n.key === section;
             // Today counts what everyone wrote. The others count the work of the User named above them.
-            const count = n.key === "today" ? waiting : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
+            const count = n.key === "today" ? (news ?? undefined) : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
             // An admin's number beside Today counts several kinds of things that are wrong. No one word is true of them all.
             const said = count && !(admin && n.key === "today") ? COUNTED[n.key]?.(count) : null;
             return (
@@ -407,7 +444,7 @@ export function Console() {
                   {active ? <span ref={mark} aria-hidden className="pointer-events-none absolute inset-0 -z-10 rounded-md bg-accent-soft" /> : null}
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
-                  {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}{said ? <> <span className="sr-only">{said}</span></> : null}</span> : null}
+                  {COUNTED[n.key] ? <Count user={n.key === "today" ? null : agentId} n={count} said={said ?? null} pill={n.key === "today"} /> : null}
                 </button>
                 {n.key === "today" ? served(true) : null}
               </Fragment>

@@ -246,6 +246,27 @@ button:disabled {
   .nav-line[aria-current="page"]:not(:active, [data-pressed], :focus-visible) {
     transition: background-color var(--motion-hover-in) linear 30ms;
   }
+
+  /* The number beside a section is plain. Solid blue is only for Today, where somebody waits. */
+  .nav-count {
+    color: var(--color-ink-3);
+    font-weight: 400;
+  }
+
+  .nav-line[aria-current="page"] .nav-count {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+
+  .nav-line[data-pressed]:not([aria-current]) .nav-count {
+    color: var(--color-ink-2);
+  }
+
+  @media (hover: hover) {
+    .nav-line:hover:active:not([aria-current]) .nav-count {
+      color: var(--color-ink-2);
+    }
+  }
 }
 
 /* Grey means "you cannot". A busy button is working, so it keeps its colour and a plain cursor. */
