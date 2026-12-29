@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Users, X } from "lucide-react";
@@ -47,6 +47,10 @@ const NAV: { key: VaView; label: string; icon: React.ReactNode; also?: VaView[];
   { key: "sources", label: "Email", icon: <Mail className="h-4 w-4" />, apart: true },
   { key: "qc", label: "Quality review", icon: <BarChart3 className="h-4 w-4" />, apart: true },
 ];
+
+/** The section a page belongs to. A ticket, a client or its preview opened from Today, Tickets or Check-in stays with that one. */
+const sectionOf = (view: VaView, from: string | null | undefined): VaView =>
+  (view === "project" || view === "preview") && (from === "today" || from === "tasks" || from === "checkin") ? from : (NAV.find((n) => n.key === view || n.also?.includes(view))?.key ?? "today");
 
 /** What the number beside a section counts, for whoever hears it. The eye reads the number alone. */
 const COUNTED: Partial<Record<VaView, (n: number) => string>> = {
@@ -188,8 +192,10 @@ export function Console() {
   const asked = (params.get("view") as VaView) || "today";
   // An old link to the email page, where there is no email: what else it held is on Conversations.
   const view = asked === "sources" && !mail ? "queue" : asked;
-  // A ticket, a client or its preview opened from Today, Tickets or Check-in keeps that section highlighted in the sidebar.
-  const from = (view === "project" || view === "preview") && ["today", "tasks", "checkin"].includes(params.get("from") ?? "") ? (params.get("from") as VaView) : null;
+  // The section marked in the sidebar and the strip. The address can wait for the server, so a press marks its section
+  // at once. That ends by itself with the navigation: when the page is there, and also when another one took its place.
+  const here = sectionOf(view, params.get("from"));
+  const [section, showSection] = useOptimistic(here);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [counts, setCounts] = useState<{ queue: number; tasks: number; checkin?: number; mail?: number } | null>(null);
 
@@ -307,9 +313,13 @@ export function Console() {
       }
       for (const [k, v] of Object.entries(extra ?? {})) if (v) qs.set(k, v);
       // Today puts itself back where it was left.
-      router.push(`/va?${qs.toString()}`, { scroll: next !== "today" || view === "today" });
+      startTransition(() => {
+        // A conversation takes the sidebar away, so on the way there nothing in it moves.
+        showSection(next === "event" ? here : sectionOf(next === "sources" && !mail ? "queue" : next, extra?.from));
+        router.push(`/va?${qs.toString()}`, { scroll: next !== "today" || view === "today" });
+      });
     },
-    [router, agentId, view, params],
+    [router, agentId, view, params, here, mail, showSection],
   );
 
   function serve(id: string) {
@@ -332,9 +342,13 @@ export function Console() {
 
   /** Opens the place where the work of a Today row is done, serving the User the row belongs to. */
   function openWork(item: Pick<WorkItem, "key" | "user_id" | "open">) {
-    if (item.open.to === "admin") return router.push(`/admin?user=${item.open.user_id}`);
-    if (item.user_id !== agentId) serve(item.user_id);
     const to = item.open;
+    if (to.to === "admin")
+      return startTransition(() => {
+        showSection(here);
+        router.push(`/admin?user=${to.user_id}`);
+      });
+    if (item.user_id !== agentId) serve(item.user_id);
     const whose = { agent: item.user_id };
     if (to.to === "ticket") go("project", { id: to.project_id, tab: "tickets", task: to.task_id, from: "today", at: item.key.includes("message:") ? "thread" : undefined, ...whose });
     else if (to.to === "client") go("project", { id: to.project_id, tab: to.tab ?? "profile", from: "today", note: to.note, ...whose });
@@ -374,7 +388,6 @@ export function Console() {
 
   // On a phone the sections are a strip that scrolls sideways. The one in use is brought into view.
   const strip = useRef<HTMLElement>(null);
-  const section = from ?? NAV.find((n) => n.key === view || n.also?.includes(view))?.key ?? "today";
   useEffect(() => {
     strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [section]);
@@ -416,7 +429,7 @@ export function Console() {
     <div className="flex min-h-screen flex-col">
       <Coach name="va" steps={vaHelp(me, agent?.name ?? null, view)} about={agentId} ready={!!agent} primary />
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white px-4">
-        <Link href="/va" aria-label="Today" onClick={(e) => mustStay() && e.preventDefault()}>
+        <Link href="/va" aria-label="Today" onClick={(e) => mustStay() && e.preventDefault()} onNavigate={() => startTransition(() => showSection("today"))}>
           <Logo />
         </Link>
         <div className="ml-auto flex min-w-0 items-center gap-3">
@@ -451,7 +464,7 @@ export function Console() {
             );
           })}
           {me?.profile.role === "admin" ? (
-            <Link href="/admin" {...finger} className={cx("nav-line mt-4 flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page focus-visible:-outline-offset-2", PRESSED)}>
+            <Link href="/admin" {...finger} onNavigate={() => startTransition(() => showSection(here))} className={cx("nav-line mt-4 flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page focus-visible:-outline-offset-2", PRESSED)}>
               <Users className="h-4 w-4" /> People
             </Link>
           ) : null}
@@ -510,7 +523,7 @@ export function Console() {
       {!focus ? (
         <nav ref={strip} aria-label="Sections" className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-line bg-white [scrollbar-width:none] md:hidden">
           {sections.map((n) => {
-            const active = from ? n.key === from : n.key === view || n.also?.includes(view);
+            const active = n.key === section;
             return (
               <button key={n.key} {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : cx("text-ink-3 hover:active:text-ink-2 data-pressed:text-ink-2", PRESSED))}>
                 {n.icon}
