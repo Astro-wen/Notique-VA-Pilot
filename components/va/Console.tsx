@@ -21,7 +21,7 @@ import { Qc } from "./Qc";
 import { Checkin } from "./Checkin";
 import { AgentPreview } from "./AgentPreview";
 import { Today } from "./Today";
-import { AboutUser, type AboutDrafts } from "./AboutUser";
+import { AboutUser, type AboutDrafts, type AboutNotes } from "./AboutUser";
 import { afterSwitch, tabTitle } from "./words";
 
 export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "preview";
@@ -139,6 +139,9 @@ function Count({ user, n, said, pill }: { user: string | null; n: number | undef
   );
 }
 
+/** What the server counts for one User. */
+type Counts = { queue: number; tasks: number; checkin?: number; mail?: number };
+
 const STORE_KEY = "notique.va.agent";
 /** Pages that can hold something typed for one User. They stay open when that User is taken away. */
 const HOLDS: VaView[] = ["project", "event", "checkin", "preview"];
@@ -197,7 +200,9 @@ export function Console() {
   const here = sectionOf(view, params.get("from"));
   const [section, showSection] = useOptimistic(here);
   const [agentId, setAgentId] = useState<string | null>(null);
-  const [counts, setCounts] = useState<{ queue: number; tasks: number; checkin?: number; mail?: number } | null>(null);
+  // By User, for as long as the console is open: whoever was served before has the last numbers at once, and the next answer corrects them.
+  const [countsOf, setCountsOf] = useState<Record<string, Counts>>({});
+  const counts = agentId ? countsOf[agentId] : undefined;
 
   // The address says whose work this is. It is read once each time it changes, so a choice made on the page stands.
   const readParams = useRef<typeof params | null>(null);
@@ -276,18 +281,17 @@ export function Console() {
   const refreshCounts = useCallback(() => {
     if (!agentId) return;
     const turn = ++counted.current.asked;
-    rpc<{ queue: number; tasks: number; checkin?: number; mail?: number }>("vaCounts", { agent_id: agentId })
+    rpc<Counts>("vaCounts", { agent_id: agentId })
       .then((r) => {
         if (counted.current.user !== agentId || turn < counted.current.shown) return;
         counted.current.shown = turn;
-        setCounts(r);
+        setCountsOf((all) => ({ ...all, [agentId]: r }));
       })
       .catch(() => {});
   }, [agentId]);
 
   useEffect(() => {
     counted.current.user = agentId;
-    setCounts(null);
   }, [agentId]);
   // As often as the lists beside them, so the two agree. Until the answer is there the numbers stay.
   useEffect(() => {
@@ -392,8 +396,19 @@ export function Console() {
     strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [section]);
 
-  // Shared by the two places About opens from.
-  const aboutWords = useState<AboutDrafts>({});
+  // Shared by the two places About opens from: what was typed, and what was read of each User.
+  const [aboutDrafts, setAboutDrafts] = useState<AboutDrafts>({});
+  const [aboutNotes, setAboutNotes] = useState<AboutNotes>({});
+  const aboutWords = { drafts: aboutDrafts, setDrafts: setAboutDrafts, notes: aboutNotes, setNotes: setAboutNotes };
+  // What was kept of a User goes once that User is no longer this VA's. The one whose page still stands goes when the VA leaves it.
+  useEffect(() => {
+    const still = <T,>(all: Record<string, T>) => {
+      const left = Object.entries(all).filter(([id]) => id === agentId || agents.some((a) => a.id === id));
+      return left.length === Object.keys(all).length ? all : Object.fromEntries(left);
+    };
+    setCountsOf(still);
+    setAboutNotes(still);
+  }, [agents, agentId]);
   /** Who is served, to read and to change. It stands over that User's sections in the sidebar, and in the header where there is no sidebar: on a phone and beside a conversation. */
   const served = (sidebar: boolean) =>
     agents.length > 0 && agent ? (

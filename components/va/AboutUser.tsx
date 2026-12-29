@@ -1,5 +1,5 @@
 "use client";
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Mail, Phone } from "lucide-react";
 import { rpc } from "@/lib/client/api";
@@ -12,11 +12,28 @@ import { Button, ErrorNote, Modal, Spinner, Textarea, useLoad, useToast } from "
 // somebody saved while they were being typed. dropped: Cancel was pressed, so they go once the window has closed.
 export type AboutDrafts = Record<string, { body: string; seen: string | null; newer?: UserNote; dropped?: true } | undefined>;
 
+/** What the server last said of each User, for as long as the console is open. */
+export type AboutNotes = Record<string, UserNote | undefined>;
+
+type AboutProps = {
+  user: AgentSummary;
+  words: { drafts: AboutDrafts; setDrafts: Dispatch<SetStateAction<AboutDrafts>>; notes: AboutNotes; setNotes: Dispatch<SetStateAction<AboutNotes>> };
+};
+
 /** The link beside the User's name, and the window behind it: how to reach the User, and what the VAs wrote down for each other. */
-export function AboutUser({ user, words: [drafts, setDrafts] }: { user: AgentSummary; words: [AboutDrafts, Dispatch<SetStateAction<AboutDrafts>>] }) {
+export function AboutUser(props: AboutProps) {
+  // One for each User, so nothing read, open or on its way for one is ever there for another.
+  return <About key={props.user.id} {...props} />;
+}
+
+function About({ user, words: { drafts, setDrafts, notes, setNotes } }: AboutProps) {
   const first = user.name.split(" ")[0];
   const toast = useToast();
-  const { data, error, reload } = useLoad(() => rpc<UserNote | null>("userNote", { agent_id: user.id }), [user.id]);
+  const { data: read, error, reload } = useLoad(() => rpc<UserNote | null>("userNote", { agent_id: user.id }), [user.id]);
+  useEffect(() => {
+    if (read) setNotes((all) => ({ ...all, [user.id]: read }));
+  }, [read, setNotes, user.id]);
+  const data = read ?? notes[user.id];
   const [open, setOpen] = useState(false);
   const draft = drafts[user.id];
   const newer = draft?.newer;
@@ -53,8 +70,8 @@ export function AboutUser({ user, words: [drafts, setDrafts] }: { user: AgentSum
     }
   }
 
-  // Not there until the server knows of it, nor on work of a User who was taken away.
-  if (!data && (!error || userGone(error))) return null;
+  // Not there until the server knows of it, nor on work of a User who was taken away. Once it was read, it is known for this visit.
+  if (!read && (error ? userGone(error) : !data)) return null;
   const note = newer ?? data;
   return (
     <>
