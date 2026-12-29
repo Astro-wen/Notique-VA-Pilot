@@ -485,4 +485,12 @@ button[aria-busy="true"][aria-disabled="true"] {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  /* A picture keeps its grey where the system sets the colours, so there the browser draws its own arrow. */
+  @media (forced-colors: active) {
+    .select {
+      appearance: auto;
+      background-image: none;
+    }
+  }
 }
