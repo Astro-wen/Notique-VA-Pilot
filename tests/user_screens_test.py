@@ -944,6 +944,7 @@ def main():
         her_requests(browser, session)
         one_client(browser, session)
         staff_look(browser, session)
+        strip_fits(browser, session)
         whose_sections(browser, session)
         soft_lines(browser, session)
         at_once(browser, session)
@@ -2594,6 +2595,148 @@ def staff_look(browser, session):
     ME.update(before)
 
 
+def strip_fits(browser, session):
+    """The strip of sections on a phone fits its words and slides only when it must. The User field and every select have one arrow."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    two = [{"id": f"user{i}", "name": name, "company": None, "timezone": "America/Los_Angeles", "pending_events": 0} for i, name in enumerate(["Jarvis Lin", "Alexandria Montgomery-Featherstonehaugh of Laguna Niguel"])]
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=two, assistant=None, mail=True)
+    errors = []
+    pages = {
+        "vaCounts": {"queue": 3, "tasks": 12, "checkin": 1, "mail": 2},
+        "vaMessages": {"waiting": 2},
+        "vaWorklist": {"groups": []},
+        "vaQueue": {"events": [], "processing": [], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []},
+        "vaTasks": [],
+        "userNote": {"body": "", "phone": None, "email": "user@example.test", "updated_at": None, "updated_by": None},
+    }
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn = body.get("fn")
+        # What the pages themselves hold is no matter here.
+        if fn not in pages and fn not in ("me", "listProjects"):
+            return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": pages[fn] if fn in pages else handle(fn, {})}))
+
+    def opened(path, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **more)
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("header").wait_for()
+        page.wait_for_timeout(800)
+        # The tips of a first visit lie over the page.
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        page.evaluate("document.fonts.ready")
+        return ctx, page
+
+    phone = dict(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    strip = lambda page: page.locator("nav[aria-label=Sections]:visible")
+    # Name, left edge in the strip and size of every section.
+    cells = lambda page: strip(page).evaluate("s => [...s.children].map((e) => { const b = e.getBoundingClientRect(); return [e.innerText.trim(), Math.round(b.left + s.scrollLeft), Math.round(b.width), b.height]; })")
+    at = lambda page: strip(page).evaluate("e => e.scrollLeft")
+    edges = lambda page: strip(page).locator("[aria-current=page]").evaluate("e => { const b = e.getBoundingClientRect(), s = e.parentElement; return [b.left, innerWidth - b.right, s.scrollLeft, s.scrollWidth - s.clientWidth]; }")
+    # Where the strip stood in each frame after the press, each place once.
+    WATCH = "() => { window.places = []; const until = performance.now() + 900; const look = () => { const s = [...document.querySelectorAll('nav[aria-label=Sections]')].at(-1).scrollLeft; if (places.at(-1) !== s) places.push(s); if (performance.now() < until) requestAnimationFrame(look); }; look(); }"
+
+    def press(page, name):
+        page.evaluate(WATCH)
+        # Without a scroll of its own, which the driver would do for one that is cut.
+        strip(page).get_by_role("button", name=name, exact=True).evaluate("e => e.click()")
+        page.wait_for_timeout(1000)
+        return page.evaluate("places")
+
+    ctx, page = opened("/va", **phone)
+    rest = cells(page)
+    check("R82: at 390 five sections are whole and a part of the sixth shows that more follow", len(rest) == 7 and rest[4][1] + rest[4][2] <= 390 and 8 <= 390 - rest[5][1] < rest[5][2], str(rest))
+    check("R82: no section is smaller than 64 by 56", all(w >= 64 and h == 56 for _, _, w, h in rest), str(rest))
+    check("R82: each word fits in its section", strip(page).locator("button > span").evaluate_all("all => all.length === 7 && all.every((e) => e.offsetWidth + 16 <= e.parentElement.offsetWidth)"))
+    moved = []
+    for name, *_ in rest:
+        press(page, name)
+        if cells(page) != rest or strip(page).locator("[aria-current=page]").inner_text().strip() != name:
+            moved.append(name)
+    check("R82: no section moves when another turns bold", not moved, str(moved))
+    check("R82: a section is heard by its name alone, once", all(strip(page).get_by_role("button", name=name, exact=True).count() == 1 for name, *_ in rest))
+    ctx.close()
+
+    ctx, page = opened("/va", **phone)
+    seen = press(page, "Clients")
+    check("R83: a section that is whole moves nothing", seen == [0], str(seen))
+    seen = press(page, "Email")
+    left, right, _, _ = edges(page)
+    check("R83: one that is cut slides in, with a part of its neighbour", len(seen) > 3 and seen == sorted(seen) and 31 <= right <= 33.5 and left > 0, f"{seen} {right}")
+    seen = press(page, "Quality review")
+    left, right, now, end = edges(page)
+    check("R83: at the end of the strip it stops at the end", len(seen) > 2 and right > -1 and abs(now - end) <= 1, f"{seen} {right}")
+    seen = press(page, "Today")
+    check("R83: and back to the start", len(seen) > 2 and seen[-1] == 0, str(seen))
+    check("R83: the page does not scroll with the strip", page.evaluate("[scrollX, scrollY]") == [0, 0])
+    # A conversation takes the strip away. What stands there on return is a new one.
+    talk = lambda: (page.evaluate("history.pushState(null, '', '/va?view=event&agent=user0&id=e1')"), page.wait_for_timeout(600))
+    press(page, "Quality review")
+    stood = at(page)
+    talk()
+    away = strip(page).count()
+    page.evaluate("() => { window.places = []; const until = performance.now() + 1200; const look = () => { const s = document.querySelector('nav[aria-label=Sections].fixed'); if (s && places.at(-1) !== s.scrollLeft) places.push(s.scrollLeft); if (performance.now() < until) requestAnimationFrame(look); }; look(); }")
+    page.go_back()
+    page.wait_for_timeout(1300)
+    seen = page.evaluate("places")
+    check("R83: back from a conversation the strip stands where it was, without a slide", away == 0 and stood > 0 and seen == [stood], f"{away} {stood} {seen}")
+    press(page, "Conversations")
+    talk()
+    page.go_back()
+    page.wait_for_timeout(600)
+    seen = press(page, "Quality review")
+    check("R83: back in the same section, the next press slides as before", len(seen) > 2, str(seen))
+    ctx.close()
+    ctx, page = opened("/va?view=qc&agent=user0", **phone)
+    left, right, now, end = edges(page)
+    check("R83: on a first visit the section in use is in view", right > -1 and now > 0, f"{right} {now}")
+    ctx.close()
+    ctx, page = opened("/va", reduced_motion="reduce", **phone)
+    seen = press(page, "Email")
+    check("R83: with reduced motion it is there in one step", len(seen) == 2 and 31 <= edges(page)[1] <= 33.5, str(seen))
+    # R78 and R81 on the strip.
+    line = strip(page).get_by_role("button", name="Clients")
+    page.keyboard.press("Tab")
+    line.focus()
+    check("R81: the ring of the keyboard stays on its section", line.evaluate("e => [getComputedStyle(e).outlineOffset, getComputedStyle(e).outlineStyle, getComputedStyle(e).outlineWidth]") == ["-2px", "solid", "2px"] and strip(page).locator("button:not(.nav-line)").count() == 0)
+    ctx.close()
+
+    # R86: one arrow, and the User field in line with what stands around it.
+    arrow = lambda field: field.evaluate("e => { const c = getComputedStyle(e); return [c.appearance, c.backgroundImage.startsWith('url('), c.backgroundPosition, c.paddingRight, c.textOverflow]; }")
+    ONE = ["none", True, "calc(100% - 12px) 50%", "32px", "ellipsis"]
+    ctx, page = opened("/va?view=tasks&agent=user1", viewport={"width": 1440, "height": 900})
+    pick = page.get_by_role("combobox", name="User", exact=True)
+    check("R86: the User field has the arrow, and the full name of one that is cut", arrow(pick) == ONE and pick.get_attribute("title") == two[1]["name"], f"{arrow(pick)}")
+    place = pick.evaluate("e => { const b = e.getBoundingClientRect(), c = getComputedStyle(e), icon = document.querySelector('nav[aria-label=Sections] button svg').getBoundingClientRect(), zone = e.parentElement.lastElementChild; const z = zone.getBoundingClientRect(); return [b.left + parseFloat(c.borderLeftWidth) + parseFloat(c.paddingLeft), icon.left, z.right - parseFloat(getComputedStyle(zone).paddingRight), b.right - 1 - 12 - 4, b.width, b.height]; }")
+    check("R86: the name starts where the icons do, and the time zone ends under the arrow", place == [22, 22, 211, 210, 215, 32], str(place))
+    page.locator("button:text-is('Log a request from Alexandria')").first.click()
+    fields = page.get_by_role("dialog").locator("select")
+    fields.first.wait_for()
+    seen = [arrow(field) for field in fields.all()]
+    check("R86: the selects of a window have the same arrow", len(seen) >= 2 and all(s == ONE for s in seen), str(seen))
+    ctx.close()
+    ctx, page = opened("/va?view=tasks&agent=user0", **phone)
+    check("R86: so has the field in the header of a phone", arrow(page.locator("header [data-tour=agent-select] select")) == ONE)
+    ctx.close()
+    ME.update(agents=two[:1])
+    ctx, page = opened("/va?view=tasks", viewport={"width": 1440, "height": 900})
+    whose = page.locator("[data-tour=agent-select]:visible")
+    check("R86: a VA with one User has a name there and nothing to choose", whose.locator("select").count() == 0 and " ".join(whose.inner_text().split()).startswith("User Jarvis Lin"), whose.inner_text())
+    ctx.close()
+    check("No script errors where the strip slides", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
 def whose_sections(browser, session):
     """The sidebar of the VA names the User whose work it counts, on every page that has it. Without a sidebar the header does."""
     before = copy.deepcopy(ME)
@@ -2853,7 +2996,7 @@ def whose_sections(browser, session):
     seen = pressed("Clients")
     check("R76: and a section answers there as before", seen == (["Clients"], 0) and "view=projects" in page.url, f"{seen} {page.url}")
     seen = pressed("Clients")
-    check("R76: the marked section stays as it is under the finger", seen == ([], 0), str(seen))
+    check("R78: the marked section answers the finger too, and no longer when it has lifted", seen == (["Clients"], 0), str(seen))
     ctx.close()
 
     # R77: a number says what it counts to whoever hears the page.
