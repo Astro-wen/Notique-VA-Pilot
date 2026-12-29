@@ -906,6 +906,7 @@ def main():
         line = page.locator('text="walk.m4a" for Dana Whitfield (run test) did not go through.')
         line.wait_for()
         page.click("button:text-is('Add again')")
+        page.wait_for_selector("[data-modal] h2:text-is('Recording')")
         check("Add again opens at the recording, for the same client", page.locator("[data-modal] h2:text-is('Recording')").count() == 1 and page.locator("[data-modal] select").input_value() == PID)
         page.click("[data-modal] button:text-is('Cancel')")
         page.locator("[data-modal]").wait_for(state="detached")
