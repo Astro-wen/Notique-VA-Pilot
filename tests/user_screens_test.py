@@ -949,6 +949,7 @@ def main():
         whose_sections(browser, session)
         soft_lines(browser, session)
         at_once(browser, session)
+        long_list(browser, session)
         eta_choices(browser, session)
         time_left(browser, session)
         kept_numbers(browser, session)
@@ -3626,6 +3627,76 @@ def at_once(browser, session):
     check("R87: and so with a second press there", [m for m in marks(got) if m != "Check-in"] == ["Quality review", "Email"] and got["frames"][-1]["view"] == "sources", str(got["frames"]))
     ctx.close()
     check("No script errors when a press waits", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def long_list(browser, session):
+    """R88: a long list on the page behind does not hold a press back. Its days are written with the formatters it already has, so none is built between the press and the blue word."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": "user0", "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None, mail=True)
+    errors = []
+    base = next(t for t in S["tasks"] if t["title"].startswith("Build the Tustin"))
+    hence = lambda hours: time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(time.time() + hours * 3600))
+    # With and without an ETA, with and without a day, late, due today and later.
+    tickets = [dict(base, id=f"t{i}", number=i + 1, title=f"Order yard sign {i + 1}", status="in_progress", eta=None if i % 3 else hence(i * 7 - 40), eta_older=False, promised=None if i % 4 == 1 else hence(i * 24 - 48)[:10], day_met=False, day_kind=None, day_time=None) for i in range(30)]
+    pages = {
+        "vaCounts": lambda a: {"queue": 0, "tasks": 30, "checkin": 0, "mail": 0},
+        "vaMessages": lambda a: {"waiting": 0},
+        "vaTasks": lambda a: tickets,
+        "userNote": lambda a: {"body": "", "phone": None, "email": "user@example.test", "updated_at": None, "updated_by": None},
+    }
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        if fn in pages or fn == "me":
+            return route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": pages[fn](args) if fn in pages else handle(fn, args)}))
+        route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
+
+    # `built` counts every formatter from the first line of the page on, also the ones a date builds for itself. `old()` makes the
+    # browser's copy of the pages too old and holds the next request for one, so only the press itself is drawn.
+    WATCH = """
+      window.built = 0; window.slow = 0; window.done = null;
+      const own = Intl.DateTimeFormat;
+      Intl.DateTimeFormat = new Proxy(own, { construct: (f, a) => (built++, Reflect.construct(f, a)), apply: (f, t, a) => (built++, Reflect.apply(f, t, a)) });
+      for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) { const f = Date.prototype[name]; Date.prototype[name] = function (...a) { built++; return f.apply(this, a); }; }
+      const now = Date.now; let on = 0; Date.now = () => now() + on; window.old = () => { on += 301000; slow = 900; };
+      const sent = window.fetch;
+      window.fetch = async (u, o) => { if (slow && String(u?.url ?? u).includes('_rsc')) await new Promise((r) => setTimeout(r, slow)); return sent(u, o); };
+      window.next_press = () => {
+        done = null;
+        const view = () => new URLSearchParams(location.search).get('view');
+        addEventListener('click', (e) => {
+          const line = e.target.closest('nav button'), start = built;
+          const look = () => (line.ariaCurrent === 'page' ? (done = { built: built - start, blue: getComputedStyle(line).color, view: view() }) : requestAnimationFrame(look));
+          requestAnimationFrame(look);
+        }, { capture: true, once: true });
+      };
+    """
+    for size, name, more in (("at the desk", "Clients", {"viewport": {"width": 1440, "height": 900}}), ("on a phone", "Check-in", {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True})):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **more)
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});" + WATCH)
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}/va?view=tasks&agent=user0")
+        page.get_by_text("Order yard sign 30", exact=True).wait_for()
+        page.wait_for_timeout(1000)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        rows = page.get_by_text("Order yard sign").count()
+        counted = page.evaluate("[built, old(), next_press()][0]")
+        line = page.locator("nav[aria-label=Sections]:visible").first.get_by_role("button", name=name)
+        line.tap() if more.get("has_touch") else line.click()
+        page.wait_for_function("window.done", timeout=15000)
+        got = page.evaluate("window.done")
+        check(f"R88: {size} a press that leaves 30 tickets builds no date formatter before its word is blue", rows == 30 and counted > 0 and got["built"] == 0 and got["blue"] == "rgb(47, 85, 204)" and got["view"] == "tasks", f"{got}, {rows} rows, {counted} built before")
+        ctx.close()
+    check("No script errors with a long list", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 
