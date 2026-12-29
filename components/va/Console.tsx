@@ -103,6 +103,15 @@ function useMark(section: VaView, focus: boolean) {
   return mark;
 }
 
+/** The section in use, whole in the strip with a part of its neighbour. A whole one moves nothing, and ends a slide that is still on its way to another. */
+function bring(el: HTMLElement | null, slides: boolean) {
+  const line = el?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+  if (!el || !line) return;
+  const box = el.getBoundingClientRect();
+  const by = line.left < box.left - 1 ? line.left - box.left - 32 : line.right > box.right + 1 ? line.right - box.right + 32 : 0;
+  el.scrollTo({ left: el.scrollLeft + by, behavior: by && slides ? "smooth" : "auto" });
+}
+
 /**
  * The number beside a section. `user` is whose it is, null where it is everyone's. `n` is undefined until it is known.
  * One that changes comes up once. The first numbers of a User who was chosen fade in together. Those already known when
@@ -395,21 +404,28 @@ export function Console() {
   const verifyNav: VaNav | null = nav && { ...nav, waiting: admin ? 0 : waiting, go: (next, extra) => (next === "queue" ? goBack() : go(next, extra)) };
 
   // On a phone the sections are a strip that scrolls sideways. One that is cut off comes into view with a part of its neighbour.
-  // It slides only where the strip stood there already. On a first visit and back from a conversation it is simply in its place.
+  // It slides only where the strip stood there already. On a first visit, back from a conversation and on a turned phone it is simply in its place.
   const strip = useRef<HTMLElement>(null);
   const stripWas = useRef<{ el: HTMLElement; section: VaView } | null>(null);
   useEffect(() => {
     const el = strip.current;
     const was = stripWas.current;
     stripWas.current = el && { el, section };
-    const line = el?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
-    if (!el || !line) return;
-    const box = el.getBoundingClientRect();
-    // A whole one moves nothing, and ends a slide that is still on its way to another.
-    const by = line.left < box.left - 1 ? line.left - box.left - 32 : line.right > box.right + 1 ? line.right - box.right + 32 : 0;
-    const slides = by !== 0 && was?.el === el && was.section !== section && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollTo({ left: el.scrollLeft + by, behavior: slides ? "smooth" : "auto" });
+    bring(el, !!el && was?.el === el && was.section !== section && !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }, [section, focus]);
+  // Turned on its side a phone has the sidebar, and the strip forgets how far it was moved.
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    let wide = el.clientWidth;
+    const turned = new ResizeObserver(() => {
+      if (el.clientWidth === wide) return;
+      wide = el.clientWidth;
+      bring(el, false);
+    });
+    turned.observe(el);
+    return () => turned.disconnect();
+  }, [focus]);
 
   // Shared by the two places About opens from: what was typed, and what was read of each User.
   const [aboutDrafts, setAboutDrafts] = useState<AboutDrafts>({});
