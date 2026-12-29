@@ -3111,7 +3111,7 @@ def soft_lines(browser, session):
     PLAIN, HOVER, PRESSED, SOFT = "rgba(0, 0, 0, 0)", "rgb(243, 244, 246)", "rgb(229, 231, 235)", "rgb(237, 241, 254)"
     INK_3, INK_2, BLUE, WHITE = "rgb(107, 107, 107)", "rgb(64, 64, 64)", "rgb(47, 85, 204)", "rgb(255, 255, 255)"
     errors = []
-    numbers, news = {}, {}
+    numbers, news, late = {}, {}, {}
     pages = {
         "vaCounts": lambda a: dict(zip(("queue", "tasks", "checkin", "mail"), numbers[a["agent_id"]])),
         "vaMessages": lambda a: {"waiting": news["waiting"]},
@@ -3124,6 +3124,8 @@ def soft_lines(browser, session):
     def answer(route):
         body = json.loads(route.request.post_data or "{}")
         fn, args = body.get("fn"), body.get("args") or {}
+        if fn == "vaCounts" and late:
+            time.sleep(late["s"])
         # What stands beside the sidebar is not looked at here.
         if fn in ("getEvent", "vaQc", "vaCheckin", "listProjects", "mailStatus"):
             return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
@@ -3357,12 +3359,15 @@ def soft_lines(browser, session):
     moved(page)
     was = numbers["user0"]
     numbers["user0"] = (was[0], was[1] - 1, *was[2:])
+    # The answer is not there within the frame that is read.
+    late["s"] = 0.15
     first = page.get_by_role("combobox", name="User", exact=True).evaluate("""(e) => new Promise((done) => {
       e.value = 'user0';
       e.dispatchEvent(new Event('change', { bubbles: true }));
       requestAnimationFrame(() => done([e.value, ...[...document.querySelectorAll('nav[aria-label=Sections] .nav-count')].flatMap((n) => [parseInt(n.innerText), getComputedStyle(n).opacity, n.getAnimations().length])]));
     })""")
     page.wait_for_timeout(700)
+    late.clear()
     got = moved(page)
     check("R79, R80, R85: a User seen before has the kept numbers in the frame of the name, still and whole", first == ["user0", *(x for n in was for x in (n, "1", 0))], str(first))
     check("R80, R85: and only the number that the answer corrects comes up", [(m["on"], m["what"], m["ms"]) for m in got] == [("Tickets", "count", 250)] and number(page, "Tickets").inner_text().startswith(str(was[1] - 1)), str(got))
