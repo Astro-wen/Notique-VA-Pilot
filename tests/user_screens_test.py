@@ -945,6 +945,7 @@ def main():
         one_client(browser, session)
         staff_look(browser, session)
         whose_sections(browser, session)
+        soft_lines(browser, session)
         eta_choices(browser, session)
         time_left(browser, session)
         browser.close()
@@ -2757,7 +2758,7 @@ def whose_sections(browser, session):
     ctx.close()
 
     # R76: a line answers while it is pressed, and only then.
-    PLAIN, HOVER, PRESSED, MARKED = "rgba(0, 0, 0, 0)", "rgb(243, 244, 246)", "rgb(229, 231, 235)", "rgb(237, 241, 254)"
+    PLAIN, HOVER, PRESSED = "rgba(0, 0, 0, 0)", "rgb(243, 244, 246)", "rgb(229, 231, 235)"
     ground = lambda line: line.evaluate("e => getComputedStyle(e).backgroundColor")
     ME["profile"]["role"] = "admin"
     ctx, page = opened("/va", viewport={"width": 1440, "height": 900})
@@ -2765,19 +2766,21 @@ def whose_sections(browser, session):
         name = line.inner_text().split()[0]
         size = line.bounding_box()
         line.hover()
+        # The ground of a hover fades in and out (R78). The press does not.
+        page.wait_for_timeout(250)
         seen = [ground(line)]
         page.mouse.down()
         seen.append(ground(line))
         same = line.bounding_box() == size
         page.mouse.move(900, 600)
         page.mouse.up()
-        page.wait_for_timeout(200)
+        page.wait_for_timeout(350)
         seen.append(ground(line))
         check(f"R76: {name} turns darker than its hover grey at once while it is pressed", seen == [HOVER, PRESSED, PLAIN] and same, f"{seen} {same}")
     marked = side(page).get_by_role("button", name="Today")
     marked.hover()
     page.mouse.down()
-    check("R76: the marked line stays as it is", ground(marked) == MARKED, ground(marked))
+    check("R78: the line in use answers a press too", ground(marked) == PRESSED, ground(marked))
     page.mouse.up()
     page.mouse.move(900, 600)
     # A pen lifted beside the line sends its end elsewhere, so the line clears when the pen leaves it.
@@ -2931,6 +2934,268 @@ def whose_sections(browser, session):
     ctx.close()
     ME["profile"]["role"] = role
     check("No script errors in the sidebar of the VA", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def soft_lines(browser, session):
+    """R78, R79, R81, R84, R85: the lines of the sidebar answer softly, the mark glides to the one chosen, and a number that changed comes up once."""
+    before = copy.deepcopy(ME)
+    three = [{"id": f"user{i}", "name": name, "company": None, "timezone": "America/Los_Angeles", "pending_events": 0} for i, name in enumerate(["Jarvis Lin", "Naomi Sato", "Diane Okafor"])]
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="admin", onboarded_at="2026-01-05T00:00:00+00:00"), agents=three, assistant=None, mail=True)
+    PLAIN, HOVER, PRESSED, SOFT = "rgba(0, 0, 0, 0)", "rgb(243, 244, 246)", "rgb(229, 231, 235)", "rgb(237, 241, 254)"
+    INK_3, INK_2, BLUE, WHITE = "rgb(107, 107, 107)", "rgb(64, 64, 64)", "rgb(47, 85, 204)", "rgb(255, 255, 255)"
+    errors = []
+    numbers, news = {}, {}
+    pages = {
+        "vaCounts": lambda a: dict(zip(("queue", "tasks", "checkin", "mail"), numbers[a["agent_id"]])),
+        "vaMessages": lambda a: {"waiting": news["waiting"]},
+        "vaWorklist": lambda a: {"groups": []},
+        "vaQueue": lambda a: {"events": [], "processing": [], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []},
+        "vaTasks": lambda a: [],
+        "userNote": lambda a: {"body": "", "phone": None, "email": "user@example.test", "updated_at": None, "updated_by": None},
+    }
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        # What stands beside the sidebar is not looked at here.
+        if fn in ("getEvent", "vaQc", "vaCheckin", "listProjects", "mailStatus"):
+            return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": pages[fn](args) if fn in pages else handle(fn, args)}))
+
+    # Every movement that is started from the page's script, and how many marks stand there in each frame.
+    WATCH = """
+      window.moves = [], window.marks = new Set();
+      const sent = Element.prototype.animate;
+      Element.prototype.animate = function (frames, timing) {
+        const run = sent.call(this, frames, timing), line = this.closest('nav button');
+        if (line) moves.push({ on: line.innerText.trim().split('\\n')[0], what: this.ariaHidden ? 'mark' : this.matches('.nav-count') ? 'count' : this.matches('.rounded-full') ? 'pill' : 'digit', ms: timing.duration, easing: timing.easing, from: frames[0].transform ?? null, seen: getComputedStyle(this).transform, fades: 'opacity' in frames[0], run });
+        return run;
+      };
+      const each = () => { const side = document.querySelector('nav[aria-label=Sections]'); if (side?.offsetParent !== undefined && side && getComputedStyle(side).display !== 'none') marks.add(side.querySelectorAll('button > span[aria-hidden]').length); requestAnimationFrame(each); };
+      requestAnimationFrame(each);
+    """
+
+    def opened(path, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **{"viewport": {"width": 1440, "height": 900}, **more})
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});" + WATCH)
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("header").wait_for()
+        page.wait_for_timeout(1000)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    side = lambda page: page.locator("nav[aria-label=Sections]").first
+    line = lambda page, name: side(page).get_by_role("button", name=name)
+    css = lambda at, name, part=None: at.evaluate("(e, [name, part]) => getComputedStyle(e, part)[name]", [name, part])
+    number = lambda page, name: line(page, name).locator(".nav-count, .rounded-full")
+    seen_again = "document.dispatchEvent(new Event('visibilitychange'))"
+
+    def moved(page):
+        """What was moved since the last time this was asked."""
+        return page.evaluate("moves.splice(0).map(({ run, ...m }) => m)")
+
+    def asked_again(page):
+        page.evaluate(seen_again)
+        page.wait_for_timeout(400)
+        return moved(page)
+
+    def marked(page):
+        """The section in use, how many marks there are, and how far the mark is from the line in use."""
+        return side(page).evaluate("""(nav) => {
+          const all = [...nav.querySelectorAll('button > span[aria-hidden]')], line = nav.querySelector('[aria-current=page]');
+          const [a, b] = [all[0]?.getBoundingClientRect(), line?.getBoundingClientRect()];
+          return [line?.innerText.trim().split('\\n')[0], all.length, a && b ? Math.max(Math.abs(a.top - b.top), Math.abs(a.left - b.left), Math.abs(a.width - b.width), Math.abs(a.height - b.height)) : null];
+        }""")
+
+    def fresh():
+        numbers.update(user0=(12, 38, 26, 3), user1=(1, 2, 3, 0), user2=(5, 6, 7, 8))
+        news.update(waiting=2)
+
+    fresh()
+    ctx, page = opened("/va?view=tasks&agent=user0")
+    check("R84, R85: nothing moves on the first load", moved(page) == [] and marked(page) == ["Tickets", 1, 0], str(marked(page)))
+    page.mouse.move(900, 700)
+    page.wait_for_timeout(300)
+
+    # R78: only the ground fades, and a press is there at once.
+    people = side(page).get_by_role("link", name="People")
+    for at, name in ((line(page, "Check-in"), "a line"), (people, "People")):
+        times = [css(at, "transitionProperty"), css(at, "transitionDuration")]
+        at.hover()
+        times.append(css(at, "transitionDuration"))
+        page.wait_for_timeout(250)
+        grounds = [css(at, "backgroundColor")]
+        page.mouse.down()
+        times.append(css(at, "transitionDuration"))
+        grounds.append(css(at, "backgroundColor"))
+        page.mouse.move(900, 700)
+        times.append(css(at, "transitionDuration"))
+        page.mouse.up()
+        page.wait_for_timeout(350)
+        grounds.append(css(at, "backgroundColor"))
+        check(f"R78: {name} fades its ground alone, in 120 ms and out in 200, and a press not at all", times == ["background-color", "0.2s", "0.12s", "0s", "0.2s"] and grounds == [HOVER, PRESSED, PLAIN], f"{times} {grounds}")
+        check(f"R78: {name} pressed and left opens nothing", "view=tasks" in page.url, page.url)
+    page.evaluate("document.addEventListener('pointerdown', (e) => { const line = e.target.closest('nav button'); requestAnimationFrame(() => (window.atOnce = getComputedStyle(line).backgroundColor)); }, true)")
+    here = line(page, "Tickets")
+    for at, name in ((line(page, "Check-in"), "a line"), (here, "the line in use")):
+        at.hover()
+        page.mouse.down()
+        page.wait_for_function("window.atOnce")
+        got = page.evaluate("[window.atOnce, window.atOnce = null][0]")
+        page.mouse.move(900, 700)
+        page.mouse.up()
+        page.wait_for_timeout(350)
+        check(f"R78: {name} is grey in the next frame after a press", got == PRESSED and css(at, "backgroundColor") == PLAIN, f"{got} {css(at, 'backgroundColor')}")
+    here.hover()
+    page.wait_for_timeout(250)
+    check("R78: the line in use has no grey of a hover, and leaves its press to the mark", css(here, "backgroundColor") == PLAIN and [css(here, "transitionDuration"), css(here, "transitionDelay"), css(here, "transitionTimingFunction")] == ["0.12s", "0.03s", "linear"], css(here, "transition"))
+    page.mouse.move(900, 700)
+    gap = page.evaluate("""() => { const [a, b] = [...document.querySelectorAll('nav[aria-label=Sections] button')].filter((e) => /^(Tickets|Check-in)/.test(e.innerText.trim())).map((e) => e.getBoundingClientRect());
+      return [b.top - a.bottom, a.height, ...[1, 3].map((d) => document.elementFromPoint(a.left + 60, a.bottom + d).closest('button')?.innerText.trim().split('\\n')[0])]; }""")
+    check("R78: a press between two lines counts for the nearer one, and the lines stand as before", gap == [4, 36, "Tickets", "Check-in"], str(gap))
+
+    # R79
+    looks = lambda name: [css(number(page, name), k) for k in ("color", "fontWeight", "fontSize", "backgroundColor")]
+    check("R79: a number is plain", looks("Conversations") == [INK_3, "400", "13px", PLAIN], str(looks("Conversations")))
+    check("R79: on the line in use it is blue like the word", looks("Tickets") == [BLUE, "600", "13px", PLAIN], str(looks("Tickets")))
+    check("R79: only Today is solid blue", looks("Today") == [WHITE, "400", "12px", BLUE], str(looks("Today")))
+    ends = [number(page, n).evaluate("e => { const r = e.getBoundingClientRect(); return r.right - parseFloat(getComputedStyle(e).paddingRight); }") for n in ("Today", "Conversations", "Tickets", "Check-in", "Email")]
+    check("R79: all the digits end at one edge", ends == [211] * 5, str(ends))
+    held = {}
+    for name in ("Conversations", "Tickets", "Today"):
+        line(page, name).hover()
+        page.mouse.down()
+        held[name] = looks(name)[0]
+        page.mouse.move(900, 700)
+        page.mouse.up()
+    check("R79: while a line is pressed its number is darker, a blue one stays", held == {"Conversations": INK_2, "Tickets": BLUE, "Today": WHITE}, str(held))
+    moved(page)
+
+    # R84
+    at = lambda name: line(page, name).bounding_box()["y"]
+    way = at("Tickets") - at("Quality review")
+    line(page, "Quality review").click()
+    page.wait_for_url("**view=qc**")
+    page.wait_for_timeout(400)
+    got = moved(page)
+    glide = [m for m in got if m["what"] == "mark"]
+    curve = [float(n) for n in glide[0]["easing"][13:-1].split(",")] if glide else None
+    check("R84: the mark glides from the line before to the one pressed, in 200 ms", [(m["on"], m["ms"], m["from"]) for m in glide] == [("Quality review", 200, f"translateY({way:g}px)")] and curve == [0.22, 1, 0.36, 1], str(got))
+    check("R84: it is then on that line, pale blue, under the words", marked(page) == ["Quality review", 1, 0] and css(side(page).locator("button > span[aria-hidden]"), "backgroundColor") == SOFT and css(side(page).locator("button > span[aria-hidden]"), "zIndex") == "-10", str(marked(page)))
+    # Held in the middle of its way, the next press starts from there.
+    page.evaluate("""() => { const sent = Element.prototype.animate; Element.prototype.animate = function (...a) { const run = sent.apply(this, a); if (this.ariaHidden && this.closest('nav')) { run.pause(); run.currentTime = 40; Element.prototype.animate = sent; } return run; }; }""")
+    line(page, "Today").click()
+    page.wait_for_url("**view=today**")
+    page.wait_for_timeout(300)
+    middle = side(page).locator("button > span[aria-hidden]").bounding_box()["y"]
+    halfway = at("Today") < middle < at("Quality review")
+    moved(page)
+    line(page, "Clients").click()
+    page.wait_for_url("**view=projects**")
+    page.wait_for_timeout(400)
+    got = [m for m in moved(page) if m["what"] == "mark"]
+    start = float(got[0]["from"][11:-3]) + at("Clients") if len(got) == 1 else None
+    check("R84: a press while it moves turns it round from where it is", halfway and start is not None and abs(start - middle) < 1, f"{halfway} {middle} {start}")
+    # Ten quick presses.
+    page.evaluate("marks.clear()")
+    order = ["Tickets", "Today", "Quality review", "Conversations", "Email", "Check-in", "Clients", "Today", "Quality review", "Check-in"]
+    places = {n: line(page, n).bounding_box() for n in order}
+    for name in order:
+        page.mouse.click(places[name]["x"] + 60, places[name]["y"] + 18)
+        page.wait_for_timeout(50)
+    page.wait_for_url("**view=checkin**")
+    page.wait_for_timeout(500)
+    check("R84: after ten quick presses one mark stands on the line in use, and there was never another number of them", marked(page) == ["Check-in", 1, 0] and page.evaluate("[...marks]") == [1], f"{marked(page)} {page.evaluate('[...marks]')}")
+    moved(page)
+    page.mouse.move(900, 700)
+    # The keyboard, and the ring (R81).
+    line(page, "Tickets").focus()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    ring = [css(line(page, "Tickets"), k) for k in ("outlineOffset", "outlineWidth", "outlineStyle", "outlineColor", "transitionDuration")]
+    page.keyboard.press("Enter")
+    page.wait_for_url("**view=tasks**")
+    page.wait_for_timeout(300)
+    check("R81: the ring stays inside its line, whole and at once", ring == ["-2px", "2px", "solid", BLUE, "0s"], str(ring))
+    check("R84: opened by the keyboard the mark simply stands there", [m for m in moved(page) if m["what"] == "mark"] == [] and marked(page) == ["Tickets", 1, 0], str(marked(page)))
+    people.focus()
+    check("R81: so does the ring of People", css(people, "outlineOffset") == "-2px", css(people, "outlineOffset"))
+    # A conversation takes the sidebar away. On return it stands there whole, on the same section or on another.
+    for back, name in (("view=tasks&agent=user0", "Tickets"), ("view=today", "Today"), ("view=qc&agent=user0", "Quality review")):
+        page.evaluate("window.next.router.push('/va?view=event&id=e1&agent=user0')")
+        side(page).wait_for(state="hidden")
+        page.wait_for_timeout(300)
+        numbers["user0"] = tuple(n + 1 for n in numbers["user0"])
+        news["waiting"] += 1
+        page.evaluate(seen_again)
+        page.wait_for_timeout(300)
+        moved(page)
+        page.evaluate("(to) => window.next.router.push(to)", f"/va?{back}")
+        side(page).wait_for(state="visible")
+        now = [marked(page), page.evaluate("document.querySelector('nav[aria-label=Sections]').getAnimations({ subtree: true }).length")]
+        page.wait_for_timeout(400)
+        got = moved(page)
+        check(f"R84, R85: back from a conversation on {name} nothing glides, comes up or fades", now == [[name, 1, 0], 0] and got == [] and number(page, "Conversations").evaluate("e => e.innerText.split(/\\s/)[0]") == str(numbers["user0"][0]), f"{now} {got}")
+    page.mouse.move(900, 700)
+
+    # R85
+    news["waiting"] = 2
+    asked_again(page)
+    check("R85: an equal answer moves nothing", asked_again(page) == [])
+    for change in (1, -1):
+        numbers["user0"] = (numbers["user0"][0] + change, *numbers["user0"][1:])
+        got = asked_again(page)
+        check(f"R85: a number that {'rose' if change > 0 else 'fell'} comes up once, and no other moves", [(m["on"], m["what"], m["ms"], m["seen"], m["fades"]) for m in got] == [("Conversations", "count", 250, "matrix(1, 0, 0, 1, 0, 4)", True)], str(got))
+    news["waiting"] = 3
+    got = asked_again(page)
+    check("R85: the pill of Today stands still and its digit comes up", [(m["on"], m["what"]) for m in got] == [("Today", "digit")], str(got))
+    news["waiting"] = 0
+    got = asked_again(page)
+    check("R85: at nothing the pill is gone at once", got == [] and number(page, "Today").count() == 0, str(got))
+    news["waiting"] = 1
+    got = asked_again(page)
+    check("R85: the first message brings the whole pill", [(m["on"], m["what"]) for m in got] == [("Today", "pill")], str(got))
+    page.get_by_role("combobox", name="User", exact=True).select_option("user1")
+    page.wait_for_timeout(700)
+    got = moved(page)
+    check("R80: the first numbers of a User who was chosen fade in together, without a movement", [(m["on"], m["what"], m["ms"], m["from"], m["fades"]) for m in got] == [(n, "count", 150, None, True) for n in ("Conversations", "Tickets", "Check-in")] and number(page, "Email").count() == 0, str(got))
+    ctx.close()
+
+    # Reduced motion: no glide, no way for a number. Colours and fades stay.
+    ctx, page = opened("/va?view=tasks&agent=user0", reduced_motion="reduce")
+    line(page, "Quality review").click()
+    page.wait_for_url("**view=qc**")
+    page.wait_for_timeout(300)
+    got = [m for m in moved(page) if m["what"] == "mark"]
+    numbers["user0"] = (99, *numbers["user0"][1:])
+    came = asked_again(page)
+    check("R84, R85: with reduced motion the mark stands there and a number only fades", got == [] and marked(page) == ["Quality review", 1, 0] and [(m["what"], m["seen"], m["fades"]) for m in came] == [("count", "matrix(1, 0, 0, 1, 0, 0)", True)], f"{got} {came}")
+    ctx.close()
+
+    # A VA with one User and without Email. The first answer is that nobody wrote.
+    fresh()
+    news["waiting"] = 0
+    ME["profile"]["role"] = "va"
+    ME.update(agents=three[:1], mail=False)
+    ctx, page = opened("/va")
+    check("R79: one User and no Email: the numbers stand there from the start", moved(page) == [] and page.get_by_role("combobox").count() == 0 and line(page, "Email").count() == 0 and number(page, "Tickets").inner_text().startswith("38") and marked(page) == ["Today", 1, 0], str(marked(page)))
+    line(page, "Clients").click()
+    page.wait_for_url("**view=projects**")
+    page.wait_for_timeout(300)
+    check("R84: and the mark glides there too", [m["on"] for m in moved(page)] == ["Clients"] and marked(page) == ["Clients", 1, 0], str(marked(page)))
+    news["waiting"] = 1
+    got = asked_again(page)
+    check("R85: after a first answer of none, the first message comes up as a whole pill", [(m["on"], m["what"]) for m in got] == [("Today", "pill")], str(got))
+    ctx.close()
+    check("No script errors in the lines of the sidebar", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 
