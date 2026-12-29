@@ -3283,13 +3283,31 @@ def soft_lines(browser, session):
         news["waiting"] += 1
         page.evaluate(seen_again)
         page.wait_for_timeout(300)
-        moved(page)
+        unseen = moved(page)
         page.evaluate("(to) => window.next.router.push(to)", f"/va?{back}")
         side(page).wait_for(state="visible")
         now = [marked(page), page.evaluate("document.querySelector('nav[aria-label=Sections]').getAnimations({ subtree: true }).length")]
         page.wait_for_timeout(400)
         got = moved(page)
-        check(f"R84, R85: back from a conversation on {name} nothing glides, comes up or fades", now == [[name, 1, 0], 0] and got == [] and number(page, "Conversations").evaluate("e => e.innerText.split(/\\s/)[0]") == str(numbers["user0"][0]), f"{now} {got}")
+        check(f"R84, R85: back from a conversation on {name} nothing glides, comes up or fades", now == [[name, 1, 0], 0] and unseen == got == [] and number(page, "Conversations").evaluate("e => e.innerText.split(/\\s/)[0]") == str(numbers["user0"][0]), f"{unseen} {now} {got}")
+    # The same when the numbers changed there and the answer comes only after the return. The next change is one to see again.
+    for back, name in (("view=tasks&agent=user0", "Tickets"), ("view=today", "Today")):
+        page.evaluate("window.next.router.push('/va?view=event&id=e1&agent=user0')")
+        side(page).wait_for(state="hidden")
+        page.wait_for_timeout(500)
+        numbers["user0"] = tuple(n - 1 for n in numbers["user0"])
+        news["waiting"] -= 1
+        moved(page)
+        page.evaluate("(to) => window.next.router.push(to)", f"/va?{back}")
+        side(page).wait_for(state="visible")
+        page.wait_for_timeout(500)
+        got = moved(page)
+        shown = [number(page, n).evaluate("e => parseInt(e.innerText)") for n in ("Today", "Conversations", "Tickets", "Check-in", "Email")]
+        check(f"R85: back on {name}, a number that the first answer changes is simply right", got == [] and shown == [news["waiting"], *numbers["user0"]], f"{got} {shown}")
+        numbers["user0"] = (numbers["user0"][0], numbers["user0"][1] + 1, *numbers["user0"][2:])
+        news["waiting"] += 1
+        got = asked_again(page)
+        check(f"R85: and the change after that comes up, back on {name}", sorted((m["on"], m["what"]) for m in got) == [("Tickets", "count"), ("Today", "digit")], str(got))
     page.mouse.move(900, 700)
 
     # R85

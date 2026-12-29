@@ -107,21 +107,23 @@ function useMark(section: VaView, focus: boolean) {
  * The number beside a section. `user` is whose it is, null where it is everyone's. `n` is undefined until it is known.
  * One that changes comes up once. The first numbers of a User who was chosen fade in together. Those already known when
  * the name changes simply stand there, and so does everything on the first load and while the sidebar is out of sight.
+ * `away` is beside a conversation. After it the next `answer` still belongs to the return, so what it changes plays nothing.
  */
-function Count({ user, n, said, pill }: { user: string | null; n: number | undefined; said: string | null; pill: boolean }) {
+function Count({ user, n, answer, away, said, pill }: { user: string | null; n: number | undefined; answer: object | null | undefined; away: boolean; said: string | null; pill: boolean }) {
   const el = useRef<HTMLSpanElement>(null);
   // `chosen`: this User took the place of another, so it is not the first load.
-  const last = useRef<{ user: string | null; n: number | undefined; chosen: boolean } | null>(null);
+  // `still`: nothing has been heard since the sidebar was away.
+  const last = useRef<{ user: string | null; n: number | undefined; chosen: boolean; answer: object | null | undefined; still: boolean } | null>(null);
   useLayoutEffect(() => {
     const was = last.current;
     const chosen = !!was && (was.user === user ? was.chosen : was.user !== null);
-    last.current = { user, n, chosen };
+    last.current = { user, n, chosen, answer, still: away || (!!was?.still && was.user === user && was.answer === answer) };
     const count = el.current;
     if (!was || !count) return;
     const moving = count.getAnimations({ subtree: true });
     if (was.user !== user) return moving.forEach((a) => a.cancel());
     // One that is still coming up is not started again.
-    if (was.n === n || !count.offsetParent || moving.length) return;
+    if (was.n === n || was.still || !count.offsetParent || moving.length) return;
     if (was.n === undefined) {
       if (chosen) count.animate([{ opacity: 0 }, { opacity: 1 }], timing("--motion-release"));
       return;
@@ -129,7 +131,7 @@ function Count({ user, n, said, pill }: { user: string | null; n: number | undef
     // The pill stands still and its digit moves, unless the pill itself is new.
     const what = pill && was.n ? count.firstElementChild : count;
     what?.animate([{ opacity: 0, transform: "translateY(var(--motion-distance))" }, { opacity: 1, transform: "none" }], timing("--motion-overlay-enter"));
-  }, [user, n, pill]);
+  }, [user, n, pill, answer, away]);
   if (!n) return null;
   return (
     <span ref={el} className={cx("px-1.5 tabular-nums", pill ? "rounded-full bg-accent text-xs text-white" : "nav-count text-[13px] leading-5")}>
@@ -240,8 +242,8 @@ export function Console() {
   }, [notTheirs]);
 
   // It counts what all the Users wrote and did, so it is no part of the counts of one User.
-  const [news, setWaiting] = useState<number | null>(null);
-  const waiting = news ?? 0;
+  const [news, setNews] = useState<{ waiting: number } | null>(null);
+  const waiting = news?.waiting ?? 0;
   // The number when it last went up, for whoever does not see it. Empty once it falls, so the same words can be said again.
   const [risen, setRisen] = useState(0);
   // An answer older than what is shown does not count. Before the first one nothing is known, so nothing is new.
@@ -253,7 +255,7 @@ export function Console() {
         if (turn < heard.current.shown) return;
         const before = heard.current.waiting;
         heard.current = { ...heard.current, shown: turn, waiting: r.waiting };
-        setWaiting(r.waiting);
+        setNews(r);
         if (before !== null && r.waiting !== before) setRisen(r.waiting > before ? r.waiting : 0);
       })
       .catch(() => {});
@@ -474,7 +476,7 @@ export function Console() {
           {sections.map((n, i) => {
             const active = n.key === section;
             // Today counts what everyone wrote. The others count the work of the User named above them.
-            const count = n.key === "today" ? (news ?? undefined) : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
+            const count = n.key === "today" ? news?.waiting : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
             // An admin's number beside Today counts several kinds of things that are wrong. No one word is true of them all.
             const said = count && !(admin && n.key === "today") ? COUNTED[n.key]?.(count) : null;
             return (
@@ -483,7 +485,7 @@ export function Console() {
                   {active ? <span ref={mark} aria-hidden className="pointer-events-none absolute inset-0 -z-10 rounded-md bg-accent-soft" /> : null}
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
-                  {COUNTED[n.key] ? <Count user={n.key === "today" ? null : agentId} n={count} said={said ?? null} pill={n.key === "today"} /> : null}
+                  {COUNTED[n.key] ? <Count user={n.key === "today" ? null : agentId} n={count} answer={n.key === "today" ? news : counts} away={focus} said={said ?? null} pill={n.key === "today"} /> : null}
                 </button>
                 {n.key === "today" ? served(true) : null}
               </Fragment>
