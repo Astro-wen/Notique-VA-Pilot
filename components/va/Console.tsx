@@ -390,11 +390,22 @@ export function Console() {
   const admin = me?.profile.role === "admin";
   const verifyNav: VaNav | null = nav && { ...nav, waiting: admin ? 0 : waiting, go: (next, extra) => (next === "queue" ? goBack() : go(next, extra)) };
 
-  // On a phone the sections are a strip that scrolls sideways. The one in use is brought into view.
+  // On a phone the sections are a strip that scrolls sideways. One that is cut off comes into view with a part of its neighbour.
+  // It slides only where the strip stood there already. On a first visit and back from a conversation it is simply in its place.
   const strip = useRef<HTMLElement>(null);
+  const stripWas = useRef<{ el: HTMLElement; section: VaView } | null>(null);
   useEffect(() => {
-    strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [section]);
+    const el = strip.current;
+    const was = stripWas.current;
+    stripWas.current = el && { el, section };
+    const line = el?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+    if (!el || !line) return;
+    const box = el.getBoundingClientRect();
+    // A whole one moves nothing, and ends a slide that is still on its way to another.
+    const by = line.left < box.left - 1 ? line.left - box.left - 32 : line.right > box.right + 1 ? line.right - box.right + 32 : 0;
+    const slides = by !== 0 && was?.el === el && was.section !== section && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ left: el.scrollLeft + by, behavior: slides ? "smooth" : "auto" });
+  }, [section, focus]);
 
   // Shared by the two places About opens from: what was typed, and what was read of each User.
   const [aboutDrafts, setAboutDrafts] = useState<AboutDrafts>({});
@@ -540,9 +551,11 @@ export function Console() {
           {sections.map((n) => {
             const active = n.key === section;
             return (
-              <button key={n.key} {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-14 min-w-[5.5rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs", active ? "font-semibold text-accent" : cx("text-ink-3 hover:active:text-ink-2 data-pressed:text-ink-2", PRESSED))}>
+              <button key={n.key} {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("nav-line flex h-14 min-w-16 flex-[1_0_auto] flex-col items-center justify-center gap-0.5 whitespace-nowrap px-2 text-xs focus-visible:-outline-offset-2", active ? "font-semibold text-accent" : "text-ink-3 hover:active:text-ink-2 data-pressed:text-ink-2", PRESSED)}>
                 {n.icon}
-                {n.label}
+                <span className="bold-room" data-label={n.label}>
+                  {n.label}
+                </span>
               </button>
             );
           })}

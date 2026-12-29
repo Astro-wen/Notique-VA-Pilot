@@ -460,8 +460,22 @@ button[aria-busy="true"][aria-disabled="true"] {
   }
 }
 
-/* The arrow of every select. */
+/* The strip of sections on a phone, and the arrow of every select. */
 @layer components {
+  /* The bold word has its room before it is bold, so choosing a section moves no neighbour. */
+  .bold-room {
+    display: grid;
+    justify-items: center;
+  }
+
+  .bold-room::after {
+    content: attr(data-label) / "";
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 600;
+  }
+
   /* The arrow is lucide's ChevronDown. A picture cannot read a token: #6b6b6b is --color-ink-3. */
   .select {
     appearance: none;
