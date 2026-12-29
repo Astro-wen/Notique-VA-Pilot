@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { BarChart3, ClipboardList, FolderKanban, Inbox, ListChecks, Mail, MessagesSquare, Users, X } from "lucide-react";
@@ -10,7 +10,7 @@ import type { AgentSummary, MeResult, WorkItem } from "@/lib/types";
 import { Coach, vaHelp } from "../Coach";
 import { useSession } from "../Session";
 import { UserMenu } from "../UserMenu";
-import { Card, Empty, Fold, IconButton, Logo, Select, cx } from "../ui";
+import { Card, Empty, Fold, IconButton, Logo, Select, cx, motionMs } from "../ui";
 import { MailPage } from "./MailSource";
 import { Queue } from "./Queue";
 import { Verify } from "./Verify";
@@ -69,6 +69,35 @@ const finger = {
   // A pen lifted beside the line sends its end elsewhere.
   onPointerLeave: lifted,
 };
+
+/** A time of app/globals.css with the one curve, for what is moved from here. */
+const timing = (name: `--motion-${string}`) => ({ duration: motionMs(name), easing: getComputedStyle(document.documentElement).getPropertyValue("--motion-ease").trim() || "ease" });
+
+/**
+ * The ground of the line in use. It is a span in that line, under the words, and it glides there from the line before.
+ * A press while it moves turns it round from where it is. It stands at once for the keyboard and with reduced motion.
+ */
+function useMark(section: VaView, focus: boolean) {
+  const mark = useRef<HTMLSpanElement>(null);
+  // The line it is on, how far from there it started, and its movement. This outlives the span, which is another one in each line.
+  const last = useRef<{ line: HTMLElement; from: number; run: Animation | null } | null>(null);
+  useLayoutEffect(() => {
+    const line = mark.current?.parentElement;
+    const was = last.current;
+    // Out of sight the place is forgotten, so on return from a conversation nothing plays.
+    if (!mark.current || !line?.offsetParent) {
+      last.current = null;
+      return;
+    }
+    if (was?.line === line) return;
+    last.current = { line, from: 0, run: null };
+    if (!was?.line.isConnected || line.matches(":focus-visible") || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const left = was.run ? 1 - (was.run.effect?.getComputedTiming().progress ?? 1) : 0;
+    const from = was.line.offsetTop + was.from * left - line.offsetTop;
+    last.current = { line, from, run: mark.current.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], timing("--motion-list-collapse")) };
+  }, [section, focus]);
+  return mark;
+}
 
 const STORE_KEY = "notique.va.agent";
 /** Pages that can hold something typed for one User. They stay open when that User is taken away. */
@@ -344,6 +373,8 @@ export function Console() {
       </div>
     ) : null;
 
+  const mark = useMark(section, focus);
+
   return (
     <div className="flex min-h-screen flex-col">
       <Coach name="va" steps={vaHelp(me, agent?.name ?? null, view)} about={agentId} ready={!!agent} primary />
@@ -365,14 +396,15 @@ export function Console() {
         {/* Beside a conversation it is only out of sight, so on return it stands there whole. */}
         <nav aria-label="Sections" className={cx("sticky top-14 hidden h-[calc(100vh-3.5rem)] w-60 shrink-0 flex-col gap-1 border-r border-line bg-white p-3 overflow-x-hidden overflow-y-auto", !focus && "md:flex")}>
           {sections.map((n, i) => {
-            const active = from ? n.key === from : n.key === view || n.also?.includes(view);
+            const active = n.key === section;
             // Today counts what everyone wrote. The others count the work of the User named above them.
             const count = n.key === "today" ? waiting : !agent ? undefined : n.key === "queue" ? counts?.queue : n.key === "tasks" ? counts?.tasks : n.key === "checkin" ? counts?.checkin : n.key === "sources" ? counts?.mail : undefined;
             // An admin's number beside Today counts several kinds of things that are wrong. No one word is true of them all.
             const said = count && !(admin && n.key === "today") ? COUNTED[n.key]?.(count) : null;
             return (
               <Fragment key={n.key}>
-                <button {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "bg-accent-soft font-semibold text-accent" : cx("text-ink-2 hover:bg-page", PRESSED))}>
+                <button {...finger} onClick={() => go(n.key)} aria-current={active ? "page" : undefined} className={cx("nav-line flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm focus-visible:-outline-offset-2", n.apart && !sections[i - 1]?.apart && "mt-4", active ? "font-semibold text-accent" : "text-ink-2 hover:bg-page", PRESSED)}>
+                  {active ? <span ref={mark} aria-hidden className="pointer-events-none absolute inset-0 -z-10 rounded-md bg-accent-soft" /> : null}
                   {n.icon}
                   <span className="flex-1 whitespace-nowrap text-left">{n.label}</span>
                   {count ? <span className={cx("rounded-full px-1.5 text-xs tabular-nums", active || n.key === "today" ? "bg-accent text-white" : "bg-[#e7e9ec] text-ink-2")}>{count}{said ? <> <span className="sr-only">{said}</span></> : null}</span> : null}
@@ -382,7 +414,7 @@ export function Console() {
             );
           })}
           {me?.profile.role === "admin" ? (
-            <Link href="/admin" {...finger} className={cx("mt-4 flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page", PRESSED)}>
+            <Link href="/admin" {...finger} className={cx("nav-line mt-4 flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-2 hover:bg-page focus-visible:-outline-offset-2", PRESSED)}>
               <Users className="h-4 w-4" /> People
             </Link>
           ) : null}

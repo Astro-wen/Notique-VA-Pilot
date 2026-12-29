@@ -209,6 +209,43 @@ button:disabled {
       transform: translate(-50%, -50%);
     }
   }
+
+  /* The lines of the sections. Only their ground fades. A press never does: it is there at once, and only its way out
+     is soft. Words and icons change at once too. */
+  .nav-line {
+    position: relative;
+    transition: background-color var(--motion-hover-out) var(--motion-ease);
+  }
+
+  /* In the sidebar, which is there from md up, the press between two lines counts too. The drawn line keeps its height. */
+  @media (width >= 48rem) {
+    .nav-line::after {
+      content: "";
+      position: absolute;
+      inset: -2px 0;
+    }
+  }
+
+  @media (hover: hover) {
+    .nav-line:hover {
+      transition-duration: var(--motion-hover-in);
+    }
+  }
+
+  .nav-line[aria-current="page"] {
+    transition-duration: var(--motion-release);
+  }
+
+  .nav-line:hover:active,
+  .nav-line[data-pressed],
+  .nav-line:focus-visible {
+    transition-duration: 0s;
+  }
+
+  /* The grey of the press waits until the mark has slid in under it, or the line would be white for a moment. */
+  .nav-line[aria-current="page"]:not(:active, [data-pressed], :focus-visible) {
+    transition: background-color var(--motion-hover-in) linear 30ms;
+  }
 }
 
 /* Grey means "you cannot". A busy button is working, so it keeps its colour and a plain cursor. */
