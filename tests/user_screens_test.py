@@ -3313,6 +3313,22 @@ def soft_lines(browser, session):
     page.wait_for_timeout(700)
     got = moved(page)
     check("R80: the first numbers of a User who was chosen fade in together, without a movement", [(m["on"], m["what"], m["ms"], m["from"], m["fades"]) for m in got] == [(n, "count", 150, None, True) for n in ("Conversations", "Tickets", "Check-in")] and number(page, "Email").count() == 0, str(got))
+    # Back to the first User, whose numbers are kept: they stand there with the name. Only one that the next answer corrects comes up.
+    line(page, "Tickets").click()
+    page.wait_for_url("**view=tasks**")
+    page.wait_for_timeout(500)
+    moved(page)
+    was = numbers["user0"]
+    numbers["user0"] = (was[0], was[1] - 1, *was[2:])
+    first = page.get_by_role("combobox", name="User", exact=True).evaluate("""(e) => new Promise((done) => {
+      e.value = 'user0';
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+      requestAnimationFrame(() => done([e.value, ...[...document.querySelectorAll('nav[aria-label=Sections] .nav-count')].flatMap((n) => [parseInt(n.innerText), getComputedStyle(n).opacity, n.getAnimations().length])]));
+    })""")
+    page.wait_for_timeout(700)
+    got = moved(page)
+    check("R79, R80, R85: a User seen before has the kept numbers in the frame of the name, still and whole", first == ["user0", *(x for n in was for x in (n, "1", 0))], str(first))
+    check("R80, R85: and only the number that the answer corrects comes up", [(m["on"], m["what"], m["ms"]) for m in got] == [("Tickets", "count", 250)] and number(page, "Tickets").inner_text().startswith(str(was[1] - 1)), str(got))
     ctx.close()
 
     # Reduced motion: no glide, no way for a number. Colours and fades stay.
@@ -3533,6 +3549,16 @@ def at_once(browser, session):
     line(page, "Check-in").tap()
     got = seen(page)
     check("R87: the strip marks the section in the frame after the press too, and keeps it", got["first"]["on"] == "Check-in" and got["first"]["blue"] == BLUE and got["first"]["view"] == "tasks" and (came(got, "checkin") or 0) >= 300 and marks(got)[-1] == "Check-in" and len(marks(got)) <= 2, f"{got['first']} {got['frames']}")
+    # The strip follows the same mark, so one that is cut slides in with the press and not a trip later.
+    waits(page, 900)
+    line(page, "Email").evaluate("e => e.click()")
+    page.wait_for_timeout(400)
+    slid = page.evaluate("(() => { const e = document.querySelector('nav.fixed [aria-current=page]'); return [e.innerText.trim(), Math.round(innerWidth - e.getBoundingClientRect().right), new URLSearchParams(location.search).get('view')]; })()")
+    page.wait_for_timeout(1100)
+    after = page.evaluate("Math.round(innerWidth - document.querySelector('nav.fixed [aria-current=page]').getBoundingClientRect().right)")
+    check("R83, R87: a section that is cut slides in at the press, while its page still waits, and stays there", slid[0] == "Email" and 31 <= slid[1] <= 33 and slid[2] == "checkin" and after == slid[1], f"{slid} {after}")
+    line(page, "Check-in").evaluate("e => e.click()")
+    page.wait_for_url("**view=checkin**")
     line(page, "Quality review").scroll_into_view_if_needed()
     waits(page, 900)
     line(page, "Quality review").tap()
