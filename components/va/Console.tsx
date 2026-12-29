@@ -341,9 +341,11 @@ export function Console() {
     if (mustStay()) return;
     serve(id);
     refresh();
+    // A section that was pressed and still waits for its page is where the VA is going, now with this User.
+    const to = section === here ? view : section;
     // Today is about everyone. It stays as it is, and only the numbers under the name change.
-    if (view === "today") return;
-    go(afterSwitch(view, !!params.get("task")), { agent: id });
+    if (to === "today") return;
+    go(afterSwitch(to, !!params.get("task")), { agent: id });
   }
 
   /** Opens the place where the work of a Today row is done, serving the User the row belongs to. */

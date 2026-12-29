@@ -3544,6 +3544,22 @@ def at_once(browser, session):
     check("R87: People while a press waits gives the mark back to the page that is still shown", held[0] in ("Today", "") and (held[0] or held[1] == "/admin"), str(held))
     ctx.close()
 
+    # Another User is chosen while a press waits: the VA goes where the press goes, with that User.
+    one = ME["agents"]
+    ME["agents"] = [*one, dict(one[0], id="user1", name="Naomi Sato")]
+    for start, name, view in (("view=tasks&agent=user0", "Conversations", "queue"), ("view=today", "Tickets", "tasks"), ("view=tasks&agent=user0", "Today", "today")):
+        ctx, page = opened(f"/va?{start}")
+        waits(page, 900)
+        line(page, name).click()
+        page.wait_for_timeout(250)
+        whose = page.get_by_role("combobox", name="User", exact=True)
+        whose.select_option("user1")
+        got = seen(page, 2200)
+        address = page.evaluate("[...new URLSearchParams(location.search)].map((p) => p.join('=')).join('&')")
+        check(f"R87: another User chosen while {name} waits: {name} stays marked and opens for that User", marks(got)[-1] == name and got["glides"] == [name] and whose.input_value() == "user1" and address in (f"view={view}&agent=user1", "view=today" if view == "today" else None), f"{address} {marks(got)} {got['glides']}")
+        ctx.close()
+    ME["agents"] = one
+
     # The page cannot be had: the browser loads the address anew, and the section is right.
     ctx, page = opened("/va?view=tasks&agent=user0")
     waits(page, 300)
