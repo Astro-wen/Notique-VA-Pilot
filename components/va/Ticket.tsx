@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDown, FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
+import { FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { SEND_MS, rpc, uploadFile } from "@/lib/client/api";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr, withoutHour } from "@/lib/client/format";
 import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
@@ -738,20 +738,17 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         {data.va_opened && ["in_app", "several"].includes(task.requested_via ?? "") ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">{data.va_opened.name} opened it {when(data.va_opened.at)}.</p> : null}
         <div className="-ml-1 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 empty:hidden">
           {open ? (
-            <span className="relative inline-flex items-center">
-              <select
-                aria-label="Category"
-                className="btn h-7 cursor-pointer appearance-none rounded-md bg-transparent pl-1 pr-6 text-[13px] text-ink-2 [field-sizing:content] hover:bg-page pointer-coarse:h-11 pointer-coarse:text-base"
-                value={task.category}
-                disabled={busy === "cat"}
-                onChange={(e) => void run("cat", "updateTask", { category: e.target.value })}
-              >
-                {[...new Set([...TASK_CATEGORIES, task.category])].map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-1 h-4 w-4 text-ink-3" aria-hidden />
-            </span>
+            <select
+              aria-label="Category"
+              className="btn select h-7 cursor-pointer rounded-md bg-transparent bg-[position:right_4px_center] pl-1 pr-6 text-[13px] text-ink-2 [field-sizing:content] hover:bg-page pointer-coarse:h-11 pointer-coarse:text-base"
+              value={task.category}
+              disabled={busy === "cat"}
+              onChange={(e) => void run("cat", "updateTask", { category: e.target.value })}
+            >
+              {[...new Set([...TASK_CATEGORIES, task.category])].map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
           ) : null}
           {/* In a tab of its own, so what is being written here stays. */}
           {!closed && !own ? (

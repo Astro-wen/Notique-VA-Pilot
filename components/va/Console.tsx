@@ -419,7 +419,7 @@ export function Console() {
             {agent.name}
           </span>
         ) : (
-          <Select aria-label="User" className={cx("!h-8 min-w-0 font-medium text-ink", sidebar ? "-mx-2.5 !w-[calc(100%+1.25rem)] truncate !pl-1.5 !pr-1" : "!w-auto max-w-56 sm:max-w-72")} value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
+          <Select aria-label="User" className={cx("!h-8 min-w-0 font-medium text-ink", sidebar ? "-mx-2.5 !w-[calc(100%+1.25rem)] !pl-[9px]" : "!w-auto max-w-56 sm:max-w-72")} title={agent.name} value={agent.id} onChange={(e) => chooseAgent(e.target.value)}>
             {agents.includes(agent) ? null : (
               <option value={agent.id} hidden>
                 {agent.name}
@@ -434,7 +434,7 @@ export function Console() {
           </Select>
         )}
         <AboutUser user={agent} words={aboutWords} />
-        <span className={cx("text-xs", sidebar ? "ml-auto leading-6" : "hidden md:inline")}>{tzAbbr(agent.timezone)}</span>
+        <span className={cx("text-xs", sidebar ? "ml-auto pr-1.5 leading-6" : "hidden md:inline")}>{tzAbbr(agent.timezone)}</span>
       </div>
     ) : null;
 
