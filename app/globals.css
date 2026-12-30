@@ -161,6 +161,16 @@
   }
 }
 
+/* No word of a User's text stands alone on the last line where the lines can be broken better. A browser that does not know
+   the rule breaks them as before. What is being typed is left alone, so no line changes while somebody writes. */
+:root:has([data-user-screen]) {
+  text-wrap-style: pretty;
+}
+
+:root:has([data-user-screen]) :is(input, textarea, select) {
+  text-wrap-style: auto;
+}
+
 /* Noto Sans TC draws the curly marks an iPhone types as wide as a Chinese sign, and sets the line of a long vowel over
    the next letter. These few signs come from Source Sans 3 instead, whose shapes match (SIL Open Font License 1.1). */
 @font-face {

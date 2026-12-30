@@ -34,6 +34,12 @@ test("With a mouse, and on touch in the console and for the admin, every size is
   assert.deepEqual(values("@media (pointer: coarse) {\n  :root {"), CONSOLE_TOUCH);
 });
 
+test("Lines are broken without a lone last word on the User's screens only, and not in a field", () => {
+  const rules = [...css.matchAll(/([^{}]*)\{\s*text-wrap-style: (\w+);\s*\}/g)].map((m) => [m[1].split("*/").pop()!.trim(), m[2]]);
+  assert.deepEqual(rules, [[":root:has([data-user-screen])", "pretty"], [":root:has([data-user-screen]) :is(input, textarea, select)", "auto"]]);
+  assert.doesNotMatch(css, /text-wrap: pretty/);
+});
+
 test("The sizes of the User hold on the User's screens, and not in the console or for the admin", () => {
   const marked = ["app/page.tsx", "app/not-found.tsx", "app/agent/page.tsx", "app/help/page.tsx", "app/login/page.tsx", "app/p/page.tsx"];
   for (const f of marked) assert.match(readFileSync(join(root, f), "utf8"), /data-user-screen/, f);
