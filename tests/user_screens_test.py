@@ -954,6 +954,7 @@ def main():
         eta_choices(browser, session)
         time_left(browser, session)
         kept_numbers(browser, session)
+        one_clock(browser, session)
         desk_lists(browser, session)
         home_field(browser, session)
         leaving(browser, session)
@@ -4534,6 +4535,519 @@ requestAnimationFrame(each);
     check("R80: an admin has them at once too, and the number beside Today is no part of it", all(has(f, 0) for f in page.evaluate("frames") if f["names"][0] == "Jarvis Lin") and not faults(page) and last(page)["numbers"][0] == 36, str(page.evaluate("frames"))[:600])
     ctx.close()
     check("No script errors while the VA goes from User to User", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def one_clock(browser, session):
+    """R106 to R116: Undo stands under the hand, and the call behind it goes once. Then Try again, the focus, the field of a message, the category of a ticket and the account menu."""
+    before = copy.deepcopy(ME)
+    errors, seats = [], []
+
+    class Seat:
+        """One page with a state of its own, so several clocks can run at one time."""
+
+        def __init__(self, path, pages=None, va=False, wait="header", **more):
+            self.pages, self.calls, self.late, self.down = dict(pages or {}), [], {}, set()
+            self.state = fresh_state()
+            self.state["tasks"][0]["maybe_dropped"] = "Dana called"
+            self.me = copy.deepcopy(before)
+            if va:
+                self.me.update(profile=dict(self.me["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None, mail=True)
+            self.ctx = browser.new_context(timezone_id="America/Los_Angeles", **{"viewport": {"width": 1280, "height": 900}, **more})
+            self.ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+            self.page = self.ctx.new_page()
+            self.page.clock.set_fixed_time(NOW)
+            self.page.on("pageerror", lambda e: errors.append(str(e)))
+            self.page.route("**/api/rpc", self.answer)
+            self.page.route("**://*.supabase.co/**", lambda r: r.abort())
+            self.page.goto(f"{BASE}{path}")
+            self.page.locator(wait).first.wait_for()
+            self.page.wait_for_timeout(500)
+            while self.page.locator("button:text-is('Got it'), button:text-is('Skip'), button:text-is('Skip tour')").count():
+                self.page.locator("button:text-is('Got it'), button:text-is('Skip'), button:text-is('Skip tour')").first.click()
+                self.page.wait_for_timeout(300)
+            seats.append(self)
+
+        def answer(self, route):
+            global S, ME
+            body = json.loads(route.request.post_data or "{}")
+            fn, args = body.get("fn"), body.get("args") or {}
+            self.calls.append((fn, args))
+
+            def send(how=None):
+                global S, ME
+                if how == "down" or fn in self.down:
+                    return route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "Something went wrong. Try again in a moment."}))
+                kept = S, ME
+                S, ME = self.state, self.me
+                try:
+                    data = self.pages[fn](args) if fn in self.pages else handle(fn, args)
+                finally:
+                    S, ME = kept
+                route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+            if fn in self.late:
+                return self.late[fn].append(send)
+            send()
+
+        def sent(self, fn):
+            return [a for f, a in self.calls if f == fn]
+
+        def press(self, spot, move=True):
+            """A press of the mouse. The mouse then lies where it pressed."""
+            spot.scroll_into_view_if_needed()
+            self.page.wait_for_timeout(100)
+            box = spot.bounding_box()
+            if move:
+                self.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=3)
+            self.page.mouse.down()
+            self.page.mouse.up()
+
+        def onto(self, spot):
+            """The mouse comes onto the line and lies there."""
+            self.page.wait_for_timeout(500)
+            box = spot.bounding_box()
+            self.page.mouse.move(box["x"] + 20, box["y"] + box["height"] / 2, steps=4)
+
+        away = lambda self: self.page.mouse.move(3, 3, steps=3)
+        line = lambda self, words: self.page.locator("[role=status]:visible", has_text=words)
+        on = lambda self: self.page.evaluate("(() => { const e = document.activeElement; return e.ariaLabel || e.innerText?.trim().slice(0, 40) || e.tagName; })()")
+
+    def until(ok, ms=9000):
+        """Waits until something is so, and says whether it came."""
+        end = time.monotonic() + ms / 1000
+        while time.monotonic() < end:
+            if ok():
+                return True
+            seats[-1].page.wait_for_timeout(50)
+        return bool(ok())
+
+    def tap(spot):
+        if spot.count():
+            spot.first.click()
+
+    talk = lambda i, title, status="failed": dict(event(f"e{i}", title, status), project_name="Dana Whitfield", error="The file could not be read." if status == "failed" else None, escalation_note=None, no_retry=False, fact_count=0, resolved_count=0)
+    queue = {"vaCounts": lambda a: {"queue": 0, "tasks": 0, "checkin": 0, "mail": 0}, "vaMessages": lambda a: {"waiting": 0}, "userNote": lambda a: None, "deleteEvent": lambda a: {"ok": True},
+             "vaQueue": lambda a: {"events": [], "processing": [talk(1, "Note about a roof"), talk(2, "Call about a fence")], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []}}
+    at_queue = lambda: Seat(f"/va?view=queue&agent={UID}", queue, va=True, wait="text=Note about a roof")
+    delete = lambda s: s.page.get_by_role("button", name="Delete Note about a roof")
+    undo = lambda s, words: s.line(words).get_by_role("button", name="Undo")
+    ROOF = "Note about a roof"
+
+    # The clocks start one after the other and run at one time. What only lies there or has gone does not hold. A hand on the line does.
+    lies = at_queue()
+    lies.press(delete(lies))
+    typed = at_queue()
+    typed.press(delete(typed))
+    typed.away()
+    typed.page.keyboard.press("j")
+    hand = at_queue()
+    hand.press(delete(hand))
+    hand.onto(hand.line(ROOF))
+    keys = at_queue()
+    keys.page.locator("h1").first.wait_for()
+    keys.page.keyboard.press("Tab")
+    delete(keys).focus()
+    keys.page.keyboard.press("Enter")
+    left = at_queue()
+    left.press(delete(left))
+    left.line(ROOF).wait_for()
+    left.page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+    late = at_queue()
+    late.press(delete(late))
+    began = time.monotonic()
+
+    home = Seat("/agent", wait="button:has-text('Still need it')")
+    home.press(home.page.locator("button:has-text('Still need it')"))
+    home.onto(home.line("Still with VA1."))
+    still = Seat("/agent", wait="button:has-text('Still need it')")
+    still.late["keepTask"] = []
+    still.press(still.page.locator("button:has-text('Still need it')"))
+    began_still = time.monotonic()
+
+    # A press that begins in the last moment.
+    until(lambda: time.monotonic() - began >= 7.6, 8000)
+    box = undo(late, ROOF).bounding_box()
+    late.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    late.page.mouse.down()
+    late.page.wait_for_timeout(1300)
+    late.page.mouse.up()
+    check("R108: a press on Undo that begins in the last moment wins, and nothing is sent", until(lambda: delete(late).is_visible(), 2000) and late.sent("deleteEvent") == [], str(late.sent("deleteEvent")))
+
+    check("R108: a mouse that only lies where it pressed holds nothing: the delete goes once, when its line goes", until(lambda: not lies.line(ROOF).count() and len(lies.sent("deleteEvent")) == 1), str(lies.sent("deleteEvent")))
+    check("R108: with the mouse away a letter holds nothing either", until(lambda: not typed.line(ROOF).count() and len(typed.sent("deleteEvent")) == 1), str(typed.sent("deleteEvent")))
+    check("R109: Still need it goes once, when its line goes", until(lambda: len(still.sent("keepTask")) == 1 and not still.line("Still with VA1.").count()) and time.monotonic() - began_still > 7.5, str(still.sent("keepTask")))
+    still.page.wait_for_timeout(1200)
+    gone = still.page.locator("button:has-text('Still need it')").count()
+    for send in still.late.pop("keepTask"):
+        send()
+    still.page.wait_for_timeout(500)
+    check("R109: and the question does not come back while its answer is on the way", gone == 0 and still.page.locator("button:has-text('Still need it')").count() == 0, str(gone))
+    check("R108: leaving the page sends the delete at once, and never a second time", len(left.sent("deleteEvent")) == 1, str(left.sent("deleteEvent")))
+
+    # All of these have stood longer than eight seconds by now.
+    hand.page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began_still) * 1000)))
+    check("R108: the delete waits for as long as the mouse is on its line", hand.line(ROOF).is_visible() and hand.sent("deleteEvent") == [], str(hand.sent("deleteEvent")))
+    check("R108: and for as long as the keyboard is on Undo, which is where it stands after the delete", keys.line(ROOF).is_visible() and keys.on() == "Undo" and keys.sent("deleteEvent") == [], f"{keys.on()} {keys.sent('deleteEvent')}")
+    check("R109: so does Still need it", home.line("Still with VA1.").is_visible() and home.sent("keepTask") == [], str(home.sent("keepTask")))
+    tap(undo(home, "Still with VA1."))
+    if keys.on() == "Undo":
+        keys.page.keyboard.press("Enter")
+    came = until(lambda: home.page.locator("button:has-text('Still need it')").count() and delete(keys).count(), 2000)
+    # In another window nobody is at the line, also when the mouse still moves over it.
+    hand.page.evaluate("Object.defineProperty(document, 'hasFocus', { value: () => false }); window.dispatchEvent(new Event('blur'))")
+    box = hand.line(ROOF).bounding_box() if hand.line(ROOF).count() else {"y": 0}
+    hand.page.mouse.move(700, box["y"] + 10)
+    hand.page.mouse.move(701, box["y"] + 10)
+    check("R108: with the VA in another window the delete goes, once", until(lambda: len(hand.sent("deleteEvent")) == 1 and not hand.line(ROOF).count()), str(hand.sent("deleteEvent")))
+    check("R108: after Undo nothing was sent, not by the keyboard and not by the User", came and (keys.sent("deleteEvent"), home.sent("keepTask"), late.sent("deleteEvent")) == ([], [], []), f"{keys.sent('deleteEvent')} {home.sent('keepTask')} {late.sent('deleteEvent')}")
+    for s in seats:
+        s.ctx.close()
+    seats.clear()
+
+    # Answers the server has already, a removed contact, a removed file, a sender and the message at the foot of the page.
+    contacts = [{"id": "k1", "project_id": PID, "kind": "email", "value": "dana@example.test", "person": None}, {"id": "k2", "project_id": PID, "kind": "email", "value": "ray@example.test", "person": "Ray"}]
+
+    def remove_contact(a):
+        contacts_left[:] = [c for c in contacts_left if c["id"] != a["contact_id"]]
+        return contacts_left
+
+    contacts_left = list(contacts)
+    file = {"id": "f1", "project_id": PID, "event_id": None, "task_id": None, "kind": "project", "status": "delivered", "name": "Survey.pdf", "path": "x/survey.pdf", "url": None, "size": 900, "mime": "application/pdf", "note": None, "uploaded_role": "agent", "uploaded_by_name": "Jarvis Lin", "created_at": NOW}
+    own = {"getProject": lambda a: dict(handle("getProject", a), contacts=contacts_left, files=[file]), "removeClientContact": remove_contact, "deleteFile": lambda a: {"ok": True}, "sendTaskMessage": lambda a: {}}
+    at_client = lambda more="", **k: Seat(f"/agent?project={PID}{more}", own, wait="h1:has-text('Dana Whitfield')", **k)
+    PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
+
+    card = at_client()
+    card.page.get_by_role("button", name="Edit client").click()
+    card.press(card.page.get_by_role("button", name="Remove dana@example.test"))
+    card.onto(card.line("Removed dana@example.test."))
+    began = time.monotonic()
+    quick = at_client()
+    quick.page.get_by_role("button", name="Edit client").click()
+    quick.press(quick.page.get_by_role("button", name="Remove dana@example.test"))
+    quick.away()
+
+    # A tap, and the finger is gone.
+    files = at_client(**PHONE)
+    files.page.locator("[role=tab]:has-text('Files')").tap()
+    files.page.get_by_role("button", name="Remove", exact=True).tap()
+
+    yes = at_client()
+    yes.page.keyboard.press("Tab")
+    yes.page.locator("button:text-is('That is right')").focus()
+    yes.page.keyboard.press("Enter")
+    until(lambda: yes.on() == "Undo", 2000)
+    at_undo = yes.on()
+
+    fixed = at_client()
+    fixed.page.click("button[aria-label^='Change: Jarvis will send Dana']")
+    fixed.page.fill("[aria-label='Correct this note']", "Jarvis will send Dana the Tustin list on Thursday, December 17.")
+    fixed.press(fixed.page.locator("main button:text-is('Save')"))
+    fixed.onto(fixed.line("Corrected by you."))
+
+    # Two notes answered five seconds apart: the second has its own eight seconds.
+    pages_two = dict(own, answerFact=lambda a: {"ok": True})
+    two = Seat(f"/agent?project={PID}", pages_two, wait="h1:has-text('Dana Whitfield')")
+    while two.page.locator("section h3 button[aria-expanded=false]").count():
+        two.page.locator("section h3 button[aria-expanded=false]").first.click()
+    two.page.wait_for_timeout(500)
+
+    def not_right(words, new):
+        note = two.page.locator("[id^='note-']", has_text=words)
+        note.locator("button[aria-expanded=false]").click()
+        note.locator("button:text-is('Not right')").click()
+        two.page.fill("[id^='note-'] textarea", new)
+        two.press(two.page.locator("[id^='note-'] button:text-is('Save')"))
+        note.locator("[role=status]", has_text="Sent to VA1.").wait_for()
+        two.away()
+        return note.locator("[role=status]", has_text="Sent to VA1.")
+
+    one = not_right("The home needs three bedrooms.", "The home needs four bedrooms.")
+    two.page.wait_for_timeout(3000)
+    other = not_right("Dana ruled out 55 Alder Court", "Dana liked 55 Alder Court.")
+    said_other = time.monotonic()
+    two.onto(other)
+    two.page.wait_for_timeout(max(0, int(9000 - (time.monotonic() - said_other) * 1000)))
+    stood = other.count()
+    two.away()
+    check("R110: in Deal status the line of one note leaves alone what was said about the next, which stays under the mouse and goes after it", stood == 1 and not one.count() and until(lambda: not other.count()), str(stood))
+
+    files.page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began) * 1000)))
+    check("R109: a removed address waits while the mouse is on its line", card.line("Removed dana@example.test.").count() == 1 and card.sent("removeClientContact") == [], str(card.sent("removeClientContact")))
+    check("R109: with the mouse away it goes once, when its line goes", quick.sent("removeClientContact") == [{"project_id": PID, "contact_id": "k1"}] and quick.line("Removed dana@example.test.").count() == 0, str(quick.sent("removeClientContact")))
+    check("R108: a file removed with a finger goes once, when its line goes", until(lambda: files.sent("deleteFile") == [{"file_id": "f1"}] and files.line("Removed Survey.pdf.").count() == 0), str(files.sent("deleteFile")))
+    check("R107: answered with a key, the keyboard stands on Undo and the line stays", at_undo == "Undo" and yes.line("Added.").count() == 1 and yes.on() == "Undo", f"{at_undo} {yes.on()}")
+    if yes.on() == "Undo":
+        yes.page.keyboard.press("Enter")
+    check("R112: after Undo by key the focus is back in the row, on its answer", until(lambda: yes.on() == "That is right", 2000), yes.on())
+    tap(undo(card, "Removed dana@example.test."))
+    fixed.page.wait_for_timeout(300)
+    check("R110: Undo of a correction stays while the mouse is on its line", undo(fixed, "Corrected by you.").count() == 1)
+    fixed.away()
+    check("R110: and goes once the mouse has left, and nothing more is sent", until(lambda: not undo(fixed, "Corrected by you.").count()) and len(fixed.sent("correctFact")) == 1, str(fixed.sent("correctFact")))
+    card.page.wait_for_timeout(500)
+    card.page.keyboard.press("Escape")
+    card.page.wait_for_timeout(500)
+    check("R109: an address put back is never removed", card.sent("removeClientContact") == [], str(card.sent("removeClientContact")))
+    check("R107: the answer that was taken back was sent once each way", [a["answer"] for a in yes.sent("answerFact")] == ["yes", "undo"], str(yes.sent("answerFact")))
+    for s in seats:
+        s.ctx.close()
+    seats.clear()
+
+    # The page where the assistant checks the notes.
+    ai = lambda i, sure, **more: dict(fact(i, "needs", "Must have", None, f"The home needs {('two', 'three', 'four', 'five')[i - 1]} bedrooms.", True), confidence=sure, evidence=[{"idx": 1, "quote": f"The home needs {('two', 'three', 'four', 'five')[i - 1]} bedrooms.", "line_id": "line1", "speaker": "Dana", "start_ms": None}]) | more
+
+    def at_notes(notes, **more):
+        rows = copy.deepcopy(notes)
+
+        def verdict(a):
+            f = next(r for r in rows if r["id"] == a["fact_id"])
+            f.update(verdict=a.get("verdict", f["verdict"]))
+            return dict(f)
+
+        pages = {"vaCounts": queue["vaCounts"], "vaMessages": queue["vaMessages"], "userNote": queue["userNote"], "setVerdict": verdict, "deleteFact": lambda a: {"ok": True},
+                 "getEvent": lambda a: {"event": dict(event(EV2, "Call with Dana", "in_review"), source="transcript_upload"), "project": PROJECT, "facts": rows, "audioUrl": None, "position": {"index": 1, "total": 1}, "verify_by": None, "canReopen": False, "openItems": [], "ticketed": [], "escalated_by": None, "lead_answer": None, "handed_over": [],
+                                        "lines": [{"id": f"line{i}", "event_id": EV2, "idx": i, "start_ms": None, "speaker": "Dana", "text": f"The home needs {n} bedrooms."} for i, n in enumerate(("two", "three", "four", "five"), 1)]}}
+        return Seat(f"/va?view=event&agent={UID}&id={EV2}", pages, va=True, wait="[id^='fact-']", **more)
+
+    verdicts = lambda s: s.sent("setVerdict")
+    bulk = at_notes([ai(1, 0.97), ai(2, 0.97), ai(3, 0.5)])
+    bulk.press(bulk.page.locator("button:text-is('Approve 2 clear notes')"))
+    bulk.page.clock.set_fixed_time("2026-12-14T17:10:40+00:00")
+    bulk.press(bulk.page.locator("[data-modal] button:text-is('Approve 2 notes')"))
+    bulk.onto(bulk.line("2 notes approved"))
+    began_bulk = time.monotonic()
+    removed = at_notes([ai(1, None, origin="va", verdict="approved"), ai(2, 0.5)])
+    removed.press(removed.page.locator("[id^='fact-'] button:text-is('Remove')"))
+    removed.page.wait_for_timeout(300)
+    removed.page.keyboard.press("Enter")
+    removed.page.wait_for_timeout(300)
+    check("R112: after Remove by mouse the next Enter does not bring the note back", removed.line("Removed").count() == 1 and verdicts(removed) == [], f"{removed.line('Removed').count()} {removed.on()}")
+    accept = at_notes([ai(1, 0.8), ai(2, 0.8)])
+    accept.press(accept.page.locator("[id^='fact-'] button:has-text('Approve')").first)
+    accept.page.wait_for_timeout(400)
+    accept.page.keyboard.press("Enter")
+    accept.page.wait_for_timeout(300)
+    check("R112: after Approve by mouse the next Enter decides nothing", len(verdicts(accept)) == 1, str(verdicts(accept)))
+
+    # The senders keep their own way: the keyboard goes on to the next one.
+    mailbox = {"status": "on", "last_sync_at": NOW, "syncing": False, "last_error": None, "last_result": None, "check_again_at": None}
+    people = [{"email": f"{n}@example.test", "name": n.title(), "message_count": 2, "last_sent_at": NOW, "suggested_project_id": None} for n in ("ray", "mia", "tom")]
+    senders = Seat(f"/va?view=sources&agent={UID}", dict(queue, mailStatus=lambda a: {"available": True, "mailbox": mailbox, "senders": people, "projects_with_email": 1}, checkMail=lambda a: {"available": True, "mailbox": mailbox.update(check_again_at="2026-12-14T17:20:00+00:00") or mailbox, "senders": people, "projects_with_email": 1}, resolveMailSender=lambda a: {"available": True, "mailbox": mailbox, "senders": people[1:], "projects_with_email": 1}), va=True, wait="text=Who are these senders?")
+    senders.page.keyboard.press("Tab")
+    senders.page.locator("button:text-is('Not a client')").first.focus()
+    senders.page.keyboard.press("Enter")
+    check("R112: a sender answered by key hands the keyboard to the next one", until(lambda: senders.on() == "Client for Mia", 2000), senders.on())
+    now = senders.page.locator("button:text-is('Check now')")
+    now.focus()
+    senders.page.keyboard.press("Enter")
+    until(lambda: now.is_disabled(), 2000)
+    senders.page.keyboard.press("Enter")
+    senders.page.wait_for_timeout(300)
+    check("R112: a button that is switched off by its own press can still hold the keyboard, and a second press does nothing", senders.on() == "Check now" and now.evaluate("(e) => !e.disabled && e.ariaDisabled === 'true'") and len(senders.sent("checkMail")) == 1, senders.on())
+
+    # Try again: slow, then failed, then fine.
+    again = Seat("/agent", {}, wait="[data-tour='project-list']")
+    again.down.add("listProjects")
+    again.page.goto(f"{BASE}/agent")
+    retry = again.page.get_by_role("button", name="Try again")
+    retry.wait_for()
+    look = retry.evaluate("(e) => { const [c, box] = [getComputedStyle(e), getComputedStyle(e.closest('[role=alert]'))]; return [c.textDecorationLine, c.fontSize === box.fontSize, c.lineHeight === box.lineHeight, c.color === box.color, c.fontWeight]; }")
+    again.late["listProjects"] = held = []
+    again.page.keyboard.press("Tab")
+    retry.focus()
+    again.page.evaluate("""() => { const b = document.activeElement; window.seen = []; const t = performance.now(); b.addEventListener('click', () => { const at = performance.now(); (function look() { window.seen.push([performance.now() - at, !!b.querySelector('.animate-spin')]); if (performance.now() - at < 900) requestAnimationFrame(look); })(); }); }""")
+    again.page.keyboard.press("Enter")
+    again.page.keyboard.press("Enter")
+    again.page.wait_for_timeout(1100)
+    seen = again.page.evaluate("window.seen")
+    first_sign = next((at for at, busy in seen if busy), None)
+    check("R113: Try again shows that it works, not before a slow answer is slow, and asks once", first_sign is not None and first_sign >= 250 and seen[-1][1] and len(held) == 1, f"{first_sign} {len(held)}")
+    for send in held:
+        send("down")
+    check("R113: after another failure it can be pressed again and still has the keyboard", until(lambda: again.page.locator("[aria-busy=true]").count() == 0 and again.on() == "Try again", 2000), again.on())
+    # One that fails at once shows it too.
+    again.late.clear()
+    again.page.evaluate("window.seen = []")
+    again.page.keyboard.press("Enter")
+    again.page.wait_for_timeout(1100)
+    check("R113: a try that fails at once is seen as a try", any(busy for _, busy in again.page.evaluate("window.seen")))
+    again.down.clear()
+    again.page.keyboard.press("Enter")
+    check("R113: and a try that works shows the list", until(lambda: again.page.locator("[data-tour='project-list']").count() == 1, 3000))
+    check("R113: Try again looks as before", look == ["underline", True, True, True, "500"], str(look))
+
+    # The message at the foot of the page, for the keyboard.
+    toast = Seat(f"/agent?project={PID}&tab=requests", dict(own), wait="button:text-is('New request')")
+    toast.late["createTask"] = held = []
+    toast.page.keyboard.press("Tab")
+    toast.page.locator("button:text-is('New request')").first.focus()
+    toast.page.keyboard.press("Enter")
+    toast.page.locator("[data-modal] textarea").first.fill("Find a roofer")
+    toast.page.locator("[data-modal] button:has-text('Send to VA1')").click()
+    toast.page.wait_for_timeout(300)
+    toast.page.locator("[data-modal] button[aria-label='Close']").click()
+    toast.page.wait_for_selector("[data-modal]", state="detached")
+    held.pop()("down")
+    message = toast.page.locator(".toast", has_text="Not sent: \"Find a roofer\"")
+    message.wait_for()
+    toast.page.locator("button:text-is('New request')").first.focus()
+    toast.page.keyboard.press("Shift")
+    message.get_by_role("button", name="Try again").focus()
+    began_toast = time.monotonic()
+
+    # A list that opens hands the keyboard on.
+    many = Seat("/agent", {"listProjects": lambda a: [dict(PROJECT, id=f"c{i}", client_name=f"Client {i:02d}", event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[]) for i in range(20)]}, wait="[data-tour='project-list']")
+    many.page.keyboard.press("Tab")
+    more = many.page.locator("button:has-text('Show all 20')")
+    rows = many.page.locator("[data-tour='project-list'] li").count()
+    more.focus()
+    many.page.keyboard.press("Enter")
+    many.page.wait_for_timeout(500)
+    at = many.page.evaluate("[...document.querySelectorAll(\"[data-tour='project-list'] li\")].findIndex((e) => e.contains(document.activeElement))")
+    check("R112: Show all hands the keyboard to the first row that is new", at == rows, f"{at} of {rows}")
+
+    # The User's messages on a phone.
+    REQUEST = "t0000001-0000-4000-8000-000000000001"
+    said = lambda a: {"id": a.get("id"), "task_id": a["task_id"], "sender_id": UID, "sender_role": "agent", "body": a["body"], "created_at": NOW}
+    write = Seat(f"/agent?project={PID}&request={REQUEST}", dict(own, sendTaskMessage=said), wait="[data-modal] textarea", **PHONE)
+    field = write.page.locator("[data-modal] textarea").last
+    in_field = lambda s: s.page.evaluate("document.activeElement.tagName") == "TEXTAREA"
+    send_button = write.page.locator("[data-modal] button:text-is('Send')")
+    field.tap()
+    field.fill("Any news?")
+    write.page.evaluate("window.left = 0; document.activeElement.addEventListener('blur', () => window.left++)")
+    send_button.tap()
+    write.page.wait_for_timeout(400)
+    check("R114: a tap on Send leaves the User in the field, which never lost the focus", in_field(write) and write.page.evaluate("window.left") == 0 and len(write.sent("sendTaskMessage")) == 1, f"{write.on()} {write.page.evaluate('window.left')}")
+    write.page.keyboard.type("Thanks")
+    write.page.keyboard.press("Tab")
+    write.page.wait_for_timeout(100)
+    at_send = write.on()
+    if at_send == "Send":
+        write.page.keyboard.press("Enter")
+    write.page.wait_for_timeout(400)
+    check("R114: sent with a key on the button, the next words go into the field", at_send == "Send" and in_field(write) and len(write.sent("sendTaskMessage")) == 2, f"{at_send} {write.on()}")
+    field.fill("One more thing")
+    write.page.evaluate("document.activeElement.blur()")
+    send_button.tap()
+    write.page.wait_for_timeout(400)
+    check("R114: a User who was not in the field gets no keyboard by Send", not in_field(write) and len(write.sent("sendTaskMessage")) == 3, write.on())
+
+    # The category of a ticket.
+    mine = dict(task(2, "in_progress", "in_app", "Find a roofer"), promised=None, day_kind=None, corrected=None, new_message=None, changed_since=[], agent_name="Jarvis Lin", eta_older=False, maybe_dropped=None)
+
+    def category(a):
+        mine.update({k: v for k, v in a.items() if k == "category"})
+        return dict(mine)
+
+    ticket_pages = {"vaCounts": queue["vaCounts"], "vaMessages": queue["vaMessages"], "userNote": queue["userNote"], "clientQuestions": lambda a: {"questions": []}, "vaTasks": lambda a: [dict(mine)], "updateTask": category,
+                    "getTask": lambda a: {"task": dict(mine), "project": PROJECT, "messages": [], "files": [], "contextEvents": [], "draft": None, "eta_set_at": None}}
+    ticket = Seat(f"/va?view=project&agent={UID}&id={PID}&tab=tickets&task={mine['id']}", ticket_pages, va=True, wait="[aria-label=Category]")
+    select = ticket.page.get_by_label("Category", exact=True)
+    kinds = [o for o in select.locator("option").all_inner_texts() if o != "Research"][:3]
+    ticket.late["updateTask"] = held = []
+    ticket.page.keyboard.press("Tab")
+    select.focus()
+    width = select.bounding_box()["width"]
+    select.select_option(kinds[0])
+    ticket.page.wait_for_timeout(500)
+    check("R115: a category stands at once, keeps the keyboard and says that it saves", (select.input_value(), select.get_attribute("aria-busy"), select.is_enabled(), ticket.on()) == (kinds[0], "true", True, "Category"), f"{select.input_value()} {ticket.on()}")
+    if select.is_enabled():
+        select.select_option(kinds[1])
+        select.select_option(kinds[2])
+    ticket.page.wait_for_timeout(200)
+    sent_at_once = len(ticket.sent("updateTask"))
+    del ticket.late["updateTask"]
+    for send in held:
+        send()
+    check("R115: a choice made while it saves waits, and only the last one goes after it", until(lambda: [a["category"] for a in ticket.sent("updateTask")] == [kinds[0], kinds[2]] and select.get_attribute("aria-busy") is None, 4000) and sent_at_once == 1 and select.input_value() == kinds[2], str(ticket.sent("updateTask")))
+    ticket.down.add("updateTask")
+    select.select_option(kinds[1])
+    check("R115: what could not be saved gives way to the category before, with the reason", until(lambda: select.input_value() == kinds[2] and ticket.page.locator("main [role=alert]:visible").count() > 0, 4000), select.input_value())
+
+    # The account menu.
+    menu = Seat("/agent", {}, wait="[data-tour='project-list']")
+    account = menu.page.get_by_role("button", name="Account menu")
+    is_open = lambda s: s.page.locator("[role=menu]:not([data-closing])").count() == 1
+    menu.page.keyboard.press("Tab")
+    account.focus()
+    menu.page.keyboard.press("Enter")
+    menu.page.wait_for_timeout(300)
+    first = menu.on()
+    menu.page.keyboard.press("End")
+    last = menu.on()
+    menu.page.keyboard.press("ArrowDown")
+    round_ = menu.on()
+    menu.page.keyboard.press("ArrowUp")
+    menu.page.keyboard.press("Tab")
+    check("R116: Enter opens the menu on its first line, End goes to the last, the arrows go round, Tab stays and the page does not move", (first, last, round_, menu.on(), menu.page.evaluate("scrollY")) == ("Help", "Sign out", "Help", "Sign out", 0), str((first, last, round_, menu.on())))
+    menu.page.keyboard.press("Escape")
+    check("R116: Escape gives the keyboard back to its button", menu.on() == "Account menu" and not is_open(menu), menu.on())
+    menu.page.keyboard.press("ArrowUp")
+    menu.page.wait_for_timeout(200)
+    check("R116: the arrow up opens it on the last line", menu.on() == "Sign out", menu.on())
+    menu.page.keyboard.press("Escape")
+
+    # A press beside it only closes it.
+    menu.page.goto(f"{BASE}/agent")
+    menu.page.wait_for_selector("[data-tour='project-list']")
+    menu.page.wait_for_timeout(500)
+    client = menu.page.locator("[data-tour='project-list'] li button, [data-tour='project-list'] li a").first
+    account.click()
+    menu.page.wait_for_timeout(300)
+    menu.press(client)
+    menu.page.wait_for_timeout(500)
+    stayed = "project=" not in menu.page.url and not is_open(menu)
+    if stayed:
+        menu.press(client)
+    check("R116: a press beside the menu only closes it, and the next press opens the client", stayed and until(lambda: "project=" in menu.page.url, 3000), f"{stayed} {menu.page.url}")
+    finger = Seat("/agent", {}, wait="[data-tour='project-list']", **PHONE)
+    row = finger.page.locator("[data-tour='project-list'] li button, [data-tour='project-list'] li a").first
+    row.scroll_into_view_if_needed()
+    finger.page.wait_for_timeout(300)
+    finger.page.get_by_role("button", name="Account menu").tap()
+    finger.page.wait_for_timeout(300)
+    was = is_open(finger)
+    box = row.bounding_box()
+    finger.page.touchscreen.tap(box["x"] + 40, box["y"] + box["height"] / 2)
+    finger.page.wait_for_timeout(800)
+    check("R116: so does a finger", was and not is_open(finger) and "project=" not in finger.page.url, finger.page.url)
+    low = Seat("/agent", {}, wait="[data-tour='project-list']", viewport={"width": 800, "height": 260})
+    low.page.keyboard.press("Tab")
+    low.page.get_by_role("button", name="Account menu").focus()
+    low.page.keyboard.press("Enter")
+    low.page.wait_for_timeout(300)
+    low.page.keyboard.press("End")
+    low.page.wait_for_timeout(300)
+    box = low.page.get_by_role("menuitem", name="Sign out").bounding_box()
+    check("R116: in a low window the last line comes into sight", box["y"] >= 0 and box["y"] + box["height"] <= 260 and low.on() == "Sign out", str(box))
+    # The keys of the notes do not hear what is typed in the menu.
+    before_menu = len(verdicts(accept))
+    accept.page.get_by_role("button", name="Account menu").click()
+    accept.page.wait_for_timeout(300)
+    for key in ("a", "Enter", "d", "j"):
+        accept.page.keyboard.press(key)
+    accept.page.wait_for_timeout(300)
+    check("R116: with the menu open no key decides a note", len(verdicts(accept)) == before_menu and is_open(accept), str(verdicts(accept)[before_menu:]))
+
+    # The clocks that ran meanwhile.
+    many.page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - max(began_bulk, began_toast)) * 1000)))
+    check("R110: Undo of a bulk approval stays while the mouse is on its line", undo(bulk, "2 notes approved").count() == 1)
+    tap(undo(bulk, "2 notes approved"))
+    check("R110: and takes both back", until(lambda: [a.get("verdict") for a in verdicts(bulk)] == ["approved"] * 2 + ["pending"] * 2, 3000), str([a.get("verdict") for a in verdicts(bulk)]))
+    check("R108: a removed note goes once, when its line goes", until(lambda: len(removed.sent("deleteFact")) == 1 and not removed.line("Removed").count()), str(removed.sent("deleteFact")))
+    check("R108: a sender goes once, when its line goes", until(lambda: len(senders.sent("resolveMailSender")) == 1), str(senders.sent("resolveMailSender")))
+    check("R111: a message stays while the keyboard is on it", message.count() == 1 and toast.on() == "Try again", toast.on())
+    toast.page.keyboard.press("Enter")
+    check("R111: pressed by key, it gives the keyboard back to where it was, and sends once more", until(lambda: toast.on() == "New request" and len(toast.sent("createTask")) == 2, 2000), f"{toast.on()} {len(toast.sent('createTask'))}")
+    for s in seats:
+        s.ctx.close()
+    seats.clear()
+
+    check("No script errors with the clocks", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 
