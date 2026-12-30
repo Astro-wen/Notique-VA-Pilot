@@ -953,6 +953,8 @@ def main():
         eta_choices(browser, session)
         time_left(browser, session)
         kept_numbers(browser, session)
+        desk_lists(browser, session)
+        home_field(browser, session)
         browser.close()
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
@@ -4237,6 +4239,248 @@ requestAnimationFrame(each);
     check("No script errors while the VA goes from User to User", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
+
+
+def desk_lists(browser, session):
+    """R90, R91: the VA finds a client and a ticket by typing, the words are still there on the way back, and a client's page stands still when a ticket opens."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    errors = []
+    names = ["Walt Jensen", "Nora Beck", "Lena Duarte", "Irene Sato", "Hugo Marchetti", "Emil Fontaine", "Dora Lindqvist", "Ben Okafor", "Adele Novak", "Kim Aoki", "Olga Ruiz"]
+    # The later in this list, the more lately spoken to. One has no conversation and was added between two others.
+    people = [dict(PROJECT, id=f"c{i}", client_name=n, event_count=1, pending_events=0, open_tasks=0, waiting=[], failed_events=0, last_activity=f"2026-12-{i + 1:02d}T10:00:00Z") for i, n in enumerate(names)]
+    people[0].update(last_activity=None, event_count=0, created_at="2026-12-05T20:00:00Z")
+    people.append(dict(people[1], id="old", client_name="Jonas Pike", archived_at=NOW))
+    base = S["tasks"][1]
+    base.update(origin_fact_id=None)
+    statuses = ["received"] * 9 + ["suggested", "suggested", "delivered"]
+    tickets = [dict(base, id=f"t{i}", number=701 + i, title=f"Order yard sign {i + 1}", status=st, project_name=names[i % 11], delivered_at=NOW if st == "delivered" else None) for i, st in enumerate(statuses)]
+    tickets[2]["title"], tickets[9]["title"], tickets[11]["title"] = "Call about 74 Juniper Road", "Photos of 74 Juniper Road", "Plan of 9 Juniper Road"
+    contacts = [{"id": "k1", "project_id": PID, "kind": "email", "value": "dana.whitfield@homes.example", "person": None, "created_at": NOW}, {"id": "k2", "project_id": PID, "kind": "phone", "value": "+15125550148", "person": None, "created_at": NOW}]
+    server = {"tickets": tickets, "contacts": contacts}
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        data = handle(fn, args) if fn != "getTask" else None
+        whole = lambda t: dict(t, promised=None, corrected=None, new_message=None, changed_since=[], agent_name="Jarvis Lin", eta_older=False, maybe_dropped=None)
+        now = {"listProjects": lambda: people, "vaTasks": lambda: server["tickets"], "vaCounts": lambda: {"queue": 0, "tasks": 9, "checkin": 0, "mail": 0}, "vaMessages": lambda: {"waiting": 0},
+               "clientQuestions": lambda: {"questions": []}, "getProject": lambda: dict(data, project=dict(PROJECT, client_name="Dana Whitfield"), tasks=server["tickets"], contacts=server["contacts"]),
+               "getTask": lambda: {"task": whole(next(t for t in tickets if t["id"] == args["task_id"])), "project": PROJECT, "messages": [], "files": [], "contextEvents": [], "draft": None}}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": now[fn]() if fn in now else data}))
+
+    def opened(path, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **{"viewport": {"width": 1440, "height": 900}, **more})
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.clock.set_fixed_time(NOW)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("main h1").wait_for()
+        page.wait_for_timeout(1000)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    cards = lambda page: page.locator("main .grid > button")
+    rows = lambda page: page.locator("main .divide-y > button")
+    field = lambda page, what: page.get_by_label(f"Find a {what}", exact=True)
+    said = lambda page: " ".join(page.locator("main [role=status]").inner_text().split()) if page.locator("main [role=status]").count() else ""
+    chosen = lambda page: page.locator("main [role=tab][aria-selected=true]").inner_text().split("\n")[0] if page.locator("main [role=tab]").count() else None
+
+    # Clients.
+    ctx, page = opened(f"/va?view=projects&agent={UID}")
+    order = [cards(page).nth(i).inner_text().split("\n")[0] for i in range(cards(page).count())]
+    check("R90: clients stand by the last conversation, one without any at the day it was added", order == ["Olga Ruiz", "Kim Aoki", "Adele Novak", "Ben Okafor", "Dora Lindqvist", "Emil Fontaine", "Walt Jensen", "Hugo Marchetti", "Irene Sato", "Lena Duarte", "Nora Beck"], str(order))
+    top = cards(page).first.bounding_box()["y"]
+    check("R90: the field stands in the title line, so the clients start where they did", top == 128 and field(page, "client").bounding_box()["y"] == 76, f"{top} {field(page, 'client').bounding_box()}")
+    field(page, "client").fill("pike")
+    check("R90: a past client is found too, and says so", cards(page).count() == 1 and "Jonas Pike\nPast client, Buyer" in cards(page).first.inner_text(), cards(page).first.inner_text())
+    field(page, "client").fill("Ward")
+    check("R90: nobody by that name is said in one sentence", said(page) == 'No client named "Ward".' and cards(page).count() == 0, said(page))
+    field(page, "client").fill("ruIZ")
+    page.wait_for_url("**find=ruIZ**")
+    cards(page).first.click()
+    page.get_by_label("All clients").wait_for()
+    page.go_back()
+    field(page, "client").wait_for()
+    page.wait_for_timeout(400)
+    back = field(page, "client").input_value(), cards(page).count()
+    cards(page).first.click()
+    page.get_by_label("All clients").click()
+    field(page, "client").wait_for()
+    page.wait_for_timeout(400)
+    check("R90: after a client, Back and the arrow both find the words and the result again", [back, (field(page, "client").input_value(), cards(page).count())] == [("ruIZ", 1)] * 2, f"{back} {page.url}")
+    ctx.close()
+
+    # Tickets.
+    ctx, page = opened(f"/va?view=tasks&agent={UID}")
+    place = field(page, "ticket").bounding_box()
+    at_rest = page.locator("main [role=tablist]").bounding_box()
+    seen = []
+    field(page, "ticket").focus()
+    for letter in "juniper":
+        page.keyboard.type(letter)
+        page.wait_for_timeout(30)
+        seen.append((field(page, "ticket").bounding_box() == place, page.locator("main [role=tab]").count()))
+    check("R90: while words stand in the field the tabs are gone and the field does not move", set(seen) == {(True, 0)} and at_rest["y"] == place["y"] == 128, f"{seen} {at_rest} {place}")
+    found = [rows(page).nth(i).inner_text().split("\n")[0] for i in range(rows(page).count())]
+    check("R90: a ticket is found by its title on every tab, open ones first, under Found with the count", found == ["NQ-703", "NQ-710", "NQ-712"] and said(page) == "Found3" and page.locator("main h2").all_inner_texts() == ["Found3"], f"{found} {said(page)}")
+    by = []
+    for typed in ("okafor", "706", "nq-706", "okafor sign", "sign lindqvist 7"):
+        field(page, "ticket").fill(typed)
+        page.wait_for_timeout(50)
+        by.append([rows(page).nth(i).inner_text().split("\n")[0] for i in range(rows(page).count())])
+    check("R90: and by its client, by its number, and by words from both", by == [["NQ-708"], ["NQ-706"], ["NQ-706"], ["NQ-708"], ["NQ-707"]], str(by))
+    field(page, "ticket").fill("lockbox")
+    check("R90: nothing found is one sentence", said(page) == 'No ticket found for "lockbox".' and rows(page).count() == 0 and page.locator("main h2").count() == 0, said(page))
+    field(page, "ticket").fill("")
+    page.get_by_role("tab", name="Suggested").click()
+    page.wait_for_url("**list=suggested**")
+    # A dialog that was closed leaves its entry in the history. The words must not end up on it.
+    page.get_by_role("button", name="Log a request from Jarvis").click()
+    page.locator("[data-modal]").wait_for()
+    page.locator("[data-modal] button[aria-label='Close']").click()
+    page.locator("[data-modal]").wait_for(state="detached")
+    long = page.evaluate("history.length")
+    field(page, "ticket").press_sequentially("juniper", delay=15)
+    page.wait_for_url("**find=juniper**")
+    check("R90: typing makes no new entries in the history", page.evaluate("history.length") <= long, str(page.evaluate("history.length") - long))
+
+    def left():
+        """What stands on Tickets, and the tab under the words once they are cleared."""
+        field(page, "ticket").wait_for()
+        page.wait_for_timeout(500)
+        return field(page, "ticket").input_value(), said(page), "list=suggested" in page.url
+
+    whole = ("juniper", "Found3", True)
+    rows(page).first.click()
+    page.get_by_label("Back to Tickets").wait_for()
+    page.go_back()
+    by_back = left()
+    rows(page).first.click()
+    page.get_by_label("Back to Tickets").wait_for()
+    page.locator("main").get_by_role("tab", name="Files").click()
+    page.wait_for_url("**tab=documents**")
+    page.reload()
+    page.get_by_label("Back to Tickets").click()
+    by_arrow = left()
+    page.reload()
+    check("R90: after a ticket the words, the result and the tab are there: by Back, by the arrow, and after a reload", [by_back, by_arrow, left()] == [whole] * 3, f"{by_back} {by_arrow} {page.url}")
+    field(page, "ticket").fill("")
+    check("R90: cleared, the tab that was open is back", chosen(page) == "Suggested", str(chosen(page)))
+    field(page, "ticket").fill("juniper")
+    page.wait_for_url("**find=juniper**")
+    page.locator("nav[aria-label=Sections]").first.get_by_role("button", name="Tickets").click()
+    page.wait_for_url(lambda u: "find=" not in u)
+    page.wait_for_timeout(300)
+    check("R90: the section pressed again shows the list without words", field(page, "ticket").input_value() == "" and rows(page).count() == 2, field(page, "ticket").input_value())
+    ctx.close()
+
+    server["tickets"] = tickets[:9]
+    ctx, page = opened(f"/va?view=tasks&agent={UID}&find=juniper")
+    check("R90: under ten tickets there is no field, and no words that nobody can see", field(page, "ticket").count() == 0 and rows(page).count() == 9 and chosen(page) == "Open", f"{rows(page).count()}")
+    ctx.close()
+    server["tickets"] = tickets
+
+    # The page of a client, with and without an open ticket.
+    BOXES = """() => {
+      const m = document.querySelector('main'), box = (e) => e.getBoundingClientRect(), title = [...m.querySelectorAll('h2')].find((h) => h.innerText.startsWith('Call about')), line = m.querySelector('[role=tablist]');
+      const name = (b) => (b.getAttribute('aria-label') || b.innerText).trim().split('\\n')[0];
+      const row = [...m.querySelectorAll('.divide-y > button')].find((b) => box(b).width);
+      const all = [...m.querySelectorAll('button')].filter((b) => box(b).width && box(b).top < box(row).top && !(title && b.closest('.px-4.pt-4')));
+      const over = [];
+      all.forEach((a, i) => all.slice(i + 1).forEach((b) => { const [p, q] = [box(a), box(b)]; if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 0.5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 0.5) over.push(name(a) + ' / ' + name(b)); }));
+      const middle = (e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return b.top + b.height / 2; };
+      const log = all.find((b) => name(b).startsWith('Log a request')), tab = line.firstElementChild;
+      return { row: box(row).top, open: !!title, names: all.map(name).filter((n) => /^(See what|Add conv|Log a|Suggest to|Edit)/.test(n)).sort(), over, off: Math.abs((box(log).top + box(log).bottom) / 2 - middle(tab)), beside: box(log).top >= box(line).top - 1 && box(log).bottom <= box(line).bottom + 1, cut: line.scrollWidth - line.clientWidth, side: document.documentElement.scrollWidth - innerWidth };
+    }"""
+    every = sorted(["See what Jarvis sees", "Add conversation", "Log a request from Jarvis", "Suggest to Jarvis", "Edit client", "Edit contacts"])
+    for name, more in (("1440", {"viewport": {"width": 1440, "height": 900}}), ("1280", {"viewport": {"width": 1280, "height": 680}}), ("1280 with touch", {"viewport": {"width": 1280, "height": 680}, "has_touch": True, "is_mobile": True})):
+        ctx, page = opened(f"/va?view=project&agent={UID}&id={PID}&tab=tickets", **more)
+        states = [page.evaluate(BOXES)]
+        page.locator("main .divide-y > button", has_text="Call about").first.click()
+        page.locator("main h2", has_text="Call about").wait_for()
+        page.wait_for_timeout(500)
+        states.append(page.evaluate(BOXES))
+        page.locator("main").get_by_role("tab", name="Tickets").click()
+        page.locator("main h2", has_text="Call about").wait_for(state="detached")
+        states.append(page.evaluate(BOXES))
+        check(f"R91: at {name} the first ticket in the list stands at the same height before, with and after an open ticket", [x["open"] for x in states] == [False, True, False] and len({x["row"] for x in states}) == 1, str([x["row"] for x in states]))
+        check(f"R91: at {name} all four actions and both ways to edit are there in every state, and none lies over another", all(x["names"] == every and not x["over"] for x in states), str([(x["names"], x["over"]) for x in states])[:600])
+        check(f"R91: at {name} the ticket buttons stand on the middle line of the tabs, which are not cut", all(x["off"] <= 1 and x["beside"] and x["cut"] <= 0 and x["side"] <= 0 for x in states), str([(x["off"], x["beside"], x["cut"], x["side"]) for x in states]))
+        ctx.close()
+    ctx, page = opened(f"/va?view=project&agent={UID}&id={PID}&tab=tickets")
+    page.locator("main").get_by_role("button", name="Edit contacts").click()
+    page.locator("[data-modal]").wait_for()
+    opens = "dana.whitfield@homes.example" in page.inner_text("[data-modal]")
+    shows = " ".join(page.inner_text("[data-modal]").split())
+    page.keyboard.press("Escape")
+    page.locator("[data-modal]").wait_for(state="detached")
+    page.locator("main").get_by_role("tab", name="Files").click()
+    page.wait_for_url("**tab=documents**")
+    page.wait_for_timeout(300)
+    check("R91: Edit contacts opens the contacts, and the ticket buttons belong to the Tickets tab", opens and page.locator("main button:visible", has_text="Log a request from Jarvis").count() == 0, shows[:300])
+    ctx.close()
+    check("No script errors on the VA's lists and a client's page", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def home_field(browser, session):
+    """R90: on the phone the search of clients comes up under the header, and gives back the height it kept."""
+    S.update(fresh_state())
+    errors = []
+    # One client now and eleven past ones: the list is shorter than the screen.
+    rows = [dict(PROJECT, id=f"c{i}", client_name=f"Client {i}", event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[], archived_at=NOW if i else None) for i in range(12)]
+    rows[0]["coming"] = [{"id": f"n{i}", "day": f"2026-12-{15 + i}", "text": f"Something on day {i}.", "unverified": False} for i in range(5)]
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        data = handle(body.get("fn"), body.get("args") or {})
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": rows if body.get("fn") == "listProjects" else data}))
+
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", reduced_motion="reduce")
+    ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+    page = ctx.new_page()
+    page.clock.set_fixed_time(NOW)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/api/rpc", answer)
+    page.route("**://*.supabase.co/**", lambda r: r.abort())
+    page.goto(f"{BASE}/agent")
+    page.wait_for_selector("[data-tour='project-list']")
+    while page.locator("button:text-is('Got it'), button:text-is('Skip')").count():
+        page.locator("button:text-is('Got it'), button:text-is('Skip')").first.click()
+        page.wait_for_timeout(300)
+    field = page.get_by_label("Find a client")
+    tall = lambda: page.evaluate("document.documentElement.scrollHeight")
+    first = tall()
+    field.tap()
+    page.wait_for_timeout(300)
+    up = field.bounding_box()["y"]
+    page.keyboard.type("client 7")
+    page.wait_for_timeout(200)
+    row = page.locator("[data-tour='project-list'] li").first.bounding_box()
+    check("R90: a touch on Find a client brings it under the header, and a result stands right below it", round(up) == 64 and round(field.bounding_box()["y"]) == 64 and row["y"] + row["height"] < 300, f"{up} {row}")
+    field.evaluate("e => e.blur()")
+    page.wait_for_timeout(600)
+    check("R90: left with words in it, the field stays where it is", round(field.bounding_box()["y"]) == 64 and tall() > first, f"{tall()} {first}")
+    field.tap()
+    field.fill("")
+    field.evaluate("e => e.blur()")
+    page.wait_for_timeout(600)
+    check("R90: left empty, the page has its own height again", tall() == first, f"{tall()} {first}")
+    field.tap()
+    page.wait_for_timeout(300)
+    page.locator("[data-tour='project-list'] li button").first.tap()
+    page.locator("button:has-text('All clients')").wait_for()
+    check("R90: from the empty field a tap on a client still opens it", "c0" in page.url, page.url)
+    check("No script errors with the field on the phone", not errors, "; ".join(errors)[:300])
+    ctx.close()
 
 
 if __name__ == "__main__":
