@@ -862,6 +862,9 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
     if (!open) return;
     openedAt.current = performance.now();
     dirty.current = false;
+    const back = opener.current as HTMLElement | null;
+    // What was pressed can be gone by the time the dialog closes: its row was answered, or its button has another name now.
+    const place = back?.isConnected ? placeOf(back) : null;
     if (!about.current.atAddress || loadedAt === window.location.href) guardRef.current();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Tab") {
@@ -888,8 +891,9 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
     (first ?? ref.current)?.focus();
     return () => {
       window.removeEventListener("keydown", onKey, true);
-      const back = opener.current as HTMLElement | null;
       if (back?.isConnected && back !== document.body) back.focus?.({ preventScroll: true });
+      const at = document.activeElement;
+      if (!at || at === document.body || at.closest("[inert]")) place?.();
       const id = guardId.current;
       if (id) {
         guardId.current = 0;

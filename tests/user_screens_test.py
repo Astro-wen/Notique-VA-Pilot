@@ -5105,6 +5105,29 @@ def one_clock(browser, session):
         until(lambda: s.on() == "Undo", 2000)
         where.append(s.on())
 
+    # A dialog whose opener has gone, or has another name now, by the time it closes.
+    people_here = []
+    here = {**{k: queue[k] for k in ("vaCounts", "vaMessages", "userNote")}, "getProject": lambda a: dict(handle("getProject", a), contacts=people_here), "addClientContact": lambda a: people_here.append(contacts[0]) or people_here}
+    gone = Seat(f"/va?view=project&agent={UID}&id={PID}&tab=profile", here, va=True, wait="main button:has-text('Add contact')")
+    gone.page.keyboard.press("Tab")
+    gone.page.locator("main button:has-text('Add contact')").focus()
+    gone.page.keyboard.press("Enter")
+    gone.page.get_by_label("Email address").fill("dana@example.test")
+    gone.page.keyboard.press("Enter")
+    until(lambda: gone.page.locator("main button:has-text('Edit contacts')").count(), 3000)
+    gone.page.keyboard.press("Escape")
+    check("R117: a dialog whose button has changed meanwhile gives the focus to the one in its place", until(lambda: gone.on() == "Edit contacts", 2000), gone.on())
+    drop = Seat("/agent", wait="main button:text-is('Cancel request')")
+    drop.page.keyboard.press("Tab")
+    drop.page.locator("main button:text-is('Cancel request')").focus()
+    drop.page.keyboard.press("Enter")
+    drop.page.locator("[data-modal] button", has_text="Cancel request").focus()
+    drop.page.keyboard.press("Enter")
+    until(lambda: drop.line("Request cancelled.").count() and not drop.page.locator("[data-modal]").count(), 3000)
+    drop.page.wait_for_timeout(500)
+    held_by = drop.page.evaluate("document.activeElement === document.body")
+    check("R117: and one whose row was answered in it gives the focus to what follows", not held_by and drop.sent("cancelTask") != [], drop.on())
+
     typed[0].page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began) * 1000)))
     check("R106: an answer sent with Enter in a field goes by itself after eight seconds, at the desk and on a phone", where == ["Undo", "Undo"] and all(s.line("Sent to VA1.").count() == 0 for s in typed) and "BODY" not in [s.on() for s in typed], f"{where} {[s.line('Sent to VA1.').count() for s in typed]} {[s.on() for s in typed]}")
     for s in seats:
