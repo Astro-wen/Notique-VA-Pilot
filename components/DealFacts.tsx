@@ -154,7 +154,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : "mt-1 gap-y-1.5")}>
             {confirm?.buttons}
             {opens ? (
-              <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn row-press -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 tabular-nums pointer-coarse:h-11", sourced || !when ? "text-read-sm-up text-accent hover:underline" : "text-note-up text-ink-3 hover:text-ink", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
+              <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn row-press -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 tabular-nums", sourced || !when ? "text-read-sm-up text-accent hover:underline" : "text-note-up text-ink-3 hover:text-ink", confirm && "pointer-coarse:my-1")}>
                 {!sourced && when ? when : fact.evidence.length ? (open ? "Hide what was said" : "Show what was said") : "Source"}
                 {chevron}
               </button>
