@@ -707,14 +707,17 @@ export function useBackGuard(active: boolean, onBlocked: () => void) {
   }, [active]);
 }
 
-/** The browser's Back closes something small that is open, such as a menu, and the page stays. Nothing in it can be lost. */
+/**
+ * The phone's Back closes something small that is open, such as a menu, and the page stays. Nothing in it can be lost.
+ * With a mouse it makes no entry in the history: a new entry throws away the pages ahead, and Forward would find none.
+ */
 export function useBackCloses(open: boolean, onClose: () => void) {
   const close = useRef(onClose);
   useEffect(() => {
     close.current = onClose;
   });
   useEffect(() => {
-    if (!open) return;
+    if (!open || window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
     const id = ++guardSeq;
     addGuard({ id, hasText: () => false, onBack: () => close.current() });
     return () => dropGuard(id);
