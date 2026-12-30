@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { BadgeCheck } from "lucide-react";
 import { byWhen, dateOnly, inSentence, isPast, noteDay, oldDay, toLocalInput } from "@/lib/client/format";
 import { changedFrom, figureParts, hasFigures, namesDay, namesOldAmount, saysAgain, withoutRepeats } from "@/lib/client/figures";
@@ -8,13 +8,12 @@ import { stillSays, summaryNow } from "@/lib/client/summary";
 import type { EventRow, Fact } from "@/lib/types";
 import { Struck } from "../Amounts";
 import { correctedByUser } from "../criterion";
+import { UndoLine, useUndoClocks } from "../UndoLine";
 import { Badge, Button, Card, Fold, cx } from "../ui";
 import { FixNote, type Correction, type Fixes } from "./FixNote";
 
 /** A list longer than this starts with its first rows and opens the rest on demand. */
 const SHOW = 6;
-/** How long Undo stays next to a correction, the same as the line under an answered item. */
-const UNDO_MS = 8000;
 /** What went wrong with taking a correction back stands under this name, apart from what went wrong with saving one. */
 const undoOf = (id: string) => `undo ${id}`;
 /** The summary of a conversation, as it was written. What she put right in a note since is struck in it. Where that cannot be done, one line says that it is older. read: the day of the conversation. */
@@ -77,11 +76,8 @@ export function Latest({
   const [errors, setErrors] = useState<Record<string, string>>({});
   // Notes corrected just now: Undo shows next to them for a while.
   const [recent, setRecent] = useState<string[]>([]);
-  const timers = useRef<Record<string, number>>({});
-  useEffect(() => {
-    const running = timers.current;
-    return () => Object.values(running).forEach((t) => window.clearTimeout(t));
-  }, []);
+  const forget = (id: string) => setRecent((ids) => ids.filter((x) => x !== id));
+  const clock = useUndoClocks(forget);
 
   const fresh = event.status !== "submitted";
   // A checked note is put right among the notes below, with Not right.
@@ -105,10 +101,6 @@ export function Latest({
       else delete next[id];
       return next;
     });
-  const forget = (id: string) => {
-    window.clearTimeout(timers.current[id]);
-    setRecent((ids) => ids.filter((x) => x !== id));
-  };
 
   async function save(fact: Fact) {
     if (!onCorrect || busy) return;
@@ -121,8 +113,7 @@ export function Latest({
       await onCorrect(fact, fixes.result(fact));
       fixes.stop(fact.id);
       setRecent((ids) => [...ids.filter((x) => x !== fact.id), fact.id]);
-      window.clearTimeout(timers.current[fact.id]);
-      timers.current[fact.id] = window.setTimeout(() => forget(fact.id), UNDO_MS);
+      clock(fact.id).start();
     } catch (err) {
       fail(fact.id, (err as Error).message);
     } finally {
@@ -132,7 +123,7 @@ export function Latest({
 
   async function undo(fact: Fact) {
     if (!onCorrect || busy) return;
-    window.clearTimeout(timers.current[fact.id]);
+    clock(fact.id).stop();
     setBusy(fact.id);
     fail(undoOf(fact.id), null);
     try {
@@ -140,7 +131,7 @@ export function Latest({
       forget(fact.id);
     } catch (err) {
       fail(undoOf(fact.id), (err as Error).message);
-      timers.current[fact.id] = window.setTimeout(() => forget(fact.id), UNDO_MS);
+      clock(fact.id).start();
     } finally {
       setBusy(null);
     }
@@ -235,7 +226,7 @@ export function Latest({
                     ) : f.follow_up_date && !namesDay(f.statement, f.follow_up_date, said) ? <p className="mt-0.5 text-note-up tabular-nums text-ink-2">{noteDay(f)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
                     <Fold open={fresh && correctedByUser(f)} enter={recent.includes(f.id)}>
-                      <p className="flex items-center gap-1.5 pt-1 text-read-sm-up text-ok" role={recent.includes(f.id) ? "status" : undefined}>
+                      <UndoLine as="p" clock={clock(f.id)} className="flex items-center gap-1.5 pt-1 text-read-sm-up text-ok" role={recent.includes(f.id) ? "status" : undefined}>
                         <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
                         <span>{vaName ? `Corrected by you. ${vaName} has the change.` : "Corrected by you"}</span>
                         {onCorrect && recent.includes(f.id) ? (
@@ -243,7 +234,7 @@ export function Latest({
                             Undo
                           </Button>
                         ) : null}
-                      </p>
+                      </UndoLine>
                     </Fold>
                     {told ? (
                       <p role="alert" className="mt-1 text-read-sm-up text-bad">

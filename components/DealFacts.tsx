@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { BadgeCheck, CalendarClock, Check, ChevronDown, CircleDashed } from "lucide-react";
 import { changedFrom, namesOldAmount, saysAgain } from "@/lib/client/figures";
 import { withOldDay } from "@/lib/client/promises";
@@ -13,6 +13,7 @@ import { FixNote, type Correction, type Fixes } from "./agent/FixNote";
 import { correctedByUser, criterion, inUsersWords } from "./criterion";
 import { ordered, underTitles } from "./dealNote";
 import { AnswerRow, useAnswered } from "./InPlace";
+import { UndoLine, useUndoClocks } from "./UndoLine";
 import { Badge, Button, Fold, cx, motionMs } from "./ui";
 import { AnsweredNote } from "./va/AnsweredNote";
 import { SetDay } from "./va/SetDay";
@@ -193,9 +194,6 @@ const asSaid = (f: Fact): Fact => (isAnswer(f) ? { ...f, section: "questions", s
 /** Nothing should move by itself on this device. */
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** How long Undo stays beside what she just said about a note. */
-const UNDO_MS = 8000;
-
 /** What the User says about a note by herself: what is right, or that nothing in it is. */
 export interface NotRight {
   fixes: Fixes;
@@ -285,8 +283,8 @@ export function DealFacts({
   const unanswered = new Set(answered.open.map((f) => f.id));
   // What she said about a note that stays where it is. The note is kept as it was then, for Undo.
   const [said, setSaid] = useState<{ fact: Fact; text: string } | null>(null);
-  const saidFor = useRef(0);
-  useEffect(() => () => window.clearTimeout(saidFor.current), []);
+  // One note's clock takes away its own line only. Another note may have the line by then.
+  const saidFor = useUndoClocks((id) => setSaid((s) => (s?.fact.id === id ? null : s)));
 
   /** Opens or closes a section. One that opens low on the screen comes to the top once its notes are there, so they are not below the edge. */
   function toggle(key: string, open: boolean) {
@@ -309,16 +307,18 @@ export function DealFacts({
     const goes = to === "no" && !!fact.unverified;
     setBusy(`${fact.id}:${to === "no" ? "no" : "say"}`);
     setFailed(null);
-    window.clearTimeout(saidFor.current);
+    if (said) saidFor(said.fact.id).stop();
     if (goes) answered.hold(fact);
     try {
       const saved = to ? ((await say(fact, to === "no" ? null : to)) as { back?: boolean } | undefined) : await undo(fact).then(() => undefined);
       if (to) fixes.stop(fact.id);
       if (goes) answered.settle(fact.id, "Removed.", () => undo(fact));
       setSaid(to && !goes && !saved?.back ? { fact, text: fact.unverified ? "Saved." : sentTo(vaName) } : null);
-      if (to && !goes) saidFor.current = window.setTimeout(() => setSaid(null), UNDO_MS);
+      if (to && !goes) saidFor(fact.id).start();
     } catch (err) {
       if (goes) answered.release(fact.id);
+      // The line of the note said before still stands, and Undo on it is on offer again.
+      if (said) saidFor(said.fact.id).start();
       setFailed({ id: fact.id, message: (err as Error).message });
     } finally {
       setBusy(null);
@@ -385,13 +385,13 @@ export function DealFacts({
   );
   const justSaid = (f: Fact) => (
     <Fold open={said?.fact.id === f.id} enter>
-      <p className="flex items-center gap-2 pb-3 text-read-sm-up text-ink-2" role="status">
+      <UndoLine as="p" clock={saidFor(f.id)} className="flex items-center gap-2 pb-3 text-read-sm-up text-ink-2" role="status">
         <Check className="h-4 w-4 shrink-0 text-ok" aria-hidden />
         {said?.fact.id === f.id ? said.text : null}
         <Button variant="link" size="sm" busy={busy === `${f.id}:say`} onClick={() => said && void tell(said.fact, null)}>
           Undo
         </Button>
-      </p>
+      </UndoLine>
     </Fold>
   );
   const notSaved = (f: Fact) =>

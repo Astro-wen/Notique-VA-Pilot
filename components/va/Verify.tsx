@@ -21,7 +21,7 @@ import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
 import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
-import { UndoLine } from "../UndoLine";
+import { UndoLine, useUndoClocks } from "../UndoLine";
 import { conversationHandled } from "./Queue";
 import { dayMissing, daysNamed, guessedInSummary, guessedOnNote, isCarried, movedDay, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, whyClosely, writeTheDay, type NoteContext } from "./words";
 
@@ -120,9 +120,6 @@ interface KeptSummary {
 const dayNow = (day: string | null) => (day ? `The follow-up is now ${dayName(day)}.` : "The follow-up date was removed.");
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** How long Undo for the bulk approval stays on offer. */
-const BULK_UNDO_MS = 8000;
 
 const calm = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -1308,11 +1305,12 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }
 
   // Undo for the bulk approval is offered for a while. After that each note still has its own.
+  const bulkClock = useUndoClocks(() => setBulk(null))("bulk");
   useEffect(() => {
     if (!bulk || bulk.undoing) return;
-    const id = window.setTimeout(() => setBulk(null), BULK_UNDO_MS);
-    return () => window.clearTimeout(id);
-  }, [bulk]);
+    bulkClock.start();
+    return () => bulkClock.stop();
+  }, [bulk, bulkClock]);
 
   /** Submit was pressed. Whatever still stands in the way says so itself. */
   function askSubmit() {
@@ -2357,13 +2355,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
               </Button>
               {bulk ? (
                 // The answer stands where the button was, with the way back beside it.
-                <span role="status" className="inline-flex items-center gap-1.5 text-[13px] font-semibold tabular-nums text-ok">
+                <UndoLine as="span" clock={bulkClock} role="status" className="inline-flex items-center gap-1.5 text-[13px] font-semibold tabular-nums text-ok">
                   <Check className="h-4 w-4" aria-hidden />
                   {plural(bulk.ids.length, "note")} approved
                   <Button size="sm" variant="ghost" className="ml-1" icon={<RotateCcw className="h-3.5 w-3.5" />} busy={bulk.undoing} onClick={() => void undoBulk()}>
                     Undo
                   </Button>
-                </span>
+                </UndoLine>
               ) : confident > 0 ? (
                 <Button
                   onClick={() => {
