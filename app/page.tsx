@@ -10,5 +10,5 @@ export default function Home() {
     if (status === "anon") router.replace("/login");
     if (status === "ready" && me) router.replace(homeFor(me.profile.role));
   }, [status, me, router]);
-  return status === "error" ? <SessionProblem /> : <SessionLoading />;
+  return <div data-user-screen className="contents">{status === "error" ? <SessionProblem /> : <SessionLoading />}</div>;
 }

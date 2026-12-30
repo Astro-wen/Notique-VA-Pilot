@@ -256,7 +256,7 @@ export function Empty({ icon, title, body, action }: { icon?: React.ReactNode; t
 export function ErrorNote({ message, onRetry, className }: { message: string; onRetry?: () => void; className?: string }) {
   return (
     <div role="alert" className={cx("flex items-start gap-2 rounded-lg border border-[#f0c4bf] bg-bad-soft px-3 py-2.5 text-read-sm text-bad", className)}>
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <AlertCircle className="mt-(--type-read-drop) h-4 w-4 shrink-0" aria-hidden />
       <div className="flex-1">{onRetry ? message.replace(/ Try again( in a moment)?\.$/, "") : message}</div>
       {onRetry ? (
         <button type="button" className="btn rounded-sm font-medium underline" onClick={onRetry}>

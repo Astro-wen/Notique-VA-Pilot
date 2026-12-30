@@ -246,10 +246,12 @@ function AgentApp() {
 
 export default function AgentPage() {
   return (
-    <Authed roles={["agent"]}>
-      <Suspense fallback={<Spinner />}>
-        <AgentApp />
-      </Suspense>
-    </Authed>
+    <div data-user-screen className="contents">
+      <Authed roles={["agent"]}>
+        <Suspense fallback={<Spinner />}>
+          <AgentApp />
+        </Suspense>
+      </Authed>
+    </div>
   );
 }

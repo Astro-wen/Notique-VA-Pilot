@@ -214,7 +214,7 @@ export function Latest({
                         <Button
                           variant="link"
                           size="sm"
-                          className="shrink-0 leading-5"
+                          className="shrink-0 leading-(--type-read-row)"
                           aria-label={`Change: ${f.statement}`}
                           onClick={() => {
                             // One save at a time. The row being saved shows it.

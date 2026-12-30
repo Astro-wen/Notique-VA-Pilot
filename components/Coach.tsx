@@ -316,7 +316,7 @@ export function Coach({ name, steps, about, ready = true, primary }: { name: str
               </div>
             </div>
             {[shown.body, shown.then].map((line) => (
-              <p key={line} className="mt-3 text-base text-ink [@media(max-height:600px)]:mt-1.5 [@media(max-height:600px)]:text-[15px] [@media(max-height:600px)]:leading-snug">
+              <p key={line} className="mt-3 text-base text-ink [@media(max-height:600px)]:mt-1.5 [@media(max-height:600px)]:text-read-lg [@media(max-height:600px)]:leading-snug">
                 {line}
               </p>
             ))}

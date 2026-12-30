@@ -818,7 +818,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && hasNotes ? (
             <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-read-sm-up text-accent">
-              <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <Clock className="mt-(--type-read-drop) h-4 w-4 shrink-0" aria-hidden />
               <div className="min-w-0">
                 <p>{reading === 1 ? "Reading your new conversation." : `Reading ${reading} new conversations.`} The notes show here in a few minutes.</p>
                 {beingRead}
@@ -828,7 +828,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           {unread}
           {newer ? (
             <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-read-sm-up text-accent">
-              <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <Clock className="mt-(--type-read-drop) h-4 w-4 shrink-0" aria-hidden />
               <span>{newer === 1 ? "Your newer conversation is still being checked. Something here may change." : `Your ${newer} newer conversations are still being checked. Something here may change.`}</span>
             </div>
           ) : null}

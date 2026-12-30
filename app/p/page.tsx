@@ -141,8 +141,10 @@ function Shared() {
 
 export default function SharePage() {
   return (
-    <Suspense fallback={<Spinner />}>
-      <Shared />
-    </Suspense>
+    <div data-user-screen className="contents">
+      <Suspense fallback={<Spinner />}>
+        <Shared />
+      </Suspense>
+    </div>
   );
 }

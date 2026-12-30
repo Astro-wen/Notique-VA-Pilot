@@ -74,7 +74,7 @@ export default function LoginPage() {
   const notice = shown ? null : site?.trouble === "offline" ? OFFLINE : site?.trouble === "down" ? "Notique is not available right now. Try again in a few minutes." : signedOut === "ended" ? "You were signed out." : null;
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-sm px-4 pb-10 pt-[14vh]">
+    <main data-user-screen className="mx-auto min-h-screen w-full max-w-sm px-4 pb-10 pt-[14vh]">
       <Logo className="mb-6 text-lg" />
       <Card className="p-5 sm:p-6">
         <h1 className="text-title-sm font-semibold">Sign in</h1>
@@ -114,7 +114,7 @@ export default function LoginPage() {
           {closed ? (
             // The note of ErrorNote, with whom to ask as links.
             <div role="alert" className="flex items-start gap-2 rounded-lg border border-[#f0c4bf] bg-bad-soft px-3 py-2.5 text-read-sm text-bad">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <AlertCircle className="mt-(--type-read-drop) h-4 w-4 shrink-0" aria-hidden />
               <div className="flex-1">
                 {shown} <AskContact contact={contact} />
               </div>

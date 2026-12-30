@@ -9,7 +9,7 @@
   --text-title: var(--type-title);
   --text-title--line-height: 1.4;
   --text-title-sm: var(--type-title-sm);
-  --text-title-sm--line-height: calc(1.75 / 1.125);
+  --text-title-sm--line-height: var(--type-title-sm-line);
   --text-title-xs: var(--type-title-xs);
   --text-title-xs--line-height: 1.5;
   --text-read-lg: var(--type-read-lg);
@@ -61,8 +61,14 @@
 
 /* The sizes behind the roles above. A role without a line height takes the one of the place it stands in. */
 :root {
+  /* Text that no class sizes. */
+  --type-page: 14px;
+  /* The height of a line of "read", and how far an icon of 16px goes down to stand in the middle of its first line. */
+  --type-read-row: 1.25rem;
+  --type-read-drop: 2px;
   --type-title: 1.25rem;
   --type-title-sm: 1.125rem;
+  --type-title-sm-line: calc(1.75 / 1.125);
   --type-title-xs: 1rem;
   --type-read-lg: 15px;
   --type-read: 0.875rem;
@@ -109,6 +115,47 @@
   }
 }
 
+/* A User on a touch screen reads at two sizes: 16px what is read or answered, 14px what stands beside it. The User's
+   screens carry data-user-screen. The rule reads it from the top of the page, so the dialogs, menus and messages opened
+   there follow, and the console of the VA and the admin keep the sizes above. */
+@media (pointer: coarse) {
+  :root:has([data-user-screen]) {
+    --type-page: 1rem;
+    --type-read-row: 1.5rem;
+    --type-read-drop: 4px;
+    --type-title-sm: 1.25rem;
+    --type-title-sm-line: 1.4;
+    --type-read-lg: 1rem;
+    --type-read: 1rem;
+    --type-read-line: 1.5;
+    --type-read-up: 1rem;
+    --type-read-up-line: 1.5;
+    --type-read-up2: 1rem;
+    --type-read-up2-line: 1.5;
+    --type-read-sm: 1rem;
+    --type-read-sm-up: 1rem;
+    --type-read-sm-up-line: 1.5;
+    --type-read-sm-up2: 1rem;
+    --type-read-sm-up2-line: 1.5;
+    --type-read-xs-up: 1rem;
+    --type-read-xs-up-line: 1.5;
+    --type-read-xs-up2: 1rem;
+    --type-read-xs-up2-line: 1.5;
+    --type-note-lg: 0.875rem;
+    --type-note-lg-line: calc(1.25 / 0.875);
+    --type-note: 0.875rem;
+    --type-note-line: calc(1.25 / 0.875);
+    --type-note-up: 0.875rem;
+    --type-note-up-line: calc(1.25 / 0.875);
+    --type-note-sm: 0.875rem;
+    --type-note-sm-line: calc(1.25 / 0.875);
+    --type-note-sm-up: 0.875rem;
+    --type-note-sm-up-line: calc(1.25 / 0.875);
+    --type-note-sm-up2: 0.875rem;
+    --type-note-sm-up2-line: calc(1.25 / 0.875);
+  }
+}
+
 /* Noto Sans TC draws the curly marks an iPhone types as wide as a Chinese sign, and sets the line of a long vowel over
    the next letter. These few signs come from Source Sans 3 instead, whose shapes match (SIL Open Font License 1.1). */
 @font-face {
@@ -144,7 +191,7 @@ body {
   background: var(--color-page);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: var(--type-page);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }

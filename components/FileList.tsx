@@ -87,7 +87,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
             <div className="line-clamp-2 pointer-coarse:line-clamp-4 text-read font-medium text-ink [overflow-wrap:anywhere] group-hover:text-accent">{name}</div>
             <div className="text-note-sm-up2 tabular-nums text-ink-3">{[by, by ? inSentence(dateTime(file.created_at, zone)) : dateTime(file.created_at, zone), big ? fileSize(file.size) : ""].filter(Boolean).join(", ")}</div>
             {file.note ? <div className="line-clamp-2 text-read-xs-up2 text-ink-2">{file.note}</div> : null}
-            {file.changed ? <div className="text-note-sm-up2 text-warn">{CHANGED_AFTER}</div> : null}
+            {file.changed ? <div className="text-read-xs-up2 text-warn">{CHANGED_AFTER}</div> : null}
           </button>
           {file.kind === "deliverable" && file.status === "draft" ? <Badge tone="warn">Not sent yet</Badge> : null}
           {file.url ? (
@@ -108,7 +108,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
       </Fold>
       <Fold open={gone && waiting(key)} enter>
         <div className={cx("flex items-start gap-2 text-read-sm text-ink-2", box, plain ? "py-1" : "py-3")} role="status">
-          <Check className="mt-0.5 h-4 w-4 shrink-0 text-ok" aria-hidden />
+          <Check className="mt-(--type-read-drop) h-4 w-4 shrink-0 text-ok" aria-hidden />
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">Removed {name}.</span>
           <Button variant="link" size="sm" className="shrink-0" onClick={() => { setBack(true); undo(key); }}>
             Undo

@@ -256,8 +256,10 @@ function Help() {
 
 export default function HelpPage() {
   return (
-    <Authed roles={["admin", "va", "agent"]}>
-      <Help />
-    </Authed>
+    <div data-user-screen className="contents">
+      <Authed roles={["admin", "va", "agent"]}>
+        <Help />
+      </Authed>
+    </div>
   );
 }
