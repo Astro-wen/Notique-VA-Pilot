@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { CLEAR_FROM, checksFor, isRecorded } from "@/lib/checks";
 import { namesOldAmount, changedFrom } from "@/lib/client/figures";
 import { markedIn, nobodySaid, quoted } from "@/lib/client/guessed";
@@ -2467,7 +2468,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
 
       <Modal
         open={escalate !== null}
-        onClose={() => setEscalate(null)}
+        onClose={() => !busy && setEscalate(null)}
+        losing={busy ? false : asksToLeave({ words: !!escalate?.trim() })}
         title="Escalate this conversation"
         footer={
           <>

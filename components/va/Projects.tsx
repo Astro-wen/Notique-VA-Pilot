@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { isAnswer } from "@/lib/client/asked";
 import { MANY, hasWords } from "@/lib/client/words";
 import { NOT_YOURS } from "@/lib/words";
@@ -51,14 +52,19 @@ function ProjectDialog({ open, onClose, agent, project, empty, onSaved, onDelete
   const [deal, setDeal] = useState("");
   const [area, setArea] = useState("");
   const [budget, setBudget] = useState("");
+  // As it was when the window opened. The client may change elsewhere while it is open.
+  const [began, setBegan] = useState({ name: "", area: "", budget: "" });
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  // Before it is drawn, so what stood there the last time never shows.
+  useLayoutEffect(() => {
     if (!open) return;
+    const now = { name: project?.client_name ?? "", area: project?.area ?? "", budget: project?.budget ?? "" };
+    setBegan(now);
     setChosen("");
-    setName(project?.client_name ?? "");
+    setName(now.name);
     setDeal(project && project.deal_type !== "other" ? project.deal_type : "");
-    setArea(project?.area ?? "");
-    setBudget(project?.budget ?? "");
+    setArea(now.area);
+    setBudget(now.budget);
     setMissing(false);
     setFailed(null);
     setTaken(null);
@@ -87,7 +93,8 @@ function ProjectDialog({ open, onClose, agent, project, empty, onSaved, onDelete
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
+      losing={busy ? false : asksToLeave({ words: name.trim() !== began.name.trim() || area.trim() !== began.area.trim() || budget.trim() !== began.budget.trim() })}
       title={project ? "Edit client" : asks ? "New client" : `New client for ${agent.name}`}
       footer={
         <>

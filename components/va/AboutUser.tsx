@@ -6,7 +6,7 @@ import { rpc } from "@/lib/client/api";
 import { dayName, phoneText, toLocalInput } from "@/lib/client/format";
 import type { AgentSummary, UserNote } from "@/lib/types";
 import { userGone } from "@/lib/words";
-import { Button, ErrorNote, Modal, Spinner, Textarea, useLoad, useToast } from "../ui";
+import { Button, ErrorNote, Modal, Restored, Spinner, Textarea, useLoad, useToast } from "../ui";
 
 // The words typed here, by User, with the version they were typed over. Closed by accident they are there again. newer:
 // somebody saved while they were being typed. dropped: Cancel was pressed, so they go once the window has closed.
@@ -40,9 +40,19 @@ function About({ user, words: { drafts, setDrafts, notes, setNotes } }: AboutPro
   const setDraft = (next: typeof draft) => setDrafts((all) => ({ ...all, [user.id]: next }));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [restored, setRestored] = useState(false);
+  // Words about a User are put away nowhere in the browser, so they go with the page. Leaving it asks first, also when the window is closed.
+  const waits = Object.entries(drafts).some(([id, d]) => d && !d.dropped && d.body !== (notes[id]?.body ?? ""));
+  useEffect(() => {
+    if (!waits) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [waits]);
 
   function show() {
     if (draft?.dropped) setDraft(undefined);
+    setRestored(!!draft && !draft.dropped);
     setFailed(null);
     setOpen(true);
     void reload(true);
@@ -83,6 +93,7 @@ function About({ user, words: { drafts, setDrafts, notes, setNotes } }: AboutPro
         <Modal
           open={open}
           onClose={() => setOpen(false)}
+          losing={false}
           title={`About ${first}`}
           footer={
             note ? (
@@ -104,6 +115,7 @@ function About({ user, words: { drafts, setDrafts, notes, setNotes } }: AboutPro
         >
           {note ? (
             <div className="space-y-4">
+              {restored && draft && !draft.dropped ? <Restored label="Start over" onClear={() => setDraft(undefined)} /> : null}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
                 {note.phone ? (
                   <a href={`tel:${note.phone}`} className="btn inline-flex items-center gap-1.5 text-accent hover:underline">

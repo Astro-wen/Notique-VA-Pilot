@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { SEND_MS, rpc, uploadFile } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr, withoutHour } from "@/lib/client/format";
 import { deliveryRounds, earlierLabel } from "@/lib/client/rounds";
 import { REASON_MAX } from "@/lib/cancelled";
@@ -84,7 +85,8 @@ export function NewTicketDialog({ open, suggest = false, onClose, projectId, age
   // Two VAs can use one browser tab, one after the other.
   const { me } = useSession();
   const scope = `${me?.profile.id ?? ""}.${agentId}.${projectId}${suggest ? ".suggest" : ""}`;
-  useEffect(() => {
+  // Before it is drawn, so what stood there the last time never shows.
+  useLayoutEffect(() => {
     if (!open) return;
     // Closed by accident: what was typed is there again.
     const kept = readRequest(scope);
@@ -160,6 +162,9 @@ export function NewTicketDialog({ open, suggest = false, onClose, projectId, age
     <Modal
       open={open}
       onClose={busy ? () => {} : onClose}
+      // The words are kept. A screenshot cannot be, and Discard then clears both.
+      losing={busy ? false : asksToLeave({ words: proof.length > 0 && !!(title.trim() || description.trim() || day), file: proof.length > 0 })}
+      onDiscard={cancel}
       title={suggest ? `Suggest to ${first}` : `Log a request from ${first}`}
       footer={
         <>
@@ -484,6 +489,12 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   // What the field holds before anything is typed. After a forgotten timer it is empty: only the VA knows.
   const shownMinutes = longRun ? "" : String(Math.round(logged / 60000));
   const minutesText = typedMinutes ?? shownMinutes;
+  /** The window of Deliver or Cancel ticket is left, and what was typed in it goes. */
+  const throwAway = () => {
+    setConfirm(null);
+    setTypedMinutes(null);
+    setReason("");
+  };
   const minutesChanged = typedMinutes !== null && typedMinutes !== "" && typedMinutes !== shownMinutes;
   const from = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("from") ?? undefined : undefined;
   const attachments = data.files.filter((f) => f.kind !== "deliverable");
@@ -1076,11 +1087,13 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         onClose={() => {
           if (busy !== "deliver" && busy !== "cancel" && busy !== "file") setConfirm(null);
         }}
+        losing={busy === "deliver" || busy === "cancel" || busy === "file" ? false : asksToLeave({ words: confirm === "deliver" ? minutesChanged : open && !!reason.trim() })}
+        onDiscard={throwAway}
         title={confirm === "deliver" ? (noFile ? task.title : `Deliver to ${nav.agent.name}`) : "Cancel this ticket?"}
         footer={
           confirm === "deliver" ? (
             <>
-              <Button onClick={() => setConfirm(null)} disabled={busy === "deliver"}>
+              <Button onClick={throwAway} disabled={busy === "deliver"}>
                 Cancel
               </Button>
               <Button
@@ -1094,7 +1107,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
             </>
           ) : (
             <>
-              <Button onClick={() => setConfirm(null)} disabled={busy === "cancel"}>
+              <Button onClick={throwAway} disabled={busy === "cancel"}>
                 Keep ticket
               </Button>
               <Button

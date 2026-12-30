@@ -46,8 +46,8 @@ export function dropEdit(userId: string, noteId: string): void {
   }
 }
 
-/** A form of a conversation that belongs to no note yet: the note being added, and the summary. */
-type Place = "add" | "summary";
+/** A form of a conversation that belongs to no note yet: the note being added, the summary, and the answer to a VA who passed it on. */
+type Place = "add" | "summary" | "answer";
 
 export function readForm<T>(userId: string, place: Place, eventId: string): T | null {
   try {
