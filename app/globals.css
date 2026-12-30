@@ -3,6 +3,45 @@
 @theme inline {
   --font-sans: "Marks", "Noto Sans TC", "PingFang TC", Roboto, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* What a text is for, not how large it is. "title" heads a page or a window. "read" is what somebody reads or answers:
+     names, sentences, buttons, fields. "note" stands beside it: dates, labels, tabs, badges, hints.
+     lg, sm and xs say the size with a mouse. The ones with up and up2 are larger on a touch screen. The sizes are below. */
+  --text-title: var(--type-title);
+  --text-title--line-height: 1.4;
+  --text-title-sm: var(--type-title-sm);
+  --text-title-sm--line-height: calc(1.75 / 1.125);
+  --text-title-xs: var(--type-title-xs);
+  --text-title-xs--line-height: 1.5;
+  --text-read-lg: var(--type-read-lg);
+  --text-read-lg--line-height: var(--type-read-lg-line, inherit);
+  --text-read: var(--type-read);
+  --text-read--line-height: var(--type-read-line, inherit);
+  --text-read-up: var(--type-read-up);
+  --text-read-up--line-height: var(--type-read-up-line, inherit);
+  --text-read-up2: var(--type-read-up2);
+  --text-read-up2--line-height: var(--type-read-up2-line, inherit);
+  --text-read-sm: var(--type-read-sm);
+  --text-read-sm--line-height: var(--type-read-sm-line, inherit);
+  --text-read-sm-up: var(--type-read-sm-up);
+  --text-read-sm-up--line-height: var(--type-read-sm-up-line, inherit);
+  --text-read-sm-up2: var(--type-read-sm-up2);
+  --text-read-sm-up2--line-height: var(--type-read-sm-up2-line, inherit);
+  --text-read-xs-up: var(--type-read-xs-up);
+  --text-read-xs-up--line-height: var(--type-read-xs-up-line, inherit);
+  --text-read-xs-up2: var(--type-read-xs-up2);
+  --text-read-xs-up2--line-height: var(--type-read-xs-up2-line, inherit);
+  --text-note-lg: var(--type-note-lg);
+  --text-note-lg--line-height: var(--type-note-lg-line, inherit);
+  --text-note: var(--type-note);
+  --text-note--line-height: var(--type-note-line, inherit);
+  --text-note-up: var(--type-note-up);
+  --text-note-up--line-height: var(--type-note-up-line, inherit);
+  --text-note-sm: var(--type-note-sm);
+  --text-note-sm--line-height: var(--type-note-sm-line, inherit);
+  --text-note-sm-up: var(--type-note-sm-up);
+  --text-note-sm-up--line-height: var(--type-note-sm-up-line, inherit);
+  --text-note-sm-up2: var(--type-note-sm-up2);
+  --text-note-sm-up2--line-height: var(--type-note-sm-up2-line, inherit);
   --color-ink: #0d0d0d;
   --color-ink-2: #404040;
   --color-ink-3: #6b6b6b;
@@ -18,6 +57,56 @@
   --color-bad: #b42318;
   --color-bad-soft: #fdecea;
   --color-found: #ffe28a;
+}
+
+/* The sizes behind the roles above. A role without a line height takes the one of the place it stands in. */
+:root {
+  --type-title: 1.25rem;
+  --type-title-sm: 1.125rem;
+  --type-title-xs: 1rem;
+  --type-read-lg: 15px;
+  --type-read: 0.875rem;
+  --type-read-line: calc(1.25 / 0.875);
+  --type-read-up: 0.875rem;
+  --type-read-up-line: calc(1.25 / 0.875);
+  --type-read-up2: 0.875rem;
+  --type-read-up2-line: calc(1.25 / 0.875);
+  --type-read-sm: 13px;
+  --type-read-sm-up: 13px;
+  --type-read-sm-up2: 13px;
+  --type-read-xs-up: 0.75rem;
+  --type-read-xs-up-line: calc(1 / 0.75);
+  --type-read-xs-up2: 0.75rem;
+  --type-read-xs-up2-line: calc(1 / 0.75);
+  --type-note-lg: 0.875rem;
+  --type-note-lg-line: calc(1.25 / 0.875);
+  --type-note: 13px;
+  --type-note-up: 13px;
+  --type-note-sm: 0.75rem;
+  --type-note-sm-line: calc(1 / 0.75);
+  --type-note-sm-up: 0.75rem;
+  --type-note-sm-up-line: calc(1 / 0.75);
+  --type-note-sm-up2: 0.75rem;
+  --type-note-sm-up2-line: calc(1 / 0.75);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --type-read-up: 15px;
+    --type-read-up2: 1rem;
+    --type-read-up2-line: 1.5;
+    --type-read-sm-up: 0.875rem;
+    --type-read-sm-up-line: calc(1.25 / 0.875);
+    --type-read-sm-up2: 15px;
+    --type-read-xs-up: 13px;
+    --type-read-xs-up2: 0.875rem;
+    --type-read-xs-up2-line: calc(1.25 / 0.875);
+    --type-note-up: 0.875rem;
+    --type-note-up-line: calc(1.25 / 0.875);
+    --type-note-sm-up: 13px;
+    --type-note-sm-up2: 0.875rem;
+    --type-note-sm-up2-line: calc(1.25 / 0.875);
+  }
 }
 
 /* Noto Sans TC draws the curly marks an iPhone types as wide as a Chinese sign, and sets the line of a long vowel over

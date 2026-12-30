@@ -180,7 +180,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
       {canHaveDay(fact) ? (
         <>
           <Fold open={!!hers} enter>
-            <p className="pt-1.5 text-[13px] tabular-nums text-ink-2" role="status">
+            <p className="pt-1.5 text-read-sm tabular-nums text-ink-2" role="status">
               The sentence now says &quot;{hers?.says}&quot;.{" "}
               <Button
                 variant="link"
@@ -197,7 +197,7 @@ export function FixNote({ fact, fixes, label, busy, error, onSave, onCancel, onT
           </Fold>
           <div className="mt-2 flex flex-wrap items-end gap-x-3 gap-y-1">
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium tabular-nums text-ink-2">{asked ? (arranged ? "Which day?" : "When is it due?") : day >= "2000" ? `${name}${arranged ? ":" : ""} ${dayName(day)}` : name}</span>
+              <span className="mb-1 block text-note font-medium tabular-nums text-ink-2">{asked ? (arranged ? "Which day?" : "When is it due?") : day >= "2000" ? `${name}${arranged ? ":" : ""} ${dayName(day)}` : name}</span>
               <Input ref={date} type="date" className="!w-44 tabular-nums" value={day} onChange={(e) => pick(e.target.value, !wheels() && e.target.value >= "2000")} onBlur={() => pressed.current && day >= "2000" && pick(day)} />
             </label>
             {day ? (

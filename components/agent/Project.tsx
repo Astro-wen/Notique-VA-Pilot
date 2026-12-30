@@ -54,10 +54,10 @@ function TaskRow({ task, tz, vaName, onOpen }: { task: Task; tz: string; vaName:
   return (
     <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium pointer-coarse:text-[15px] [overflow-wrap:anywhere]"><RowTitle title={task.title} parts={task.title_parts} /></span>
-        {task.wrote !== undefined ? <span className="mt-0.5 block text-[13px] font-medium pointer-coarse:text-sm">{whoActed(task.wrote, vaName)} wrote</span> : null}
-        {time ? <span className={cx("mt-0.5 block text-[13px] tabular-nums pointer-coarse:text-sm", time.late ? "text-warn" : "text-ink-2")}>{time.text}</span> : null}
-        {task.maybe_dropped ? <span className="mt-0.5 block text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
+        <span className="block text-read-up font-medium [overflow-wrap:anywhere]"><RowTitle title={task.title} parts={task.title_parts} /></span>
+        {task.wrote !== undefined ? <span className="mt-0.5 block text-note-up font-medium">{whoActed(task.wrote, vaName)} wrote</span> : null}
+        {time ? <span className={cx("mt-0.5 block text-note-up tabular-nums", time.late ? "text-warn" : "text-ink-2")}>{time.text}</span> : null}
+        {task.maybe_dropped ? <span className="mt-0.5 block text-read-sm-up text-warn">{MAYBE_DROPPED}</span> : null}
         {OPEN_WORK.includes(task.status) ? <FilesNotThrough taskId={task.id} /> : null}
       </span>
       <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
@@ -118,20 +118,20 @@ function KindLine({ project, line, onSaved, onPast }: { project: Project; line: 
   }
   return (
     <>
-      <div ref={row} className="text-[13px] pointer-coarse:text-sm">
-        <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "font-medium text-accent pointer-coarse:text-[15px]")} aria-expanded={open} onClick={toggle}>
+      <div ref={row} className="text-note-up">
+        <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "text-read-sm-up2 font-medium text-accent")} aria-expanded={open} onClick={toggle}>
           {known ? line : other ? "Other" : "Buyer or seller?"}
           <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
         </button>
         {!known && line ? <span className="ml-2 text-ink-3">{line}</span> : null}
       </div>
       <Fold open={open} enter className={cx("basis-full", shared && "order-last")}>
-        <div className="py-2 text-[13px] pointer-coarse:text-sm">
+        <div className="py-2 text-read-sm-up">
           <div role="radiogroup" aria-label="Buyer or seller" className="inline-flex rounded-md border border-line-strong bg-white p-0.5">
             {KINDS.map((k) => {
               const on = (busy && busy !== "past" ? busy : picked) === k.value;
               return (
-                <button key={k.value} type="button" role="radio" aria-checked={on} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", on ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")} onClick={() => void pick(k.value)}>
+                <button key={k.value} type="button" role="radio" aria-checked={on} className={cx("btn h-8 rounded px-3.5 text-read pointer-coarse:h-10", on ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")} onClick={() => void pick(k.value)}>
                   {k.label}
                 </button>
               );
@@ -279,7 +279,7 @@ function Requests({
 
   const problem = (t: Task) =>
     failed?.id === t.id ? (
-      <p role="alert" className="px-4 pb-3 text-[13px] text-bad pointer-coarse:text-sm">
+      <p role="alert" className="px-4 pb-3 text-read-sm-up text-bad">
         {failed.message}
       </p>
     ) : null;
@@ -333,7 +333,7 @@ function Requests({
       {cancelled.length ? (
         <Card className="overflow-hidden">
           <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showCancelled} onClick={() => setShowCancelled(!showCancelled)}>
-            <span className="min-w-0 flex-1 text-sm font-medium tabular-nums pointer-coarse:text-[15px]">
+            <span className="min-w-0 flex-1 text-read-up font-medium tabular-nums">
               {cancelled.length} cancelled {cancelled.length === 1 ? "request" : "requests"}
             </span>
             <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showCancelled && "rotate-180")} aria-hidden />
@@ -528,7 +528,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title, status, maybe_dropped }) => ({ id, title, status, after: maybe_dropped })));
 
   const allClients = onBack ? (
-    <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-[13px] font-medium text-accent hover:underline pointer-coarse:text-sm" onClick={onBack}>
+    <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-read-sm-up font-medium text-accent hover:underline" onClick={onBack}>
       <ChevronLeft className="h-4 w-4" aria-hidden />
       All clients
     </button>
@@ -696,7 +696,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
 
   const unread =
     data.failedUploads?.length ? (
-      <div className="space-y-1.5 text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
+      <div className="space-y-1.5 text-read-sm-up text-ink-2 [overflow-wrap:anywhere]">
         {data.failedUploads.map((f) => (
           <div key={f.id} id={`note-${f.id}`} className="rounded-lg">
             <p>
@@ -723,7 +723,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
       <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
         <div className="min-w-0 grow basis-64">
           <div className="flex items-start gap-1">
-            <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{data.project.client_name}</h1>
+            <h1 className="min-w-0 text-title font-semibold [overflow-wrap:anywhere]">{data.project.client_name}</h1>
             {own || preview || !data.contacts ? null : (
               // For a finger it reaches up from the line of the name, not down, where the kind and the contacts begin.
               <IconButton label="Edit client" className="-my-0.5 shrink-0 pointer-coarse:-mt-4 pointer-coarse:mb-0 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:pt-4" onClick={() => setContactsOpen(true)}>
@@ -732,7 +732,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
             )}
           </div>
           {own ? null : <div className="flex flex-wrap items-center gap-x-4">
-            {preview ? line ? <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} onPast={toPast} />}
+            {preview ? line ? <p className="text-note-up text-ink-3">{line}</p> : null : <KindLine key={projectId} project={data.project} line={line} onSaved={() => reload(true)} onPast={toPast} />}
             <ContactsLine contacts={data.contacts} client={data.project.client_name} canEdit={!preview} onEdit={() => setContactsOpen(true)} user={!preview} />
           </div>}
         </div>
@@ -780,10 +780,10 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
       {at === "status" ? (
         <Fold open={attention.length > 0 || doubts.live} onGone={doubts.sweep}>
         <Card data-tour="waiting" className="mt-4 px-4 pb-1 pt-3">
-          <h2 className="text-[15px] font-semibold">Waiting on you</h2>
+          <h2 className="text-read-lg font-semibold">Waiting on you</h2>
           <ul className="mt-1 divide-y divide-line">
             {attention.map((a) => (
-              <li key={a.text} className="flex items-center justify-between gap-3 py-2.5 text-sm tabular-nums">
+              <li key={a.text} className="flex items-center justify-between gap-3 py-2.5 text-read tabular-nums">
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {a.text}
                   {a.asks ? <span className="mt-0.5 block text-ink-2">{a.asks}</span> : null}
@@ -817,7 +817,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           <ConfirmItems items={toConfirm} vaName={vaName} tz={tz} fixes={answers} lead={!waiting.length && !toReview.length} preview={preview} handed={handed} onHanded={() => setHanded(null)} onChanged={() => reload(true)} />
           {/* Without any notes yet, the empty page below says the same. */}
           {reading > 0 && hasNotes ? (
-            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-accent pointer-coarse:text-sm">
+            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-read-sm-up text-accent">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <div className="min-w-0">
                 <p>{reading === 1 ? "Reading your new conversation." : `Reading ${reading} new conversations.`} The notes show here in a few minutes.</p>
@@ -827,7 +827,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           ) : null}
           {unread}
           {newer ? (
-            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-[13px] text-accent pointer-coarse:text-sm">
+            <div className="flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-read-sm-up text-accent">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>{newer === 1 ? "Your newer conversation is still being checked. Something here may change." : `Your ${newer} newer conversations are still being checked. Something here may change.`}</span>
             </div>
@@ -841,7 +841,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           {data.events.filter((e) => e.id !== latest?.id && (e.status === "ready" || e.status === "in_review")).map((e) => <Latest key={e.id} earlier event={e} facts={data.facts} vaName={vaName} tz={tz} fixes={fixes} changes={changes} onCorrect={preview ? undefined : correct} />)}
           {suggested.length ? (
             // Quiet, as on home: a suggestion waits for nobody.
-            <p className="flex items-center justify-between gap-3 px-4 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
+            <p className="flex items-center justify-between gap-3 px-4 text-read-sm-up tabular-nums text-ink-2">
               {offers(suggested.length, vaName)}
               {preview ? null : (
                 <Button
@@ -859,13 +859,13 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           ) : null}
           {data.watches?.length ? (
             <Card className="px-4 pb-1 pt-3">
-              <h2 className="text-[15px] font-semibold">Watching for</h2>
+              <h2 className="text-read-lg font-semibold">Watching for</h2>
               <ul className="mt-1 divide-y divide-line">
                 {data.watches.map((w) => (
-                  <li key={w.id} className="py-2.5 text-sm">
+                  <li key={w.id} className="py-2.5 text-read">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="tabular-nums">{w.condition}</span>
-                      {w.status === "met" ? <Badge tone="ok" className="pointer-coarse:text-[13px]">Happened {inSentence(dateOnly(w.met_at, tz))}</Badge> : null}
+                      {w.status === "met" ? <Badge tone="ok" className="!text-note-sm-up">Happened {inSentence(dateOnly(w.met_at, tz))}</Badge> : null}
                     </div>
                   </li>
                 ))}
@@ -897,12 +897,12 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
             <Card key={e.id} className="p-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 font-medium [overflow-wrap:anywhere]">{e.title}</div>
-                <Badge className="pointer-coarse:text-[13px]">Being read</Badge>
+                <Badge className="!text-note-sm-up">Being read</Badge>
               </div>
-              <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">
+              <div className="mt-0.5 text-note-sm-up2 tabular-nums text-ink-3">
                 {cameOn(e, tz)}
               </div>
-              {e.text ? <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-sm text-ink-2 [overflow-wrap:anywhere]">{e.text}</p> : null}
+              {e.text ? <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-read text-ink-2 [overflow-wrap:anywhere]">{e.text}</p> : null}
             </Card>
           ))}
           {data.events.length === 0 && !data.pendingList?.length && !data.failedUploads?.length ? (
@@ -918,15 +918,15 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
                 <Card className="p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 font-medium [overflow-wrap:anywhere]">{e.title}</div>
-                    {e.status === "submitted" ? <Badge tone="ok" className="pointer-coarse:text-[13px]">Verified</Badge> : e.status === "escalated" ? null : <Badge className="pointer-coarse:text-[13px]">Not checked yet</Badge>}
+                    {e.status === "submitted" ? <Badge tone="ok" className="!text-note-sm-up">Verified</Badge> : e.status === "escalated" ? null : <Badge className="!text-note-sm-up">Not checked yet</Badge>}
                   </div>
-                  <div className="mt-0.5 text-xs tabular-nums text-ink-3 pointer-coarse:text-sm">
+                  <div className="mt-0.5 text-note-sm-up2 tabular-nums text-ink-3">
                     {cameOn(e, tz)}
                     {e.duration_sec ? `, ${Math.max(1, Math.round(e.duration_sec / 60))} min` : ""}
                   </div>
                   {e.summary ? <Summary className="mt-2" text={e.summary} read={toLocalInput(e.occurred_at, tz).slice(0, 10)} notes={facts} /> : null}
                   {e.status === "escalated" ? (
-                    <p className="mt-2 text-sm text-ink-2">Notique is checking this conversation.</p>
+                    <p className="mt-2 text-read text-ink-2">Notique is checking this conversation.</p>
                   ) : (
                     <div className="mt-1 -mb-1.5 flex min-h-8 flex-wrap items-center justify-between gap-x-3 pointer-coarse:-mb-2 pointer-coarse:min-h-11">
                       {facts.length ? (
@@ -937,7 +937,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
                         // A question can still come once it is checked.
                         <span />
                       ) : (
-                        <p className="text-[13px] text-ink-3 pointer-coarse:text-sm">No new notes.</p>
+                        <p className="text-read-sm-up text-ink-3">No new notes.</p>
                       )}
                       {wrongClient(e, "-mr-3")}
                     </div>
@@ -984,13 +984,13 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
                 <div className="mb-2">
                   {group.upload && !preview ? <AddFile projectId={projectId} kind="project" allowLink onAdded={() => reload(true)} title={<SectionTitle>{group.title}</SectionTitle>} /> : <SectionTitle>{group.title}</SectionTitle>}
                 </div>
-                {group.rows.length === 0 ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-[13px] text-ink-3 pointer-coarse:text-sm">No files yet</p> : null}
+                {group.rows.length === 0 ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-read-sm-up text-ink-3">No files yet</p> : null}
                 {group.rows.length ? (
                   <Card className="overflow-hidden">
                     <ul className="divide-y divide-line">
                       {group.rows.map((f, i) => (
                         <li key={f.id}>
-                          {requestAbove(group.rows, i) ? <p className="px-4 pt-3 text-[13px] text-ink-2 pointer-coarse:text-sm">{requestAbove(group.rows, i)}</p> : null}
+                          {requestAbove(group.rows, i) ? <p className="px-4 pt-3 text-note-up text-ink-2">{requestAbove(group.rows, i)}</p> : null}
                           <FileItem file={f} tz={tz} listed unnamed={!group.upload} canDelete={!preview && f.kind !== "deliverable" && f.uploaded_role === "agent"} onDeleted={() => reload(true)} onUsed={preview || f.kind !== "deliverable" ? undefined : () => void opened(f)} />
                         </li>
                       ))}
@@ -1000,7 +1000,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
               </section>
             ),
           )}
-          {own && !data.files.some((f) => f.kind === "deliverable" || (f.kind === "attachment" && f.uploaded_role === "agent")) ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-[13px] text-ink-3 pointer-coarse:text-sm">No files yet</p> : null}
+          {own && !data.files.some((f) => f.kind === "deliverable" || (f.kind === "attachment" && f.uploaded_role === "agent")) ? <p className="rounded-xl border border-dashed border-line-strong bg-white px-4 py-5 text-center text-read-sm-up text-ink-3">No files yet</p> : null}
         </div>
       ) : null}
 

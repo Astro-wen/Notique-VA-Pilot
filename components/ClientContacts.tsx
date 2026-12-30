@@ -86,7 +86,7 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user, flow }: 
     </>
   );
   return (
-    <div className={cx("mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3 pointer-coarse:mt-0 pointer-coarse:text-sm pointer-coarse:gap-y-0", flow && "lg:contents")}>
+    <div className={cx("mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-note-up text-ink-3 pointer-coarse:mt-0 pointer-coarse:gap-y-0", flow && "lg:contents")}>
       {contacts.slice(0, -1).map((c) => (
         <span key={c.id} className={item}>
           {content(c)}
@@ -388,7 +388,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
           </Field>
         ) : null}
         <div>
-          <span id={`${labelId}whose`} className="mb-1 block text-[13px] font-medium text-ink-2">
+          <span id={`${labelId}whose`} className="mb-1 block text-note font-medium text-ink-2">
             Whose is the new contact?
           </span>
           <div role="radiogroup" aria-labelledby={`${labelId}whose`} className="grid grid-cols-2 rounded-md border border-line-strong bg-white p-0.5">
@@ -398,7 +398,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                 type="button"
                 role="radio"
                 aria-checked={other === someone}
-                className={cx("btn min-h-8 min-w-0 rounded px-2 py-1 text-sm leading-tight [overflow-wrap:anywhere] pointer-coarse:min-h-10", other === someone ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}
+                className={cx("btn min-h-8 min-w-0 rounded px-2 py-1 text-read leading-tight [overflow-wrap:anywhere] pointer-coarse:min-h-10", other === someone ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}
                 onClick={() => {
                   setOther(someone);
                   setLacks(null);
@@ -452,7 +452,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
           return (
             <div key={k.kind} role="group" aria-labelledby={`${labelId}${k.kind}`}>
               {/* Not a Field: that is a label element, and a click on it would press the first button inside. */}
-              <span id={`${labelId}${k.kind}`} className="mb-1 block text-[13px] font-medium text-ink-2">
+              <span id={`${labelId}${k.kind}`} className="mb-1 block text-note font-medium text-ink-2">
                 {k.label}
               </span>
               {rows.length ? (
@@ -460,7 +460,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                   {rows.map((c) => (
                     <AnswerRow key={c.id} as="li" answered={answered} row={c} receiptClassName="!py-1.5">
                       {() => (
-                        <div className="flex items-start gap-2 text-sm">
+                        <div className="flex items-start gap-2 text-read">
                           <span className="flex h-8 shrink-0 items-center text-ink-3">
                             <KindIcon kind={c.kind} />
                           </span>
@@ -501,7 +501,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                 ) : null}
               </div>
               {wrong ? (
-                <p role="alert" className="mt-1.5 text-[13px] text-bad">
+                <p role="alert" className="mt-1.5 text-read-sm text-bad">
                   {wrong}
                 </p>
               ) : null}

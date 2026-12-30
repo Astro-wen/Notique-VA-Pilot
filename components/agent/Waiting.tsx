@@ -37,20 +37,20 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
     const due = r.request && expectedOpen(r.request, tz);
     return due ? { ...due, text: expectedWork(r.request!.title, due.text) } : undefined;
   };
-  const lines: { key: string; words: [React.ReactNode, string?]; when?: { text: string; late: boolean }; go: () => void }[] = [
+  const lines: { key: string; words: [React.ReactNode, string?]; when?: { text: string; late: boolean; /** Read like a sentence, not like a date beside one. */ read?: boolean }; go: () => void }[] = [
     ...rows.filter((r) => r.kind !== "ready").map((r) => ({ key: r.id, words: say(r), when: when(r), go: () => (r.kind === "note" || r.kind === "unread" ? onNotes(r.id) : onRequest(r.id)) })),
     ...(project.to_confirm ? [{ key: "confirm", words: [`${project.to_confirm} ${project.to_confirm === 1 ? "note" : "notes"} to confirm`] as [string], go: () => onNotes() }] : []),
-    ...shown.map((r) => ({ key: r.id, words: say(r), when: r.changed ? { text: CHANGED_AFTER, late: true } : undefined, go: () => onRequest(r.id) })),
+    ...shown.map((r) => ({ key: r.id, words: say(r), when: r.changed ? { text: CHANGED_AFTER, late: true, read: true } : undefined, go: () => onRequest(r.id) })),
   ];
   return (
     <li>
       {lines.map(({ key, words: [what, text], when, go }, i) => (
         <button key={key} className={cx("btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page", i > 0 && "min-h-11 !pt-1.5", i < lines.length - 1 && "!pb-1.5")} onClick={go}>
           <span className="min-w-0 flex-1">
-            {i === 0 && !project.is_own ? <span className="mb-0.5 block [overflow-wrap:anywhere] text-[15px] font-semibold">{project.client_name}</span> : null}
-            <span className="block text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{what}</span>
-            {text ? <span className="mt-0.5 block text-sm text-ink-2 [overflow-wrap:anywhere]">{text}</span> : null}
-            {when ? <span className={cx("mt-0.5 block text-[13px] tabular-nums pointer-coarse:text-sm", when.late ? "text-warn" : "text-ink-2")}>{when.text}</span> : null}
+            {i === 0 && !project.is_own ? <span className="mb-0.5 block [overflow-wrap:anywhere] text-read-lg font-semibold">{project.client_name}</span> : null}
+            <span className="block text-read font-medium tabular-nums [overflow-wrap:anywhere]">{what}</span>
+            {text ? <span className="mt-0.5 block text-read text-ink-2 [overflow-wrap:anywhere]">{text}</span> : null}
+            {when ? <span className={cx("mt-0.5 block tabular-nums", when.read ? "text-read-sm-up" : "text-note-up", when.late ? "text-warn" : "text-ink-2")}>{when.text}</span> : null}
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
         </button>

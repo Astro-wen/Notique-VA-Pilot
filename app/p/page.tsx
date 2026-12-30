@@ -22,9 +22,9 @@ function Statement({ fact, tz }: { fact: Fact; tz: string }) {
   const changed = fact.change_type === "changed" && fact.changed_from && !namesOldAmount(fact) ? changedFrom(fact.changed_from) : "";
   return (
     <li className="py-3">
-      <p className="text-[15px] leading-relaxed [overflow-wrap:anywhere]">{fact.statement}</p>
+      <p className="text-read-lg leading-relaxed [overflow-wrap:anywhere]">{fact.statement}</p>
       {firm || due || changed ? (
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] tabular-nums text-ink-2">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-note tabular-nums text-ink-2">
           {firm ? <span>{firm}</span> : null}
           {due ? <span>{due}</span> : null}
           {changed ? <span className="[overflow-wrap:anywhere]">{changed}</span> : null}
@@ -79,8 +79,8 @@ function Shared() {
           <>
             <article className="bg-white px-5 py-6 sm:rounded-xl sm:border sm:border-line sm:px-8 sm:py-8">
               <h1 className="text-2xl font-semibold leading-tight [overflow-wrap:anywhere]">{view.project.client_name}</h1>
-              <p className="mt-1 text-sm text-ink-2">{projectLine(view.project)}</p>
-              <div className="mt-4 space-y-1 text-[13px] tabular-nums">
+              <p className="mt-1 text-read text-ink-2">{projectLine(view.project)}</p>
+              <div className="mt-4 space-y-1 text-note tabular-nums">
                 {view.lastVerified ? (
                   <p className="flex items-center gap-1.5 text-ok">
                     <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
@@ -90,7 +90,7 @@ function Shared() {
                 <p className="text-ink-3">Prepared for {view.agentName}</p>
               </div>
 
-              {view.facts.length === 0 && !view.lastVerified ? <p className="mt-6 border-t border-line pt-5 text-sm text-ink-2">Nothing has been verified yet.</p> : null}
+              {view.facts.length === 0 && !view.lastVerified ? <p className="mt-6 border-t border-line pt-5 text-read text-ink-2">Nothing has been verified yet.</p> : null}
               {PROFILE_GROUPS.map((g) => {
                 const rows = ordered(
                   view.facts.filter((f) => g.sections.includes(f.section)),
@@ -102,10 +102,10 @@ function Shared() {
                 const blocks = g.key === "properties" && rows.some(by) ? underTitles(rows, by) : [{ title: null, rows }];
                 return (
                   <section key={g.key} className="mt-6 border-t border-line pt-5">
-                    <h2 className="text-[15px] font-semibold">{g.label}</h2>
+                    <h2 className="text-read-lg font-semibold">{g.label}</h2>
                     {blocks.map((b, i) => (
                       <div key={b.title ?? i} className={b.title ? "pt-3" : undefined}>
-                        {b.title ? <h3 className="text-[13px] font-semibold text-ink-2">{b.title}</h3> : null}
+                        {b.title ? <h3 className="text-note font-semibold text-ink-2">{b.title}</h3> : null}
                         <ul className="divide-y divide-line">
                           {b.rows.map((f) => (
                             <Statement tz={tz} key={f.id} fact={f} />
@@ -119,19 +119,19 @@ function Shared() {
 
               {view.events.length ? (
                 <section className="mt-6 border-t border-line pt-5">
-                  <h2 className="text-[15px] font-semibold">Conversations</h2>
+                  <h2 className="text-read-lg font-semibold">Conversations</h2>
                   <ul className="divide-y divide-line">
                     {view.events.map((e) => (
                       <li key={e.id} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2.5">
-                        <span className="text-sm [overflow-wrap:anywhere]">{e.title}</span>
-                        <span className="text-[13px] tabular-nums text-ink-3">{longDate(e.occurred_at, tz)}</span>
+                        <span className="text-read [overflow-wrap:anywhere]">{e.title}</span>
+                        <span className="text-note tabular-nums text-ink-3">{longDate(e.occurred_at, tz)}</span>
                       </li>
                     ))}
                   </ul>
                 </section>
               ) : null}
             </article>
-            <p className="px-5 py-6 text-center text-xs tabular-nums text-ink-3">This page is available until {longDate(view.expires_at, tz)}.</p>
+            <p className="px-5 py-6 text-center text-note-sm tabular-nums text-ink-3">This page is available until {longDate(view.expires_at, tz)}.</p>
           </>
         ) : null}
       </main>

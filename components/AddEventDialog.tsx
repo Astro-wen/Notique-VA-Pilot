@@ -640,7 +640,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const failedRead = outcome?.event?.status === "failed";
   const note = (where: Problem["where"]) =>
     problem?.where === where ? (
-      <p role="alert" className="mt-1.5 text-[13px] text-bad">
+      <p role="alert" className="mt-1.5 text-read-sm text-bad">
         {problem.message}
       </p>
     ) : null;
@@ -716,8 +716,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             {files.map((f) => (
               <li key={`${f.name}:${f.size}:${f.lastModified}`} className="flex items-center gap-3 rounded-lg border border-line bg-white py-2 pl-3 pr-2">
                 <div className="min-w-0 flex-1">
-                  <div className="line-clamp-2 text-sm font-medium text-ink [overflow-wrap:anywhere]">{f.name}</div>
-                  <div className="text-xs tabular-nums text-ink-3">{fileSize(f.size)}</div>
+                  <div className="line-clamp-2 text-read font-medium text-ink [overflow-wrap:anywhere]">{f.name}</div>
+                  <div className="text-note-sm tabular-nums text-ink-3">{fileSize(f.size)}</div>
                 </div>
                 {many ? (
                   <IconButton label={`Remove ${f.name}`} onClick={() => setFiles((list) => list.filter((x) => x !== f))}>
@@ -734,13 +734,13 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         ) : null}
         {user ? (
           files.length && (!many || files.length >= MOST[kind]) ? null : (
-            <button type="button" onClick={browse} {...drop} className={cx("btn btn-press flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong px-4 text-sm font-medium text-ink hover:bg-[#eceef1]", files.length ? "mt-2 h-11" : "h-20 bg-page")}>
+            <button type="button" onClick={browse} {...drop} className={cx("btn btn-press flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong px-4 text-read font-medium text-ink hover:bg-[#eceef1]", files.length ? "mt-2 h-11" : "h-20 bg-page")}>
               <Upload className="h-4 w-4 text-ink-3" />
               {files.length ? "Add more" : kind === "audio" ? "Choose the recording" : kind === "texts" ? "Choose screenshots" : kind === "files" ? "Choose photos or files" : "Choose the file"}
             </button>
           )
         ) : (
-          <button type="button" onClick={browse} {...drop} className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-line-strong bg-page px-4 py-6 text-[13px] text-ink-2 hover:bg-[#eceef1]">
+          <button type="button" onClick={browse} {...drop} className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-line-strong bg-page px-4 py-6 text-read-sm text-ink-2 hover:bg-[#eceef1]">
             <Upload className="h-5 w-5 text-ink-3" />
             {files.length ? (
               <span className="font-medium text-ink [overflow-wrap:anywhere]">{files.map((f) => f.name).join(", ")}</span>
@@ -749,7 +749,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
                 <span className="font-medium text-ink">Choose {kind === "texts" ? "screenshots" : kind === "files" ? "photos or files" : "a file"}</span> or drop here
               </span>
             )}
-            <span className="text-xs tabular-nums text-ink-3">{kind === "audio" ? `M4A, MP3, WAV or MP4, up to ${MAX_UPLOAD_MB} MB` : kind === "transcript" ? "VTT, TXT or DOCX" : `Up to ${MOST[kind]} at a time`}</span>
+            <span className="text-note-sm tabular-nums text-ink-3">{kind === "audio" ? `M4A, MP3, WAV or MP4, up to ${MAX_UPLOAD_MB} MB` : kind === "transcript" ? "VTT, TXT or DOCX" : `Up to ${MOST[kind]} at a time`}</span>
           </button>
         )}
         {note("file")}
@@ -758,7 +758,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             <Button size="sm" variant="link" className="!h-auto min-h-8 !justify-start !whitespace-normal text-left pointer-coarse:min-h-11" aria-expanded={help} onClick={() => setHelp((v) => !v)}>
               Recorded with Voice Memos on your iPhone?
             </Button>
-            {help ? <p className="mt-1 text-[13px] text-ink-2">Open the recording in Voice Memos, tap Share, then Save to Files. Come back here and choose it.</p> : null}
+            {help ? <p className="mt-1 text-read-sm text-ink-2">Open the recording in Voice Memos, tap Share, then Save to Files. Come back here and choose it.</p> : null}
           </div>
         ) : null}
       </div>
@@ -767,7 +767,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const memoBox =
     // The User is asked about a recording once there is one.
     kind === "audio" && !several && (!user || files.length) ? (
-      <label className="flex min-h-9 items-center gap-2.5 text-sm text-ink-2 pointer-coarse:min-h-11">
+      <label className="flex min-h-9 items-center gap-2.5 text-read text-ink-2 pointer-coarse:min-h-11">
         <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0d0d0d] pointer-coarse:h-5 pointer-coarse:w-5" checked={memo} onChange={(e) => setMemo(e.target.checked)} />
         {user ? "Just me talking after the meeting" : `${userName ?? "User"} talking alone after the meeting`}
       </label>
@@ -775,7 +775,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   // With somebody else in it. A recording for several clients is the User talking alone.
   const consent =
-    kind === "audio" && !several && !(memo && memoBox) ? <p className="text-[13px] text-ink-2">Everyone in the conversation must agree to be recorded.</p> : null;
+    kind === "audio" && !several && !(memo && memoBox) ? <p className="text-read-sm text-ink-2">Everyone in the conversation must agree to be recorded.</p> : null;
 
   const wordsBox = (label?: string) => (
     <Textarea
@@ -810,7 +810,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     ) : null;
 
   const kept = restored ? (
-    <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-ink-2">
+    <p className="flex flex-wrap items-baseline gap-x-3 text-read-sm text-ink-2">
       Restored from earlier.
       <Button
         size="sm"
@@ -836,7 +836,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       <div className="py-6 text-center" role="status">
         <div className={cx("mx-auto flex h-12 w-12 items-center justify-center rounded-full", failedRead ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok")}>{failedRead ? <AlertCircle className="h-6 w-6" aria-hidden /> : <Check className="h-6 w-6" aria-hidden />}</div>
         <h3 className="mt-4 text-[19px] font-semibold">{failedRead ? "We could not read it" : outcome.several ? `Sent to ${assistant}` : assistant ? `${assistant} has it` : "We have it"}</h3>
-        <p className="mx-auto mt-1.5 max-w-xs text-balance text-sm tabular-nums text-ink-2 [overflow-wrap:anywhere]">
+        <p className="mx-auto mt-1.5 max-w-xs text-balance text-read tabular-nums text-ink-2 [overflow-wrap:anywhere]">
           {failedRead
             ? `${assistant ?? "We"} will try again.`
             : outcome.several
@@ -854,8 +854,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
         <div className="mx-auto mt-5 h-1.5 max-w-xs overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
           <div className="h-full rounded-full bg-ink transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
         </div>
-        <p className="mt-3 text-sm tabular-nums text-ink-2">{progress.waiting ? "The connection dropped. Trying again." : progress.finishing ? "Almost done" : `${pct}%${progress.of > 1 ? `, ${progress.at} of ${progress.of}` : ""}`}</p>
-        {progress.finishing && !progress.waiting ? null : <p className="mt-1 text-[13px] text-ink-3">Keep this screen open until it finishes.</p>}
+        <p className="mt-3 text-read tabular-nums text-ink-2">{progress.waiting ? "The connection dropped. Trying again." : progress.finishing ? "Almost done" : `${pct}%${progress.of > 1 ? `, ${progress.at} of ${progress.of}` : ""}`}</p>
+        {progress.finishing && !progress.waiting ? null : <p className="mt-1 text-read-sm text-ink-3">Keep this screen open until it finishes.</p>}
       </div>
     ) : user && !kind ? (
       <ul className="-mx-2 -my-1">
@@ -863,7 +863,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           <li key={k.key}>
             <button type="button" onClick={() => choose(k.key)} className="btn flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-page active:bg-page">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-page text-ink-2">{k.icon}</span>
-              <span className="min-w-0 flex-1 text-[15px] font-medium text-ink">{k.name}</span>
+              <span className="min-w-0 flex-1 text-read-lg font-medium text-ink">{k.name}</span>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
             </button>
           </li>
@@ -883,12 +883,12 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
           </Field>
         ) : (
           <div data-where="when">
-            <div id={whenId} className="mb-1 text-[13px] font-medium text-ink-2">
+            <div id={whenId} className="mb-1 text-note font-medium text-ink-2">
               When was it?
             </div>
             <div role="radiogroup" aria-labelledby={whenId} className="inline-flex max-w-full flex-wrap rounded-md border border-line-strong p-0.5">
               {(["today", "yesterday", "other"] as const).map((d) => (
-                <button key={d} type="button" role="radio" aria-checked={day === d} onClick={() => setDay(d)} className={cx("btn h-8 rounded px-3.5 text-sm pointer-coarse:h-10", day === d ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}>
+                <button key={d} type="button" role="radio" aria-checked={day === d} onClick={() => setDay(d)} className={cx("btn h-8 rounded px-3.5 text-read pointer-coarse:h-10", day === d ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}>
                   {d === "today" ? "Today" : d === "yesterday" ? "Yesterday" : "Earlier"}
                 </button>
               ))}
@@ -903,7 +903,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       <div ref={formRef} className="space-y-4">
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Source type">
           {KINDS.map((k) => (
-            <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => choose(k.key)} className={cx("btn h-9 rounded-md border px-3 text-[13px] font-medium", kind === k.key ? "border-accent bg-accent-soft text-accent" : "border-line text-ink-2 hover:bg-page")}>
+            <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => choose(k.key)} className={cx("btn h-9 rounded-md border px-3 text-read-sm font-medium", kind === k.key ? "border-accent bg-accent-soft text-accent" : "border-line text-ink-2 hover:bg-page")}>
               {k.name}
             </button>
           ))}

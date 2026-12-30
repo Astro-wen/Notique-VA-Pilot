@@ -102,9 +102,9 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
   const working = !!busy || spin;
   const { pressed, keys } = useKeyPress(rest, !!disabled || working);
   const base = "btn inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium select-none";
-  // A finger gets 44px and 15px text at every size. The sizes differ in their padding only.
-  const touch = "pointer-coarse:h-11 pointer-coarse:text-[15px]";
-  const sizes = { sm: "h-8 px-3 text-[13px] rounded-md", md: "h-9 px-4 text-sm rounded-md", lg: "h-11 px-6 text-sm rounded-md" }[size];
+  // A finger gets 44px and the same text at every size. The sizes differ in their padding only.
+  const touch = "pointer-coarse:h-11";
+  const sizes = { sm: "h-8 px-3 text-read-sm-up2 rounded-md", md: "h-9 px-4 text-read-up rounded-md", lg: "h-11 px-6 text-read-up rounded-md" }[size];
   const variants = {
     // The border has the button's own colour. It is there so black and outlined buttons are the same width.
     primary: "bg-ink text-white border border-transparent hover:bg-[#2a2a2a]",
@@ -187,11 +187,11 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
     warn: "bg-warn-soft text-warn",
     bad: "bg-bad-soft text-bad",
   };
-  return <span className={cx("inline-flex min-h-[22px] max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap", tones[tone], className)}>{children}</span>;
+  return <span className={cx("inline-flex min-h-[22px] max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-note-sm font-medium tabular-nums whitespace-nowrap", tones[tone], className)}>{children}</span>;
 }
 
 export function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-line bg-white px-1 font-mono text-xs text-ink-3">{children}</kbd>;
+  return <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-line bg-white px-1 font-mono text-note-sm text-ink-3">{children}</kbd>;
 }
 
 /* ---------- Layout ---------- */
@@ -211,7 +211,7 @@ export function Card({ className, children, ...rest }: React.HTMLAttributes<HTML
 export function PageHeader({ title, find, right }: { title: React.ReactNode; find?: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className={cx("flex min-h-9 items-center justify-between gap-3 pointer-coarse:min-h-11", !!find && "max-sm:flex-wrap")}>
-      <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{title}</h1>
+      <h1 className="min-w-0 text-title font-semibold [overflow-wrap:anywhere]">{title}</h1>
       {/* The search of the list stands beside the button. On a phone there is no room, so it has its own line. */}
       {find ? <div className="max-sm:order-last max-sm:w-full sm:ml-auto sm:w-56 lg:w-64">{find}</div> : null}
       {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
@@ -223,7 +223,7 @@ export function PageHeader({ title, find, right }: { title: React.ReactNode; fin
 export function SectionTitle({ children, count, right, className }: { children: React.ReactNode; count?: number; right?: React.ReactNode; className?: string }) {
   return (
     <div className={cx("flex items-center justify-between gap-3", className)}>
-      <h2 className="text-[15px] font-semibold">
+      <h2 className="text-read-lg font-semibold">
         {children}
         {count ? <span className="ml-1.5 font-normal tabular-nums text-ink-3">{count}</span> : null}
       </h2>
@@ -247,7 +247,7 @@ export function Empty({ icon, title, body, action }: { icon?: React.ReactNode; t
     <div className="flex flex-col items-center px-6 py-10 text-center">
       {icon ? <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-page text-ink-3">{icon}</div> : null}
       <div className="font-semibold">{title}</div>
-      {body ? <div className="mt-1 max-w-sm text-[13px] text-ink-3">{body}</div> : null}
+      {body ? <div className="mt-1 max-w-sm text-read-sm text-ink-3">{body}</div> : null}
       {action ? <div className="mt-4">{action}</div> : null}
     </div>
   );
@@ -255,7 +255,7 @@ export function Empty({ icon, title, body, action }: { icon?: React.ReactNode; t
 
 export function ErrorNote({ message, onRetry, className }: { message: string; onRetry?: () => void; className?: string }) {
   return (
-    <div role="alert" className={cx("flex items-start gap-2 rounded-lg border border-[#f0c4bf] bg-bad-soft px-3 py-2.5 text-[13px] text-bad", className)}>
+    <div role="alert" className={cx("flex items-start gap-2 rounded-lg border border-[#f0c4bf] bg-bad-soft px-3 py-2.5 text-read-sm text-bad", className)}>
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <div className="flex-1">{onRetry ? message.replace(/ Try again( in a moment)?\.$/, "") : message}</div>
       {onRetry ? (
@@ -352,17 +352,17 @@ export function Fold({ open, onGone, enter, as = "div", className, children }: {
 
 /* ---------- Form ---------- */
 
-// On a touch screen the text is 16px, because a phone zooms the page when a smaller field takes the focus.
-const inputBase = "w-full rounded-md border border-[#cfd3d8] bg-white px-3 text-sm pointer-coarse:text-base placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-page";
+// On every touch screen the text is 16px, because a phone zooms the page when a smaller field takes the focus.
+const inputBase = "w-full rounded-md border border-[#cfd3d8] bg-white px-3 text-read-up2 placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-page";
 // One line fields are tall enough for a finger there.
 const inputLine = "h-9 pointer-coarse:h-11";
 
 export function Field({ label, hint, error, children, className }: { label: string; hint?: string; error?: string | null; children: React.ReactNode; className?: string }) {
   return (
     <label className={cx("block", className)}>
-      <span className="mb-1 block text-[13px] font-medium text-ink-2">{label}</span>
+      <span className="mb-1 block text-note font-medium text-ink-2">{label}</span>
       {children}
-      {error ? <span className="mt-1 block text-[13px] text-bad">{error}</span> : hint ? <span className="mt-1 block text-xs text-ink-3">{hint}</span> : null}
+      {error ? <span className="mt-1 block text-read-sm text-bad">{error}</span> : hint ? <span className="mt-1 block text-note-sm text-ink-3">{hint}</span> : null}
     </label>
   );
 }
@@ -417,10 +417,10 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
             role="tab"
             aria-selected={active}
             onClick={() => onChange(t.key)}
-            className={cx("-mb-px flex h-10 pointer-coarse:h-11 shrink-0 items-center gap-1.5 border-b-2 text-sm", active ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}
+            className={cx("-mb-px flex h-10 pointer-coarse:h-11 shrink-0 items-center gap-1.5 border-b-2 text-note-lg", active ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}
           >
             {t.label}
-            {typeof t.count === "number" && t.count > 0 ? <span className="rounded-full bg-[#e7e9ec] px-1.5 text-xs font-normal tabular-nums text-ink-2">{t.count}</span> : null}
+            {typeof t.count === "number" && t.count > 0 ? <span className="rounded-full bg-[#e7e9ec] px-1.5 text-note-sm font-normal tabular-nums text-ink-2">{t.count}</span> : null}
           </button>
         );
       })}
@@ -752,7 +752,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       {closing ? null : <span data-edge tabIndex={0} aria-hidden onFocus={() => goTo("last")} />}
       <div ref={ref} tabIndex={-1} onInput={markDirty} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-          <h2 id={titleId} className="text-base font-semibold">
+          <h2 id={titleId} className="text-title-xs font-semibold">
             {shown.title}
           </h2>
           <IconButton label="Close" onClick={onClose}>
@@ -760,7 +760,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
           </IconButton>
         </div>
         {askDiscard ? (
-          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-warn-soft px-5 py-2.5 text-[13px] text-warn">
+          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-warn-soft px-5 py-2.5 text-read-sm text-warn">
             <span className="flex-1">{losing ?? "Leave without saving? What you typed here will be lost."}</span>
             <button type="button" className="btn rounded-sm font-semibold underline underline-offset-2" onClick={() => setAskDiscard(false)}>
               Keep editing
@@ -840,7 +840,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div className="pointer-events-none fixed left-0 right-(--bar-room) top-3 z-[60] flex flex-col items-center gap-2 px-4 sm:top-auto sm:bottom-4" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-[13px] text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
+          <div key={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-read-sm text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
             <span>{t.message}</span>
             {[t.also, t.action].map((a) =>
               a ? (
@@ -953,7 +953,8 @@ export function useNow(active: boolean): number {
   return now;
 }
 
-export function Logo({ className }: { className?: string }) {
+/** The word is a mark, not a text to read, so it has the same size on every screen. */
+export function Logo({ className = "text-note-lg leading-normal" }: { className?: string }) {
   return (
     <span className={cx("inline-flex items-center gap-2 font-semibold tracking-tight", className)}>
       <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-ink text-[13px] font-bold text-white">N</span>

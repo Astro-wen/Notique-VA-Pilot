@@ -16,7 +16,7 @@ export function NameTaken({ taken, verb, onPick }: { taken: Taken | null; verb: 
   if (!taken) return null;
   return (
     <div className="mt-1.5 space-y-2" role="alert">
-      <p className="text-[13px] text-bad [overflow-wrap:anywhere] pointer-coarse:text-sm">{taken.message}</p>
+      <p className="text-read-sm-up text-bad [overflow-wrap:anywhere]">{taken.message}</p>
       {onPick ? (
         <Button size="sm" className="max-w-full" onClick={() => onPick(taken.client)}>
           <span className="truncate">

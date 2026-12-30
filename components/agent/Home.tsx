@@ -92,7 +92,7 @@ export function Home({
       {/* What a phone asks about itself is known on that phone alone. */}
       {preview ? null : <ZoneCard />}
       {/* The one thing the user comes to do is at the top. Below it the heading is followed by what waits. */}
-      {projects.length === 0 ? <h1 className="mb-3 text-balance text-xl font-semibold">{va ? `Tell your assistant ${va} about a client` : "Start with your first client"}</h1> : null}
+      {projects.length === 0 ? <h1 className="mb-3 text-balance text-title font-semibold">{va ? `Tell your assistant ${va} about a client` : "Start with your first client"}</h1> : null}
       {acts ? (
         <div className="flex flex-wrap gap-2">
           <Button data-tour="add-conversation" variant="primary" size="lg" className="grow sm:grow-0" icon={<Plus className="h-4 w-4" />} onClick={() => acts.addConversation()}>
@@ -107,7 +107,7 @@ export function Home({
       ) : null}
       {acts ? <NotSent className="mt-4" nameOf={(id) => projects.find((p) => p.id === id)?.client_name} onAgain={acts.addConversation} /> : null}
       {notRead.length ? <NotRead className={acts && "mt-4"} clients={notRead} shown={notReadTold} alone={clientsOnly(projects).length === 1} va={va} onAll={() => setAllNotRead(true)} onOpen={(id, conversation) => onOpen(id, { show: conversation })} /> : null}
-      {projects.length ? <h1 className={cx("text-xl font-semibold", (acts || notRead.length > 0) && "mt-5")}>{calm ? "Nothing is waiting on you" : "Waiting on you"}</h1> : null}
+      {projects.length ? <h1 className={cx("text-title font-semibold", (acts || notRead.length > 0) && "mt-5")}>{calm ? "Nothing is waiting on you" : "Waiting on you"}</h1> : null}
       {projects.length ? (
         <>
           <Fold as="div" open={!!waiting.length || doubts.live} onGone={doubts.sweep}>
@@ -134,7 +134,7 @@ export function Home({
                 {!va ? "Your requests" : withVa.length || projects.some((p) => p.finished?.length) ? `With ${va}` : "Requests"}
               </SectionTitle>
             )}
-            {!va ? <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">You do not have an assistant yet.</p> : null}
+            {!va ? <p className="mt-1 text-read-sm-up text-ink-2">You do not have an assistant yet.</p> : null}
             {withVa.length ? (
               <Card className="mt-2 overflow-hidden">
                 <ul className="divide-y divide-line">
@@ -144,9 +144,9 @@ export function Home({
                     <Fold as="li" key={t.id} open enter={sent.includes(t.id)}>
                       <button className={row} onClick={() => onOpen(t.project_id, { request: t.id })}>
                         <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-medium pointer-coarse:text-[15px]"><RowTitle title={t.title} parts={t.title_parts} /></span>
+                          <span className="block text-read-up font-medium"><RowTitle title={t.title} parts={t.title_parts} /></span>
                           {/* On the phone, and for who looks at it, the day has a line of its own. */}
-                          <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
+                          <span className="mt-0.5 block text-note-up tabular-nums text-ink-2">
                             {t.client ? (
                               <span className={cx("block", acts && "sm:inline")}>
                                 {t.client}

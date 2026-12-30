@@ -37,7 +37,7 @@ export function NotSent({ pid, nameOf, className, onAgain }: { pid?: string; nam
   if (!here.length) return null;
   return (
     <div className={className}>
-      <div className="space-y-2.5 text-[13px] text-ink-2 pointer-coarse:text-sm [overflow-wrap:anywhere]">
+      <div className="space-y-2.5 text-read-sm-up text-ink-2 [overflow-wrap:anywhere]">
         {here.map((l) => (
           <div key={l.id}>
             <p>{didNotGo(l.left.map((x) => x.name), pid ? undefined : (nameOf?.(l.pid) ?? l.client))}</p>

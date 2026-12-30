@@ -46,7 +46,7 @@ export function ZoneCard() {
     <Fold open={open && me?.profile.timezone === account}>
       <div className="pb-5">
         <Card className="p-4">
-          <h2 className="text-[15px] font-semibold">Your {window.matchMedia("(pointer: coarse)").matches ? "phone" : "computer"} is on {zoneName(here)}</h2>
+          <h2 className="text-read-lg font-semibold">Your {window.matchMedia("(pointer: coarse)").matches ? "phone" : "computer"} is on {zoneName(here)}</h2>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" className="pointer-coarse:!h-11" busy={busy === here} onClick={() => void answer(here)}>
               Use {zoneName(here)}
@@ -56,7 +56,7 @@ export function ZoneCard() {
             </Button>
           </div>
           {failed ? (
-            <p role="alert" className="mt-2 text-[13px] text-bad">
+            <p role="alert" className="mt-2 text-read-sm text-bad">
               {failed}
             </p>
           ) : null}

@@ -14,8 +14,8 @@ export function Finished({ projects, tz, onOpen }: { projects: ProjectListItem[]
   return (
     <Card className="mt-3 overflow-hidden">
       <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="min-w-0 flex-1 text-sm font-medium pointer-coarse:text-[15px]">
-          Finished in the last 14 days<span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{done.length}</span>
+        <span className="min-w-0 flex-1 text-read-up font-medium">
+          Finished in the last 14 days<span className="ml-2 text-note font-normal tabular-nums text-ink-3">{done.length}</span>
         </span>
         <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", open && "rotate-180")} aria-hidden />
       </button>
@@ -25,10 +25,10 @@ export function Finished({ projects, tz, onOpen }: { projects: ProjectListItem[]
             <li key={t.id}>
               <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={() => onOpen(t.project_id, t.id)}>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium [overflow-wrap:anywhere] pointer-coarse:text-[15px]">
+                  <span className="block text-read-up font-medium [overflow-wrap:anywhere]">
                     <RowTitle title={t.title} parts={t.title_parts} />
                   </span>
-                  <span className="mt-0.5 block text-[13px] tabular-nums text-ink-2 [overflow-wrap:anywhere] pointer-coarse:text-sm">
+                  <span className="mt-0.5 block text-note-up tabular-nums text-ink-2 [overflow-wrap:anywhere]">
                     {t.client ? <span className="block">{t.client}</span> : null}
                     <span className="block">{t.by ? `${t.by}, ${inSentence(dateOnly(t.delivered_at, tz))}` : dateOnly(t.delivered_at, tz)}</span>
                   </span>

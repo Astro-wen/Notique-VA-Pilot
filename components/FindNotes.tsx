@@ -22,12 +22,12 @@ export function FindNotes({ notes, earlier, tz, asUser, userName, children }: { 
   const now = new Set(notes.map((f) => f.id));
   // What stands now comes before what stood earlier.
   const found = words ? all.filter((f) => hasWords(`${said(f)} ${behind(f)}`, words)).sort((a, b) => Number(!now.has(a.id)) - Number(!now.has(b.id))) : [];
-  const small = "text-[13px] text-ink-3 pointer-coarse:text-sm [overflow-wrap:anywhere]";
+  const small = "text-note-up text-ink-3 [overflow-wrap:anywhere]";
   return (
     <div className="space-y-4">
       {many ? <Input type="search" aria-label="Find in the notes" placeholder="Find in the notes" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => setFind(e.target.value)} /> : null}
       {words && found.length === 0 ? (
-        <p className="px-1 text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">
+        <p className="px-1 text-read text-ink-2 [overflow-wrap:anywhere]" role="status">
           Nothing in the notes about &quot;{words}&quot;.
         </p>
       ) : null}
@@ -36,7 +36,7 @@ export function FindNotes({ notes, earlier, tz, asUser, userName, children }: { 
         if (rows.length === 0) return null;
         return (
           <Card key={g.key} className="px-4 pt-3">
-            <h3 className="text-sm font-semibold">{g.label}</h3>
+            <h3 className="text-read font-semibold">{g.label}</h3>
             <div className="divide-y divide-line">
               {rows.map((f) => {
                 const about = [g.key === "properties" ? f.subject : null, old.has(f.id) && !now.has(f.id) ? "Earlier note" : null].filter(Boolean).join(", ");

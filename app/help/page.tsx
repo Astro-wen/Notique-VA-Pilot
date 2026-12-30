@@ -124,7 +124,7 @@ function Question({ q, a }: { q: string; a: string }) {
         <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3", open && "rotate-180")} />
       </button>
       <Fold open={open} enter>
-        <p id={id} className="px-4 pb-3.5 text-sm text-ink-2 [overflow-wrap:anywhere]">
+        <p id={id} className="px-4 pb-3.5 text-read text-ink-2 [overflow-wrap:anywhere]">
           {a}
         </p>
       </Fold>
@@ -141,10 +141,10 @@ function Section({ topic }: { topic: Topic }) {
           <ol className="divide-y divide-line">
             {topic.steps.map(([title, body], k) => (
               <li key={title} className="flex items-start gap-3 px-4 py-3">
-                <span className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-semibold tabular-nums text-white">{k + 1}</span>
+                <span className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-note-sm font-semibold tabular-nums text-white">{k + 1}</span>
                 <div className="min-w-0">
                   <div className="font-medium">{title}</div>
-                  <p className="mt-0.5 text-sm text-ink-2">{body}</p>
+                  <p className="mt-0.5 text-read text-ink-2">{body}</p>
                 </div>
               </li>
             ))}
@@ -195,7 +195,7 @@ function Ask({ assistant }: { assistant: string }) {
   if (!projects) return null;
   return (
     <>
-      <p className="mt-2 flex flex-wrap items-center gap-x-1 px-1 text-sm text-ink-2">
+      <p className="mt-2 flex flex-wrap items-center gap-x-1 px-1 text-read text-ink-2">
         Need something done?
         <Button variant="link" className="pointer-coarse:!h-11" onClick={() => setOpen(true)}>
           Send {assistant} a request
@@ -210,7 +210,7 @@ function Ask({ assistant }: { assistant: string }) {
 function Unhappy({ contact }: { contact: NotiqueContact | null | undefined }) {
   return contact ? (
     // On a phone the row above ends 24 px higher, so its tap area and the one of "Text" do not meet.
-    <p className="mt-2 px-1 text-sm text-ink-2 pointer-coarse:mt-6">
+    <p className="mt-2 px-1 text-read text-ink-2 pointer-coarse:mt-6">
       Not happy with something? <AskContact contact={contact} />
     </p>
   ) : null;

@@ -52,9 +52,9 @@ export function Unsaved({ list, vaName, onAsk, onDrop }: { list: UnsavedWords[];
   return list.map((x) => (
     <Fold key={`${x.id} ${x.words}`} open={leaving !== x} onGone={() => onDrop(x)}>
       <Card className="px-4 py-3">
-        <h2 className="text-[15px] font-semibold">Not saved</h2>
-        <p className="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{x.words}</p>
-        <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">{x.gone ? "This note no longer exists." : "This note was checked before you saved."}</p>
+        <h2 className="text-read-lg font-semibold">Not saved</h2>
+        <p className="mt-1 whitespace-pre-wrap text-read [overflow-wrap:anywhere]">{x.words}</p>
+        <p className="mt-1 text-read-sm-up text-ink-2">{x.gone ? "This note no longer exists." : "This note was checked before you saved."}</p>
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" onClick={() => onAsk(x)}>
             {x.gone || !vaName ? "New request" : `Ask ${vaName} to change it`}

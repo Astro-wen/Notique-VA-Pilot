@@ -260,8 +260,8 @@ export function SessionProblem() {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-sm flex-col px-6 pt-[16vh]" role="alert">
       <Logo className="text-lg" />
-      <h1 className="mt-8 text-lg font-semibold">{title}</h1>
-      {body ? <p className="mt-1 text-[15px] text-ink-2">{body}</p> : null}
+      <h1 className="mt-8 text-title-sm font-semibold">{title}</h1>
+      {body ? <p className="mt-1 text-read-lg text-ink-2">{body}</p> : null}
       <div className="mt-6">
         {noWay ? (
           <Button variant="primary" size="lg" className="w-full" onClick={() => signOut()}>

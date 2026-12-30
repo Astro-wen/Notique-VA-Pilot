@@ -9,7 +9,7 @@ import { Button } from "../ui";
 export function FilesNotThrough({ taskId }: { taskId: string }) {
   const { me } = useSession();
   const names = untold(me?.profile.id ?? "", taskId);
-  return names.length ? <span className="mt-0.5 block text-[13px] text-warn pointer-coarse:text-sm [overflow-wrap:anywhere]">{didNotGo(names)}</span> : null;
+  return names.length ? <span className="mt-0.5 block text-read-sm-up text-warn [overflow-wrap:anywhere]">{didNotGo(names)}</span> : null;
 }
 
 /** The photos and files that go with a new request: a quiet button, and what was chosen by name. Without `onProblem` nothing more can be chosen. */
@@ -20,7 +20,7 @@ export function RequestFiles({ files, assistant, busy, problem, onChange, onProb
       {files.length ? (
         <ul className="divide-y divide-line rounded-md border border-line">
           {files.map((f, i) => (
-            <li key={`${f.name}-${i}`} className="flex items-center gap-3 pl-3 text-sm">
+            <li key={`${f.name}-${i}`} className="flex items-center gap-3 pl-3 text-read">
               <span className="min-w-0 flex-1 truncate py-2">{f.name}</span>
               <Button
                 variant="ghost"
@@ -58,7 +58,7 @@ export function RequestFiles({ files, assistant, busy, problem, onChange, onProb
         </>
       ) : null}
       {problem ? (
-        <p role="alert" className="text-[13px] text-bad [overflow-wrap:anywhere]">
+        <p role="alert" className="text-read-sm text-bad [overflow-wrap:anywhere]">
           {problem}
         </p>
       ) : null}

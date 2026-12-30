@@ -22,9 +22,9 @@ export function Summary({ text, notes, read, className }: { text: string; notes:
   const { parts, older } = summaryNow(text, notes, read);
   return (
     <div className={className}>
-      <p className="text-sm text-ink-2">{parts.map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : part.text))}</p>
+      <p className="text-read text-ink-2">{parts.map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : part.text))}</p>
       <Fold open={older}>
-        <p className="pt-1 text-[13px] text-ink-3 pointer-coarse:text-sm">Written before your correction.</p>
+        <p className="pt-1 text-read-sm-up text-ink-3">Written before your correction.</p>
       </Fold>
     </div>
   );
@@ -150,11 +150,11 @@ export function Latest({
   const day = dateOnly(event.occurred_at, tz);
   return (
     <Card className="p-4">
-      <p className="text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm">{earlier || older ? day : `Latest conversation, ${inSentence(day)}`}</p>
-      <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{event.title}</h2>
+      <p className="text-note-up tabular-nums text-ink-3">{earlier || older ? day : `Latest conversation, ${inSentence(day)}`}</p>
+      <h2 className="mt-0.5 text-read-lg font-semibold leading-snug">{event.title}</h2>
       {/* Above the numbers, so that nobody takes them for checked, and also where no note came out: its summary is not checked either. One that is with the lead waits for nobody here. */}
       {fresh && event.status !== "escalated" ? (
-        <p className={cx("mt-1 text-[13px] tabular-nums pointer-coarse:text-sm", !earlier && vaName && isPast(due) ? "text-warn" : "text-ink-2")}>
+        <p className={cx("mt-1 text-read-sm-up tabular-nums", !earlier && vaName && isPast(due) ? "text-warn" : "text-ink-2")}>
           Not checked yet.{earlier || !vaName ? null : isPast(due) ? ` ${vaName} is late checking the notes.` : ` ${vaName} checks the notes by ${byWhen(due, tz)}.`}
         </p>
       ) : null}
@@ -162,9 +162,9 @@ export function Latest({
       {rows.length ? (
         <div>
           <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="text-[13px] font-semibold pointer-coarse:text-sm">Numbers and dates</h3>
+            <h3 className="text-note-up font-semibold">Numbers and dates</h3>
             {/* Once more here: the line above stands before the summary, and these are what somebody acts on. */}
-            {fresh ? <Badge className="pointer-coarse:text-[13px]">Not checked yet</Badge> : null}
+            {fresh ? <Badge className="!text-note-sm-up">Not checked yet</Badge> : null}
           </div>
           <ul className="mt-0.5 divide-y divide-line">
             {shown.map((f) => {
@@ -192,7 +192,7 @@ export function Latest({
                 ) : (
                   <>
                     <div className="flex items-start gap-3">
-                      <p className="min-w-0 flex-1 text-sm text-ink-2">
+                      <p className="min-w-0 flex-1 text-read text-ink-2">
                         {parts.flatMap((part, i) =>
                           part.now !== undefined ? (
                             <Struck key={i} part={part} />
@@ -228,14 +228,14 @@ export function Latest({
                         </Button>
                       ) : null}
                     </div>
-                    {still ? <p className="mt-0.5 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">Still says {still}.</p> : null}
-                    {f.change_type === "changed" && f.changed_from && !saysAgain(f) && !namesOldAmount(f) ? <p className="mt-0.5 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">{changedFrom(f.changed_from)}</p> : null}
+                    {still ? <p className="mt-0.5 text-read-sm-up tabular-nums text-warn">Still says {still}.</p> : null}
+                    {f.change_type === "changed" && f.changed_from && !saysAgain(f) && !namesOldAmount(f) ? <p className="mt-0.5 text-read-sm-up tabular-nums text-warn">{changedFrom(f.changed_from)}</p> : null}
                     {old ? (
-                      <p className="mt-0.5 text-[13px] tabular-nums text-ink pointer-coarse:text-sm">{noteDay(f, true)}</p>
-                    ) : f.follow_up_date && !namesDay(f.statement, f.follow_up_date, said) ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">{noteDay(f)}</p> : null}
+                      <p className="mt-0.5 text-note-up tabular-nums text-ink">{noteDay(f, true)}</p>
+                    ) : f.follow_up_date && !namesDay(f.statement, f.follow_up_date, said) ? <p className="mt-0.5 text-note-up tabular-nums text-ink-2">{noteDay(f)}</p> : null}
                     {/* Arrives softly when the correction was made just now. One that was already there is simply there. */}
                     <Fold open={fresh && correctedByUser(f)} enter={recent.includes(f.id)}>
-                      <p className="flex items-center gap-1.5 pt-1 text-[13px] text-ok pointer-coarse:text-sm" role={recent.includes(f.id) ? "status" : undefined}>
+                      <p className="flex items-center gap-1.5 pt-1 text-read-sm-up text-ok" role={recent.includes(f.id) ? "status" : undefined}>
                         <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
                         <span>{vaName ? `Corrected by you. ${vaName} has the change.` : "Corrected by you"}</span>
                         {onCorrect && recent.includes(f.id) ? (
@@ -246,7 +246,7 @@ export function Latest({
                       </p>
                     </Fold>
                     {told ? (
-                      <p role="alert" className="mt-1 text-[13px] text-bad pointer-coarse:text-sm">
+                      <p role="alert" className="mt-1 text-read-sm-up text-bad">
                         {told}
                       </p>
                     ) : null}
@@ -264,7 +264,7 @@ export function Latest({
         </div>
       ) : null}
       {earlier || fresh ? null : verifiedBy ? (
-        <p className="mt-3 flex items-center gap-1.5 text-[13px] text-ok pointer-coarse:text-sm">
+        <p className="mt-3 flex items-center gap-1.5 text-read-sm-up text-ok">
           <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden />
           Verified by {verifiedBy}
         </p>

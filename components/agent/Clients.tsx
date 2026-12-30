@@ -34,8 +34,8 @@ export function Offers({ clients, va, onOpen }: { clients: ProjectListItem[]; /*
           <li key={p.id}>
             <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={() => onOpen(p.id)}>
               <span className="min-w-0 flex-1">
-                <span className="mb-0.5 block [overflow-wrap:anywhere] text-[15px] font-semibold">{p.client_name}</span>
-                <span className="block [overflow-wrap:anywhere] text-sm tabular-nums text-ink-2"><Offer client={p} va={va} /></span>
+                <span className="mb-0.5 block [overflow-wrap:anywhere] text-read-lg font-semibold">{p.client_name}</span>
+                <span className="block [overflow-wrap:anywhere] text-read tabular-nums text-ink-2"><Offer client={p} va={va} /></span>
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
             </button>
@@ -67,7 +67,7 @@ export function NotRead({ clients, shown, alone, va, className, onAll, onOpen }:
         const failed = p.not_read ?? [];
         const what = failed.length > 1 ? `${failed.length} conversations with ${p.client_name}` : alone ? `"${failed[0].title}"` : `a conversation with ${p.client_name}`;
         return (
-          <button key={p.id} className="btn flex w-full items-center gap-3 text-left text-[13px] text-ink-2 hover:text-ink pointer-coarse:text-sm" onClick={() => onOpen(p.id, failed[0].id)}>
+          <button key={p.id} className="btn flex w-full items-center gap-3 text-left text-read-sm-up text-ink-2 hover:text-ink" onClick={() => onOpen(p.id, failed[0].id)}>
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               {/* A second try is promised only where each of them gets one. */}
               We could not read {what}.{failed.some((f) => f.unreadable) ? null : ` ${va ?? "We"} will try again.`}
@@ -101,7 +101,7 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
   const many = clients.length >= MANY;
   const words = many ? find.trim() : "";
   const found = words ? [...current, ...past].filter((p) => hasWords(p.client_name, words)) : all ? current : current.slice(0, MANY);
-  if (clients.length === 0) return <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">No clients yet.</p>;
+  if (clients.length === 0) return <p className="mt-1 text-read-sm-up text-ink-2">No clients yet.</p>;
   // The row of a client with an offer opens the client there.
   const names = (p: ProjectListItem) => !!p.offer && !offered.includes(p);
   const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} offers={names(p)} failTold={notRead.includes(p)} va={va} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => (names(p) ? onOpen(p.id, { show: "offers" }) : onOpen(p.id))} />);
@@ -126,7 +126,7 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
       {/* It stays up there when one client is left: the header and its gap, the field and the foot of the page take 172px. */}
       <div className={touched ? "min-h-[calc(100lvh-172px)]" : undefined}>
         {words && found.length === 0 ? (
-          <p className="mt-3 text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">
+          <p className="mt-3 text-read text-ink-2 [overflow-wrap:anywhere]" role="status">
             No client named &quot;{words}&quot;.
           </p>
         ) : (
@@ -142,8 +142,8 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
             {!words && past.length ? (
               <div className={cx(current.length > 0 && "border-t border-line")}>
                 <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
-                  <span className="min-w-0 flex-1 text-sm font-medium pointer-coarse:text-[15px]">
-                    Past clients<span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{past.length}</span>
+                  <span className="min-w-0 flex-1 text-read-up font-medium">
+                    Past clients<span className="ml-2 text-note font-normal tabular-nums text-ink-3">{past.length}</span>
                   </span>
                   <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showPast && "rotate-180")} aria-hidden />
                 </button>
@@ -160,18 +160,18 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
 }
 
 function Row({ client: p, offers, failTold, va, tz, marked, onOpen }: { client: ProjectListItem; /** It says what the assistant offers. */ offers: boolean; failTold: boolean; va: string | null; tz?: string; marked: boolean; onOpen: () => void }) {
-  const small = "mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm";
+  const small = "mt-0.5 block text-note-up tabular-nums text-ink-3";
   // What waits on her is said above.
   const failed = (p.failed_events ?? 0) - (p.waiting ?? []).filter((r) => r.kind === "unread").length;
   return (
     <li>
       <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
         <span className="min-w-0 flex-1">
-          <span className="block [overflow-wrap:anywhere] text-sm font-medium pointer-coarse:text-[15px]">{p.client_name}</span>
+          <span className="block [overflow-wrap:anywhere] text-read-up font-medium">{p.client_name}</span>
           {marked ? <span className={small}>Past client</span> : null}
           <span className={small}>{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
           {failed > 0 && !failTold ? <span className={small}>Could not read {failed === 1 ? "a conversation" : `${failed} conversations`}</span> : null}
-          {offers ? <span className="mt-0.5 block [overflow-wrap:anywhere] text-[13px] tabular-nums text-accent pointer-coarse:text-sm"><Offer client={p} va={va} /></span> : null}
+          {offers ? <span className="mt-0.5 block [overflow-wrap:anywhere] text-read-sm-up tabular-nums text-accent"><Offer client={p} va={va} /></span> : null}
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
       </button>

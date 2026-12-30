@@ -23,10 +23,10 @@ const SEND_MS = 7000;
 function Question({ doubt }: { doubt: Doubt }) {
   return (
     <>
-      {doubt.client ? <span className="block [overflow-wrap:anywhere] text-[15px] font-semibold">{doubt.client}</span> : null}
-      <span className="mt-0.5 block text-sm [overflow-wrap:anywhere]">Still need this?</span>
-      <span className="mt-0.5 block text-sm font-medium [overflow-wrap:anywhere]">{doubt.title}</span>
-      {doubt.after ? <span className="mt-0.5 block text-[13px] text-ink-3 pointer-coarse:text-sm">After &quot;{doubt.after}&quot;</span> : null}
+      {doubt.client ? <span className="block [overflow-wrap:anywhere] text-read-lg font-semibold">{doubt.client}</span> : null}
+      <span className="mt-0.5 block text-read [overflow-wrap:anywhere]">Still need this?</span>
+      <span className="mt-0.5 block text-read font-medium [overflow-wrap:anywhere]">{doubt.title}</span>
+      {doubt.after ? <span className="mt-0.5 block text-note-up text-ink-3">After &quot;{doubt.after}&quot;</span> : null}
     </>
   );
 }
@@ -139,7 +139,7 @@ export function StillNeeded({ answered, vaName, className, preview, onOpen, onCh
                   </Button>
                 </div>
                 {failed?.id === d.id && !cancelling ? (
-                  <p role="alert" className="mt-2 text-[13px] text-bad">
+                  <p role="alert" className="mt-2 text-read-sm text-bad">
                     {failed.message}
                   </p>
                 ) : null}

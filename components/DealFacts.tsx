@@ -75,19 +75,19 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
   const mark =
     fact.unverified && fact.confirmed_by_user ? (
       // The user put this one right, or confirmed it, and the assistant has not checked the conversation since.
-      <span className="inline-flex items-center gap-1 text-xs text-ok pointer-coarse:text-[13px]">
+      <span className="inline-flex items-center gap-1 text-note-sm-up text-ok">
         <BadgeCheck className="h-3.5 w-3.5" />
         {correctedByUser(fact) ? "Corrected" : "Confirmed"} by {asUser ? "you" : user}
       </span>
     ) : fact.unverified && asUser ? (
-      mixed ? <span className="text-xs text-ink-3 pointer-coarse:text-[13px]">Not checked yet</span> : null
+      mixed ? <span className="text-note-sm-up text-ink-3">Not checked yet</span> : null
     ) : fact.unverified ? (
-      <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
+      <span className="inline-flex items-center gap-1 text-note-sm font-medium text-warn">
         <CircleDashed className="h-3.5 w-3.5" />
         {fact.unsure ? "Unverified, less certain" : "Unverified"}
       </span>
     ) : ["approved", "edited"].includes(fact.verdict) && fact.confirmed_by_user ? (
-      <span className="inline-flex items-center gap-1 text-xs text-ok pointer-coarse:text-[13px]">
+      <span className="inline-flex items-center gap-1 text-note-sm-up text-ok">
         <BadgeCheck className="h-3.5 w-3.5" />
         {correctedByUser(fact) ? "Corrected" : "Confirmed"} by {asUser ? "you" : user}
       </span>
@@ -96,7 +96,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
   const beside = !asUser && !!(label || changed || day || delivered || mark);
   const quote =
     !asUser && opens ? (
-      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className={cx("btn rounded text-[13px] font-normal text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:px-1", !beside && "ml-1")}>
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className={cx("btn rounded text-read-sm font-normal text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:px-1", !beside && "ml-1")}>
         {fact.evidence.length ? "Quote" : "Source"}
       </button>
     ) : null;
@@ -105,17 +105,17 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
     // On a phone the action sits under the note, so the note keeps the full width.
     <div className="py-3 sm:flex sm:items-start sm:gap-3">
       <div className="min-w-0 flex-1">
-        {confirm?.question ? <p className="mb-1 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]">{confirm.question}</p> : null}
-        <p className={cx("text-[15px] leading-snug", confirm?.question ? "text-ink-2" : confirm && fact.section === "questions" ? "font-semibold" : "font-medium")}>
+        {confirm?.question ? <p className="mb-1 text-read-lg font-semibold leading-snug [overflow-wrap:anywhere]">{confirm.question}</p> : null}
+        <p className={cx("text-read-lg leading-snug", confirm?.question ? "text-ink-2" : confirm && fact.section === "questions" ? "font-semibold" : "font-medium")}>
           {withOldDay(fact.statement, fact.statement_parts, old).map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : asUser ? withPhones(part.text) : part.text))}
           {quote && !beside ? <> {quote}</> : null}
         </p>
         {/* What the User put in its place can be half a sentence. */}
-        {!asUser && fact.confirmed_by_user && fact.corrected_from && fact.corrected_from.trim() !== fact.statement.trim() ? <p className="mt-1 text-[13px] text-ink-3 [overflow-wrap:anywhere]">Before: {fact.corrected_from}</p> : null}
-        {still ? <p className="mt-1 text-[13px] tabular-nums text-warn pointer-coarse:text-sm">Still says {still}.</p> : null}
-        {fact.answer && asUser ? <p className="mt-1 text-[15px] leading-snug [overflow-wrap:anywhere]">You {fact.answer.not_right ? "said" : "answered"}: {fact.answer.text}</p> : null}
+        {!asUser && fact.confirmed_by_user && fact.corrected_from && fact.corrected_from.trim() !== fact.statement.trim() ? <p className="mt-1 text-note text-ink-3 [overflow-wrap:anywhere]">Before: {fact.corrected_from}</p> : null}
+        {still ? <p className="mt-1 text-read-sm-up tabular-nums text-warn">Still says {still}.</p> : null}
+        {fact.answer && asUser ? <p className="mt-1 text-read-lg leading-snug [overflow-wrap:anywhere]">You {fact.answer.not_right ? "said" : "answered"}: {fact.answer.text}</p> : null}
         {fact.answer && !asUser ? (
-          <div className="mt-1.5 text-sm [overflow-wrap:anywhere]">
+          <div className="mt-1.5 text-read [overflow-wrap:anywhere]">
             {fact.answer.question ? <p className="text-ink-2">{fact.answer.question}</p> : null}
             <p className="font-medium">
               {userName ?? "User"} {fact.answer.not_right ? "said" : "answered"}: {fact.answer.text}
@@ -126,14 +126,14 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             {label ? <Badge tone={TAG_TONE[fact.tag ?? ""] ?? (fact.section === "next_steps" && (fact.tag === "User" || fact.tag === "Request") ? "accent" : "neutral")}>{label}</Badge> : null}
             {changed ? (
-              <Badge tone="warn" className="!whitespace-normal pointer-coarse:text-[13px]">
+              <Badge tone="warn" className="!whitespace-normal !text-note-sm-up">
                 {fact.changed_from ? changedFrom(fact.changed_from) : "Updated"}
               </Badge>
             ) : null}
             {beside ? (
               <>
-                {day ? <span className="text-[13px] tabular-nums text-ink-2">{day}</span> : null}
-                {delivered ? <span className="text-[13px] tabular-nums text-ink-2">{delivered}</span> : null}
+                {day ? <span className="text-note tabular-nums text-ink-2">{day}</span> : null}
+                {delivered ? <span className="text-note tabular-nums text-ink-2">{delivered}</span> : null}
                 {mark}
                 {quote}
               </>
@@ -141,7 +141,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           </div>
         ) : null}
         {asUser && (day || delivered) ? (
-          <p className="mt-1.5 flex items-center gap-1.5 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
+          <p className="mt-1.5 flex items-center gap-1.5 text-note-up tabular-nums text-ink-2">
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-ink-3" />
             <span className="flex flex-wrap gap-x-3">
               {day ? <span>{day}</span> : null}
@@ -154,24 +154,24 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : "mt-1 gap-y-1.5")}>
             {confirm?.buttons}
             {opens ? (
-              <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[13px] tabular-nums pointer-coarse:h-11 pointer-coarse:text-sm", sourced || !when ? "text-accent hover:underline" : "text-ink-3 hover:text-ink", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
+              <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 tabular-nums pointer-coarse:h-11", sourced || !when ? "text-read-sm-up text-accent hover:underline" : "text-note-up text-ink-3 hover:text-ink", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
                 {!sourced && when ? when : fact.evidence.length ? (open ? "Hide what was said" : "Show what was said") : "Source"}
                 {chevron}
               </button>
             ) : null}
-            {firm ? <span className="text-[13px] text-ink-2 pointer-coarse:text-sm">{firm}</span> : null}
+            {firm ? <span className="text-note-up text-ink-2">{firm}</span> : null}
             {mark}
             {lineAction ? <span className="ml-auto sm:hidden">{lineAction}</span> : null}
           </div>
         ) : null}
         <Fold open={open} enter>
           <div className={cx("space-y-1.5", asUser ? "pt-1" : "pt-2")}>
-            {!sourced && fact.event_title ? <p className="text-[13px] font-medium text-ink-2 [overflow-wrap:anywhere] pointer-coarse:text-sm">{asUser || !when ? fact.event_title : `${fact.event_title}, ${when}`}</p> : null}
-            {asUser && fact.answer?.question ? <p className="text-[13px] text-ink-2 [overflow-wrap:anywhere] pointer-coarse:text-sm">You were asked: {fact.answer.question}</p> : null}
+            {!sourced && fact.event_title ? <p className="text-note-up font-medium text-ink-2 [overflow-wrap:anywhere]">{asUser || !when ? fact.event_title : `${fact.event_title}, ${when}`}</p> : null}
+            {asUser && fact.answer?.question ? <p className="text-read-sm-up text-ink-2 [overflow-wrap:anywhere]">You were asked: {fact.answer.question}</p> : null}
             {fact.evidence.map((ev, i) => (
-              <blockquote key={i} className="rounded-lg bg-page px-3 py-2 text-[13px] text-ink-2 pointer-coarse:text-sm">
+              <blockquote key={i} className="rounded-lg bg-page px-3 py-2 text-read-sm-up text-ink-2">
                 <span className="font-medium text-ink">{ev.speaker}</span>
-                {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-xs text-ink-3">{clock(ev.start_ms)}</span> : null}
+                {ev.start_ms !== null ? <span className="ml-1.5 font-mono text-note-sm text-ink-3">{clock(ev.start_ms)}</span> : null}
                 <span className="block">{ev.quote}</span>
               </blockquote>
             ))}
@@ -346,8 +346,8 @@ export function DealFacts({
   const fixBox = (f: Fact, fixes: Fixes) => (
     <div className="py-3">
       {/* What she answers stays in sight. */}
-      {isAnswer(f) ? [f.statement, f.answer?.question].map((said) => (said ? <p key={said} className="mb-1 text-[15px] leading-snug text-ink-2 [overflow-wrap:anywhere]">{said}</p> : null)) : null}
-      <p className="mb-2 text-[15px] font-semibold">What is right?</p>
+      {isAnswer(f) ? [f.statement, f.answer?.question].map((said) => (said ? <p key={said} className="mb-1 text-read-lg leading-snug text-ink-2 [overflow-wrap:anywhere]">{said}</p> : null)) : null}
+      <p className="mb-2 text-read-lg font-semibold">What is right?</p>
       <FixNote
         fact={asSaid(f)}
         fixes={fixes}
@@ -385,7 +385,7 @@ export function DealFacts({
   );
   const justSaid = (f: Fact) => (
     <Fold open={said?.fact.id === f.id} enter>
-      <p className="flex items-center gap-2 pb-3 text-[13px] text-ink-2 pointer-coarse:text-sm" role="status">
+      <p className="flex items-center gap-2 pb-3 text-read-sm-up text-ink-2" role="status">
         <Check className="h-4 w-4 shrink-0 text-ok" aria-hidden />
         {said?.fact.id === f.id ? said.text : null}
         <Button variant="link" size="sm" busy={busy === `${f.id}:say`} onClick={() => said && void tell(said.fact, null)}>
@@ -396,7 +396,7 @@ export function DealFacts({
   );
   const notSaved = (f: Fact) =>
     failed?.id === f.id ? (
-      <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad pointer-coarse:text-sm">
+      <p role="alert" className="-mt-1 pb-3 text-read-sm-up text-bad">
         {failed.message}
       </p>
     ) : null;
@@ -412,12 +412,12 @@ export function DealFacts({
         // Properties read best one home at a time.
         const blocks = g.key === "properties" ? underTitles(rows, (f) => f.subject) : [{ title: null, rows }];
         // The user reads it once, on the note itself.
-        const mark = unchecked && !asUser ? <span className="text-xs text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
+        const mark = unchecked && !asUser ? <span className="text-note-sm text-warn">{unchecked === rows.length ? "Unverified" : `${unchecked} unverified`}</span> : null;
         // The VA reads the name of the conversation once when every note here comes from the same one.
         const one = !asUser && rows.length > 1 && rows.every((f) => f.event_id === rows[0].event_id) ? rows[0] : null;
         const notes = blocks.map((b, i) => (
           <div key={b.title ?? i} className={cx(b.title && "pt-3")}>
-            {b.title ? <div className="text-[13px] font-semibold text-ink pointer-coarse:text-sm">{b.title}</div> : null}
+            {b.title ? <div className="text-note-up font-semibold text-ink">{b.title}</div> : null}
             <div className="divide-y divide-line">
               {b.rows.map((f) => {
                 // She answered, and the VA has not approved or edited the note since.
@@ -453,7 +453,7 @@ export function DealFacts({
                           }
                           action={
                             !asUser && isDelivered(f) ? (
-                              <span className="inline-flex min-h-8 items-center gap-1.5 text-[13px] tabular-nums text-ok">
+                              <span className="inline-flex min-h-8 items-center gap-1.5 text-note tabular-nums text-ok">
                                 <Check className="h-3.5 w-3.5" aria-hidden />
                                 Delivered {inSentence(dateOnly(f.work_delivered_at, tz))}
                               </span>
@@ -489,11 +489,11 @@ export function DealFacts({
             ) : (
               <div className="px-4 pt-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <h3 className="text-sm font-semibold">{g.label}</h3>
+                  <h3 className="text-read font-semibold">{g.label}</h3>
                   {mark}
                 </div>
                 {one?.event_title ? (
-                  <p className="mt-0.5 text-xs tabular-nums text-ink-3 [overflow-wrap:anywhere]">
+                  <p className="mt-0.5 text-note-sm tabular-nums text-ink-3 [overflow-wrap:anywhere]">
                     {one.event_title}
                     {one.event_occurred_at ? `, ${dateOnly(one.event_occurred_at, tz)}` : ""}
                   </p>
@@ -581,7 +581,7 @@ export function DoneNotes({ facts, answers, tz, userName, onResolved }: { facts:
                     }
                   />
                   {failed?.id === f.id ? (
-                    <p role="alert" className="-mt-1 pb-3 text-[13px] text-bad">
+                    <p role="alert" className="-mt-1 pb-3 text-read-sm text-bad">
                       {failed.message}
                     </p>
                   ) : null}
@@ -605,9 +605,9 @@ function SectionRow({ label, count, mark, open, onToggle }: { label: string; cou
   return (
     <h3>
       <button className="btn flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left" aria-expanded={open} onClick={onToggle}>
-        <span className="min-w-0 flex-1 text-sm font-semibold">
+        <span className="min-w-0 flex-1 text-read font-semibold">
           {label}
-          <span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{count}</span>
+          <span className="ml-2 text-note font-normal tabular-nums text-ink-3">{count}</span>
         </span>
         {mark}
         <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", open && "rotate-180")} aria-hidden />

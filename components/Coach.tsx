@@ -312,7 +312,7 @@ export function Coach({ name, steps, about, ready = true, primary }: { name: str
               </span>
               <div>
                 <h2 className="text-[17px] font-semibold leading-snug">{shown.person}</h2>
-                <p className="text-[15px] text-ink-2">{shown.title}</p>
+                <p className="text-read-lg text-ink-2">{shown.title}</p>
               </div>
             </div>
             {[shown.body, shown.then].map((line) => (
@@ -326,8 +326,8 @@ export function Coach({ name, steps, about, ready = true, primary }: { name: str
           </>
         ) : (
           <>
-            <h2 className="text-sm font-semibold">{shown.title}</h2>
-            <p className="mt-1 text-[13px] leading-relaxed">{shown.body}</p>
+            <h2 className="text-read font-semibold">{shown.title}</h2>
+            <p className="mt-1 text-read-sm leading-relaxed">{shown.body}</p>
             <div className="mt-3 flex justify-end">
               <Button size="sm" className="!border-transparent" onClick={close}>
                 Got it

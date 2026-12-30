@@ -151,8 +151,8 @@ function forUser(line: string): string {
 function Bubble({ mine, children, meta }: { mine: boolean; children: React.ReactNode; meta?: React.ReactNode }) {
   return (
     <div className={cx("flex flex-col", mine ? "items-end" : "items-start")}>
-      <div className={cx("max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm [overflow-wrap:anywhere] sm:max-w-[min(85%,36rem)]", mine ? "bg-ink text-white" : "bg-page text-ink")}>{children}</div>
-      {meta ? <div className="mt-1 text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{meta}</div> : null}
+      <div className={cx("max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-read [overflow-wrap:anywhere] sm:max-w-[min(85%,36rem)]", mine ? "bg-ink text-white" : "bg-page text-ink")}>{children}</div>
+      {meta ? <div className="mt-1 text-note-sm-up tabular-nums text-ink-3">{meta}</div> : null}
     </div>
   );
 }
@@ -341,7 +341,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
             const off = flow ? cancelledFor(m.body) : null;
             return (
               <div key={m.id} className="space-y-2">
-                <div className="text-center text-xs text-ink-3 pointer-coarse:text-[13px]">
+                <div className="text-center text-note-sm-up text-ink-3">
                   {off?.line ?? (struck && /^After "[^"\n]+": /.test(m.body) ? struck(asYou(m.body)) : dayNeededBy(asYou(m.body), request))} <span className="whitespace-nowrap tabular-nums">{at}</span>
                 </div>
                 {off ? <Bubble mine={false}>{off.reason}</Bubble> : null}
@@ -373,14 +373,14 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
 
       {disabled ? (
         said ? null : count ? (
-          <p className="mt-3 text-center text-xs text-ink-3 pointer-coarse:text-[13px]">{disabled}</p>
+          <p className="mt-3 text-center text-read-xs-up text-ink-3">{disabled}</p>
         ) : (
-          <p className="text-[13px] text-ink-3">{disabled}</p>
+          <p className="text-read-sm text-ink-3">{disabled}</p>
         )
       ) : look ? null : (
         <div className={count ? "mt-3" : undefined}>
           {viewer === "va" ? (
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-read-sm">
               <div className="inline-flex rounded-md border border-line p-0.5">
                 {(["send", "log"] as const).map((key) => (
                   <button key={key} onClick={() => setMode(key)} aria-pressed={mode === key} className={cx("btn h-7 rounded px-2.5", mode === key ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}>
@@ -416,7 +416,7 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
             </>
           )}
           {error ? (
-            <p role="alert" className="mt-1.5 text-[13px] text-bad">
+            <p role="alert" className="mt-1.5 text-read-sm text-bad">
               {error}
             </p>
           ) : null}

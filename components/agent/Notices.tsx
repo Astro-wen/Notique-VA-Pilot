@@ -27,7 +27,7 @@ function usePress(refresh: () => Promise<void>) {
       setBusy(false);
     }
   }
-  return { busy, press, failed: failed ? <p role="alert" className="mt-2 text-[13px] text-bad pointer-coarse:text-sm">{failed}</p> : null };
+  return { busy, press, failed: failed ? <p role="alert" className="mt-2 text-read-sm-up text-bad">{failed}</p> : null };
 }
 
 /** On an iPhone they work only once Notique is opened from the home screen. */
@@ -37,7 +37,7 @@ const whatFor = () => `Get a notice on this ${deviceWord()} when there is a ques
 
 function Steps({ of }: { of: string[] }) {
   return (
-    <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-2 pointer-coarse:text-[15px]">
+    <ol className="mt-2 list-decimal space-y-1 pl-5 text-read-up text-ink-2">
       {of.map((step) => (
         <li key={step}>{step}</li>
       ))}
@@ -49,7 +49,7 @@ function Steps({ of }: { of: string[] }) {
 function StillStuck() {
   const contact = useContact();
   return contact?.phone || contact?.email ? (
-    <p className="mt-3 text-sm pointer-coarse:text-[15px]">
+    <p className="mt-3 text-read-up">
       Does that not work? <AskContact contact={contact} />
     </p>
   ) : null;
@@ -73,8 +73,8 @@ function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
     <Fold open={shown} enter>
       <div className="pt-5">
         <Card className="p-4" data-tour="notices">
-          <h2 className="text-[15px] font-semibold">Know when {assistant} needs you</h2>
-          <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">{whatFor()}</p>
+          <h2 className="text-read-lg font-semibold">Know when {assistant} needs you</h2>
+          <p className="mt-1 text-read-up text-ink-2">{whatFor()}</p>
           {state === "add" ? <Steps of={addSteps()} /> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {state === "off" ? (
@@ -123,10 +123,10 @@ export function NoticesWindow({ open, onClose }: { open: boolean; onClose: () =>
   // Outside the header, which keeps everything inside it under the rest of the page.
   return createPortal(
     <Modal open={open} onClose={onClose} title="Notice settings">
-      <p className="text-sm pointer-coarse:text-[15px]" role="status">
+      <p className="text-read-up" role="status">
         {here === "blocked" ? `Notices are turned off in this ${deviceWord()}'s settings.` : `Notices are ${here === "on" ? "on" : "off"} for this ${deviceWord()}.`}
       </p>
-      {here === "on" ? null : <p className="mt-1 text-sm text-ink-2 pointer-coarse:text-[15px]">{whatFor()}</p>}
+      {here === "on" ? null : <p className="mt-1 text-read-up text-ink-2">{whatFor()}</p>}
       {here === "add" || here === "blocked" ? <Steps of={here === "add" ? addSteps() : allowSteps()} /> : null}
       {here === "blocked" ? <StillStuck /> : null}
       {here === "on" || here === "off" ? (

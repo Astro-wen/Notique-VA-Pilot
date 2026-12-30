@@ -34,7 +34,7 @@ const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
 const TOO_LONG = "This is too long. Put the rest in a file or a message.";
 
 /** A heading inside the card: plain words, one size down from the title. */
-const label = "text-[13px] font-semibold text-ink-2 pointer-coarse:text-sm";
+const label = "text-note-up font-semibold text-ink-2";
 
 export function TaskFormDialog({ open, onClose, projectId, task, start, details: startDetails = "", update, onSaved, onUnsure, projects }: { open: boolean; onClose: () => void; projectId: string; task?: Task | null; /** What a new request says when it opens. */ start?: string; /** What its details say then. */ details?: string; /** On a client's page: the words that ask for an update, offered while nothing is typed. */ update?: string; /** `later`: the form was closed before the answer came and stands open again with other words, so it stays. */ onSaved: (task: Task, later?: boolean) => void; /** Closed, and the answer was lost: it may be there. */ onUnsure?: () => void; projects?: { id: string; client_name: string; is_own?: boolean }[] }) {
   const toast = useToast();
@@ -339,14 +339,14 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
         }
       >
         <div className="space-y-4">
-          {failed ? <ErrorNote message={failed} /> : <p className="text-sm text-ink-2">Your request was sent.</p>}
+          {failed ? <ErrorNote message={failed} /> : <p className="text-read text-ink-2">Your request was sent.</p>}
           {busy ? (
             <div>
-              <p role="status" className="flex items-center gap-2 text-sm text-ink">
+              <p role="status" className="flex items-center gap-2 text-read text-ink">
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-3" aria-hidden />
                 <span className="truncate">Sending {sending ?? files[0]?.name}</span>
               </p>
-              <p className="mt-1 text-[13px] text-ink-3 pointer-coarse:text-sm">Keep this screen open until it finishes.</p>
+              <p className="mt-1 text-read-sm-up text-ink-3">Keep this screen open until it finishes.</p>
             </div>
           ) : (
             <RequestFiles
@@ -385,9 +385,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       }
     >
       <div className="space-y-4">
-        {locked ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{locked}</p> : null}
+        {locked ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-read-sm text-warn">{locked}</p> : null}
         {restored ? (
-          <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-ink-2">
+          <p className="flex flex-wrap items-baseline gap-x-3 text-read-sm text-ink-2">
             Restored from earlier.
             <Button
               size="sm"
@@ -482,7 +482,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
             </div>
             {/* Under both fields, so the hour keeps its place beside the day. */}
             {missing.day ? (
-              <p role="alert" className="mt-1 text-[13px] text-bad">
+              <p role="alert" className="mt-1 text-read-sm text-bad">
                 {missing.day}
               </p>
             ) : null}
@@ -499,7 +499,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
             >
               Remove day
             </Button>
-            <p role="status" className={away ? "mt-1.5 text-[13px] text-ink-2" : undefined}>
+            <p role="status" className={away ? "mt-1.5 text-read-sm text-ink-2" : undefined}>
               {away}
             </p>
           </div>
@@ -546,9 +546,9 @@ export function CancelRequestDialog({ open, title, vaName, begun, busy, error, o
         </>
       }
     >
-      <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{vaName && begun ? `${vaName} will stop working on it.` : title}</p>
+      <p className="text-read text-ink-2 [overflow-wrap:anywhere]">{vaName && begun ? `${vaName} will stop working on it.` : title}</p>
       {error ? (
-        <p role="alert" className="mt-2 text-[13px] text-bad">
+        <p role="alert" className="mt-2 text-read-sm text-bad">
           {error}
         </p>
       ) : null}
@@ -662,7 +662,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
   }
   const trouble = (...keys: string[]) =>
     problem && keys.includes(problem.key) ? (
-      <p role="alert" className="mt-2 text-[13px] text-bad">
+      <p role="alert" className="mt-2 text-read-sm text-bad">
         {problem.message}
       </p>
     ) : null;
@@ -750,7 +750,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
   const origin = task && !suggested ? originLine(task) : null;
   const request =
     words || origin ? (
-      <div className="space-y-1 text-sm text-ink-2 [overflow-wrap:anywhere]">
+      <div className="space-y-1 text-read text-ink-2 [overflow-wrap:anywhere]">
         {words ? <p className="whitespace-pre-wrap">{amounts(correctionForUser(words, user))}</p> : null}
         {origin ? <p>{origin}</p> : null}
       </div>
@@ -762,11 +762,11 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
   const changed = task?.changed_since?.length && !delivered && task.status !== "cancelled" ? (
     <div className="mt-3">
       <h4 className={label}>{changedSinceWords(task)}</h4>
-      <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-ink marker:text-ink-3">
+      <ul className="mt-1 list-disc space-y-1 pl-4 text-read text-ink marker:text-ink-3">
         {task.changed_since.map((c) => (
           <li key={`${c.at}${c.statement}`} className="[overflow-wrap:anywhere]">
             {changeForUser(c)}{" "}
-            {c.by_user || !c.checked ? <span className="whitespace-nowrap text-[13px] text-ink-3 pointer-coarse:text-sm">{c.answered ? "From your answer" : c.by_user ? "Corrected by you" : "Not checked yet"}</span> : null}
+            {c.by_user || !c.checked ? <span className="whitespace-nowrap text-note-up text-ink-3">{c.answered ? "From your answer" : c.by_user ? "Corrected by you" : "Not checked yet"}</span> : null}
           </li>
         ))}
       </ul>
@@ -796,13 +796,13 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
         above={[requestParts(task.description).change ?? [], (task.changed_since ?? []).map((c) => c.statement)].flat()}
         placeholder={[answerFirst ? "Answer" : "Message", vaName].filter(Boolean).join(" ")}
         below={onFinished ? (
-          <p className="mt-1.5 flex flex-wrap items-center justify-end gap-x-2 text-[13px] text-ink-2 pointer-coarse:text-sm">
+          <p className="mt-1.5 flex flex-wrap items-center justify-end gap-x-2 text-read-sm-up text-ink-2">
             Need this changed?
             <Button variant="link" size="sm" className="pointer-coarse:!h-11" onClick={() => askForChanges(onFinished)}>
               Ask for changes
             </Button>
           </p>
-        ) : data.va_read ? <p className="mt-1.5 text-right text-xs tabular-nums text-ink-3 pointer-coarse:text-[13px]">{openedLine(data.va_read.name, data.va_read.at, tz)}</p> : null}
+        ) : data.va_read ? <p className="mt-1.5 text-right text-note-sm-up tabular-nums text-ink-3">{openedLine(data.va_read.name, data.va_read.at, tz)}</p> : null}
         disabled={task.status === "cancelled" ? "This request was cancelled." : null}
         onSent={() => {
           reload(true);
@@ -825,11 +825,11 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
           <div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {suggested ? null : <Badge tone={status.tone}>{status.label}</Badge>}
-              {when ? <span className={cx("text-[13px] tabular-nums [overflow-wrap:anywhere] pointer-coarse:text-sm", due?.late && !suggested ? "text-warn" : "text-ink-2")}>{when}</span> : null}
-              {task.maybe_dropped ? <span className="text-[13px] text-warn pointer-coarse:text-sm">{MAYBE_DROPPED}</span> : null}
+              {when ? <span className={cx("text-read-sm-up tabular-nums [overflow-wrap:anywhere]", due?.late && !suggested ? "text-warn" : "text-ink-2")}>{when}</span> : null}
+              {task.maybe_dropped ? <span className="text-read-sm-up text-warn">{MAYBE_DROPPED}</span> : null}
             </div>
-            {next ? <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">{next}</p> : null}
-            {suggested && due ? <p className={cx("mt-1 text-[13px] tabular-nums pointer-coarse:text-sm", due.late ? "text-warn" : "text-ink-2")}>{due.text}</p> : null}
+            {next ? <p className="mt-1 text-read-sm-up text-ink-2">{next}</p> : null}
+            {suggested && due ? <p className={cx("mt-1 text-read-sm-up tabular-nums", due.late ? "text-warn" : "text-ink-2")}>{due.text}</p> : null}
             {requestBelow || !request ? null : <div className="mt-2">{request}</div>}
             {requestBelow ? null : changed}
             {task.maybe_dropped && canCancel ? (
@@ -872,7 +872,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
           {/* A suggestion is whole from its row, so nothing seems to be missing while the rest loads. */}
           {loading && !data && !suggested ? <Spinner /> : null}
 
-          {parts ? <p className="text-sm">{parts.body}</p> : null}
+          {parts ? <p className="text-read">{parts.body}</p> : null}
 
           {rounds && delivered ? (
             <div>
@@ -884,7 +884,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
                   return (
                     <div key={f.id}>
                       {/* With one text there is nothing to tell apart. */}
-                      {rounds.latest.filter(isShortText).length > 1 ? <p className="mb-1 text-sm font-medium [overflow-wrap:anywhere]">{fileTitle(f).replace(/\.(txt|md)$/i, "")}</p> : null}
+                      {rounds.latest.filter(isShortText).length > 1 ? <p className="mb-1 text-read font-medium [overflow-wrap:anywhere]">{fileTitle(f).replace(/\.(txt|md)$/i, "")}</p> : null}
                       <TextPreview file={f} sendTo={preview ? undefined : client} onUsed={() => void markUsed()} instead={row} />
                     </div>
                   );
@@ -898,7 +898,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
                     </Button>
                     {/* Read and set aside: without this, work nobody copied would wait for a review for good. */}
                     {task.agent_feedback === "not_used" ? (
-                      <span role="status" className="self-center px-3 text-sm text-ink-2">
+                      <span role="status" className="self-center px-3 text-read text-ink-2">
                         You will not use this.
                       </span>
                     ) : (
@@ -960,7 +960,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
                 </div>
               ) : null}
               {left.length ? (
-                <p role="alert" className="text-sm text-warn [overflow-wrap:anywhere]">
+                <p role="alert" className="text-read text-warn [overflow-wrap:anywhere]">
                   {didNotGo(left)}
                 </p>
               ) : null}

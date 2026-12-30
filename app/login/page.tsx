@@ -77,14 +77,14 @@ export default function LoginPage() {
     <main className="mx-auto min-h-screen w-full max-w-sm px-4 pb-10 pt-[14vh]">
       <Logo className="mb-6 text-lg" />
       <Card className="p-5 sm:p-6">
-        <h1 className="text-lg font-semibold">Sign in</h1>
+        <h1 className="text-title-sm font-semibold">Sign in</h1>
         {notice ? (
-          <p role="status" className="mt-3 rounded-lg bg-page px-3 py-2.5 text-[13px] text-ink-2">
+          <p role="status" className="mt-3 rounded-lg bg-page px-3 py-2.5 text-read-sm text-ink-2">
             {notice}
           </p>
         ) : null}
         {site?.needsSetup ? (
-          <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2.5 text-[13px]">
+          <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2.5 text-read-sm">
             Nobody has an account here yet.{" "}
             <Link href="/setup" className="font-medium text-accent underline">
               Create the first admin
@@ -113,7 +113,7 @@ export default function LoginPage() {
           </Field>
           {closed ? (
             // The note of ErrorNote, with whom to ask as links.
-            <div role="alert" className="flex items-start gap-2 rounded-lg border border-[#f0c4bf] bg-bad-soft px-3 py-2.5 text-[13px] text-bad">
+            <div role="alert" className="flex items-start gap-2 rounded-lg border border-[#f0c4bf] bg-bad-soft px-3 py-2.5 text-read-sm text-bad">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <div className="flex-1">
                 {shown} <AskContact contact={contact} />
@@ -129,7 +129,7 @@ export default function LoginPage() {
         </form>
       </Card>
       {closed ? null : (
-        <p className="mt-4 px-1 text-[13px] text-ink-2">
+        <p className="mt-4 px-1 text-read-sm text-ink-2">
           Forgot your password? <AskContact contact={contact} />
         </p>
       )}

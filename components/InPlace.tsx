@@ -145,7 +145,7 @@ export function AnswerRow<T extends { id: string }>({ answered, row, as = "div",
       </Fold>
       <Fold as={as} open={h?.phase === "done"} enter onGone={() => answered.forget(row.id)}>
         {h ? (
-          <div className={cx("flex items-start gap-2 py-3 text-[13px] text-ink-2", receiptClassName)} role="status">
+          <div className={cx("flex items-start gap-2 py-3 text-read-sm text-ink-2", receiptClassName)} role="status">
             <Check className={cx("mt-0.5 h-4 w-4 shrink-0", h.error ? "invisible" : "text-ok")} aria-hidden />
             <span className={cx("min-w-0 flex-1", h.error && "text-bad")}>{h.error ?? h.text}</span>
             {h.undo && !h.error ? (
@@ -192,11 +192,11 @@ export function EditInPlace({ label, value, original, onChange, onSave, onCancel
         }}
       />
       {note ? (
-        <p role="alert" className="mt-1 text-[13px] text-bad">
+        <p role="alert" className="mt-1 text-read-sm text-bad">
           {note}
         </p>
       ) : max - value.length <= 40 ? (
-        <p className="mt-1 text-xs tabular-nums text-ink-3">
+        <p className="mt-1 text-note-sm tabular-nums text-ink-3">
           {value.length} of {max}
         </p>
       ) : null}

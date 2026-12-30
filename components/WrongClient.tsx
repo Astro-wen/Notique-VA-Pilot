@@ -155,7 +155,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, unread, 
       }
     >
       {asking ? (
-        says ? <p className="text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">{says}</p> : null
+        says ? <p className="text-read text-ink-2 [overflow-wrap:anywhere]" role="status">{says}</p> : null
       ) : (
         <div className="space-y-4">
           <Field label="Move to" error={checked && !to ? "Choose the client." : null}>
@@ -199,11 +199,11 @@ export function WrongClientDialog({ event, canDelete, deleting = false, unread, 
             />
             </div>
           ) : null}
-          {checker !== undefined && event?.status === "submitted" ? <p className="text-sm text-ink-2">{checker ? `${checker} checks it again.` : "It is checked again."}</p> : null}
+          {checker !== undefined && event?.status === "submitted" ? <p className="text-read text-ink-2">{checker ? `${checker} checks it again.` : "It is checked again."}</p> : null}
         </div>
       )}
       {failed ? (
-        <p role="alert" className="mt-3 text-[13px] text-bad">
+        <p role="alert" className="mt-3 text-read-sm text-bad">
           {failed}
         </p>
       ) : null}

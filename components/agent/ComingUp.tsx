@@ -26,12 +26,12 @@ export function ComingUp({ projects, tz, onOpen }: { projects: ProjectListItem[]
             <li key={n.id}>
               <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={() => onOpen(n.project_id, n.id)}>
                 <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap gap-x-2 text-[13px] tabular-nums text-ink-2 pointer-coarse:text-sm">
+                  <span className="flex flex-wrap gap-x-2 text-note-up tabular-nums text-ink-2">
                     <span className="font-semibold text-ink">{day(n.day)}</span>
                     <span className="min-w-0 [overflow-wrap:anywhere]">{n.client}</span>
                   </span>
-                  <span className="mt-0.5 block text-sm leading-snug [overflow-wrap:anywhere] pointer-coarse:text-[15px]">{n.said ? `You said: ${n.text}` : n.text}</span>
-                  {n.unverified ? <span className="mt-0.5 block text-[13px] text-ink-3">Not checked yet</span> : null}
+                  <span className="mt-0.5 block text-read-up leading-snug [overflow-wrap:anywhere]">{n.said ? `You said: ${n.text}` : n.text}</span>
+                  {n.unverified ? <span className="mt-0.5 block text-note text-ink-3">Not checked yet</span> : null}
                 </span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
               </button>

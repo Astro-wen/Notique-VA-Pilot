@@ -67,9 +67,9 @@ function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => 
         </Select>
       </Field>
       <div>
-        <div className="text-[13px] font-medium text-ink-2">Email</div>
+        <div className="text-note font-medium text-ink-2">Email</div>
         <div className="mt-1 [overflow-wrap:anywhere]">{me?.profile.email}</div>
-        {contact ? <p className="mt-1 text-[13px] text-ink-2">{contact.name} can change it.</p> : null}
+        {contact ? <p className="mt-1 text-note text-ink-2">{contact.name} can change it.</p> : null}
       </div>
       {about === "save" ? <ErrorNote message={failed!} /> : null}
     </form>

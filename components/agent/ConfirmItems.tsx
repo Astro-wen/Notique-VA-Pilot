@@ -165,7 +165,7 @@ export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, handed, 
       {/* The id is there only while something is still open. */}
       <div id={waiting ? "to-confirm" : undefined} className="scroll-mt-20 rounded-xl border border-[#f0d9a8] bg-white px-4">
         <Fold open={waiting > 0}>
-          <h2 className="pt-3 text-[15px] font-semibold">{onlyQuestions ? "Can you answer?" : "Can you confirm?"}</h2>
+          <h2 className="pt-3 text-read-lg font-semibold">{onlyQuestions ? "Can you answer?" : "Can you confirm?"}</h2>
         </Fold>
         <div className="divide-y divide-line">
           {answered.list.map((f) => (
@@ -227,7 +227,7 @@ export function ConfirmItems({ items, vaName, tz, fixes, lead, preview, handed, 
                         }}
                       />
                       {errors[f.id] ? (
-                        <p role="alert" className="pb-3 text-[13px] text-bad pointer-coarse:text-sm">
+                        <p role="alert" className="pb-3 text-read-sm-up text-bad">
                           {errors[f.id]}
                         </p>
                       ) : null}
