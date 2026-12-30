@@ -3,14 +3,14 @@ import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { taskNo } from "@/lib/client/format";
-import { MANY, hasWords, titleWords } from "@/lib/client/words";
+import { hasWords, titleWords } from "@/lib/client/words";
 import { clientsOnly } from "@/lib/ownCard";
 import { FINISHED, OPEN_WORK, byFinished, cutFinished } from "@/lib/tickets";
 import type { ProjectListItem, Task } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, Input, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import { NewTicketDialog } from "./Ticket";
 import type { VaNav } from "./Console";
-import { useListAddress } from "./listAddress";
+import { useFindField, useListAddress } from "./listAddress";
 import { TicketList, TicketRow } from "./Projects";
 import { DUE_ORDER, byDue, soonLabel, ticketDue, type DueGroup } from "./ticketBits";
 
@@ -35,8 +35,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
     delivered: all.filter((t) => t.status === "delivered").sort(byFinished),
     all,
   };
-  // Back on a list that was searched, the field stands there before the tickets do.
-  const many = data ? all.length >= MANY : !!find.trim();
+  const many = useFindField(data && all.length, find);
   const words = many ? find.trim() : "";
   // A search looks through all of them, whichever tab was open: what can still be worked on first.
   const found = words ? [...sets.open, ...sets.suggested, ...all.filter((t) => FINISHED.includes(t.status)).sort(byFinished)].filter((t) => hasWords(`${titleWords(t)} ${t.project_name ?? ""} ${taskNo(t.number)}`, words)) : [];

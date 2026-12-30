@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { MANY } from "@/lib/client/words";
 import { onOwnEntry, onTravel } from "../ui";
 
 /** The words in the search of Clients or Tickets, and the tab of Tickets. */
@@ -92,4 +93,15 @@ export function useListAddress(view: "projects" | "tasks"): [Kept, (change: Part
     [wanted],
   );
   return [kept, change];
+}
+
+/**
+ * Whether the search field stands there: from many rows on. Back on a list that was searched it stands there before the
+ * rows do, and then it stays until they are there, also when its words are deleted, or the next letters would be lost.
+ */
+export function useFindField(rows: number | null, find: string): boolean {
+  const [early, setEarly] = useState(false);
+  const now = rows === null && (early || !!find.trim());
+  if (now !== early) setEarly(now);
+  return rows === null ? now : rows >= MANY;
 }

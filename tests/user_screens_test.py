@@ -5394,6 +5394,39 @@ def desk_lists(browser, session):
         check(f"R97: on a slow computer Find a {what} has the words after Back, none when the section is pressed again, and the right ones for Back and Forward", ways == [word, "", word, ""], str(ways))
         ctx.close()
 
+    # Back on a searched list that takes its time: the words are deleted and new ones typed before the rows are there.
+    for what, view, fn, word in (("ticket", "tasks", "vaTasks", "juniper"), ("client", "projects", "listProjects", "olga")):
+        ctx, page = opened(f"/va?view={view}&agent={UID}&find={word}")
+        (rows(page) if what == "ticket" else cards(page)).first.click()
+        page.get_by_label("Back to Tickets" if what == "ticket" else "All clients").wait_for()
+        page.wait_for_timeout(500)
+        held = []
+
+        def hold(route):
+            if json.loads(route.request.post_data or "{}").get("fn") == fn:
+                held.append(route)
+            else:
+                route.fallback()
+
+        page.route("**/api/rpc", hold)
+        page.go_back()
+        field(page, what).wait_for()
+        page.wait_for_timeout(300)
+        field(page, what).click()
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Backspace")
+        page.wait_for_timeout(300)
+        page.keyboard.type("nobody", delay=60)
+        early = len(held) > 0 and (rows(page) if what == "ticket" else cards(page)).count() == 0
+        page.unroute("**/api/rpc", hold)
+        for route in held:
+            answer(route)
+        field(page, what).wait_for()
+        page.wait_for_timeout(1000)
+        now = field(page, what).input_value(), page.evaluate("new URLSearchParams(location.search).get('find')"), page.evaluate("document.activeElement.getAttribute('aria-label')")
+        check(f"R97: words deleted and typed anew before the list has arrived stay in Find a {what}, and so does the keyboard", early and now == ("nobody", "nobody", f"Find a {what}"), f"{early} {now}")
+        ctx.close()
+
     # The page of a client, with and without an open ticket.
     BOXES = """() => {
       const m = document.querySelector('main'), box = (e) => e.getBoundingClientRect(), title = [...m.querySelectorAll('h2')].find((h) => h.innerText.startsWith('Call about')), line = m.querySelector('[role=tablist]');

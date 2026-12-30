@@ -5,7 +5,7 @@ import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from 
 import { rpc } from "@/lib/client/api";
 import { asksToLeave } from "@/lib/client/asksToLeave";
 import { isAnswer } from "@/lib/client/asked";
-import { MANY, hasWords } from "@/lib/client/words";
+import { hasWords } from "@/lib/client/words";
 import { NOT_YOURS } from "@/lib/words";
 import { bySpoken, clientOf, clientsOnly, currentClients } from "@/lib/ownCard";
 import { OPEN_WORK, byFinished } from "@/lib/tickets";
@@ -24,7 +24,7 @@ import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Tabs, composing, cx, useLoad, useToast, type Tone } from "../ui";
 import { SettleAnswer } from "./SettleAnswer";
-import { useListAddress } from "./listAddress";
+import { useFindField, useListAddress } from "./listAddress";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
 import { CopyButton, NewMark, afterPromise, byDue, openDue, rowH, ticketDue } from "./ticketBits";
@@ -189,8 +189,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
   const [{ find }, keep] = useListAddress("projects");
   const clients = currentClients(data ?? []).sort(bySpoken);
   const past = clientsOnly(data ?? []).filter((p) => p.archived_at);
-  // Back on a list that was searched, the field stands there before the clients do.
-  const many = data ? clients.length + past.length >= MANY : !!find.trim();
+  const many = useFindField(data && clients.length + past.length, find);
   const words = many ? find.trim() : "";
   // A search looks through the past ones too.
   const found = words ? [...clients, ...past].filter((p) => hasWords(p.client_name, words)) : [];
