@@ -4778,6 +4778,22 @@ def one_clock(browser, session):
     yes.page.keyboard.press("Tab")
     at_undo = yes.on()
 
+    # Two contacts removed by key, one right after the other.
+    two_left = list(contacts)
+    second = Seat(f"/agent?project={PID}", dict(own, getProject=lambda a: dict(handle("getProject", a), contacts=two_left), removeClientContact=lambda a: two_left.__setitem__(slice(None), [c for c in two_left if c["id"] != a["contact_id"]]) or two_left), wait="h1:has-text('Dana Whitfield')")
+    second.page.get_by_role("button", name="Edit client").click()
+    second.page.wait_for_timeout(300)
+    second.page.keyboard.press("Tab")
+    lines = []
+    for who in ("dana@example.test", "ray@example.test"):
+        second.page.get_by_role("button", name=f"Remove {who}").focus()
+        second.page.keyboard.press("Enter")
+        until(lambda: second.line(f"Removed {who}.").count() and second.on().startswith("Removed"), 1500)
+        lines.append(second.on().split("\n")[0])
+    second.page.keyboard.press("Tab")
+    second.page.keyboard.press("Enter")
+    ray_back = until(lambda: second.page.get_by_role("button", name="Remove ray@example.test").count() == 1, 1500) and second.line("Removed dana@example.test.").count() == 1
+
     fixed = at_client()
     fixed.page.click("button[aria-label^='Change: Jarvis will send Dana']")
     fixed.page.fill("[aria-label='Correct this note']", "Jarvis will send Dana the Tustin list on Thursday, December 17.")
@@ -4819,6 +4835,8 @@ def one_clock(browser, session):
     check("R107: with the keyboard on Undo the line stays", at_undo == "Undo" and yes.line("Added.").count() == 1 and yes.on() == "Undo", f"{at_undo} {yes.on()}")
     if yes.on() == "Undo":
         yes.page.keyboard.press("Enter")
+    check("R109: of two contacts removed by key the focus is on the line of the last one, and its Undo brings that one back", lines == ["Removed dana@example.test.", "Removed ray@example.test."] and ray_back, f"{lines} {ray_back}")
+    check("R109: nobody holds the line of the first one, which goes by itself", until(lambda: [a["contact_id"] for a in second.sent("removeClientContact")] == ["k1"]), str(second.sent("removeClientContact")))
     check("R112: after Undo by key the focus is back in the row, on its answer", until(lambda: yes.on() == "That is right", 2000), yes.on())
     tap(undo(card, "Removed dana@example.test."))
     fixed.page.wait_for_timeout(300)

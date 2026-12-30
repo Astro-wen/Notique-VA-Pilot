@@ -265,13 +265,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     }
   }
 
-  function remove(c: ClientContact, button: HTMLButtonElement) {
-    // The button leaves with its row. The keyboard focus moves to the row that takes its place, so it stays in the dialog.
-    if (document.activeElement === button) {
-      const row = button.closest("li");
-      const near = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLButtonElement>("button");
-      (near ?? valueInput[c.kind].current)?.focus();
-    }
+  function remove(c: ClientContact) {
     setProblem((e) => (e[c.kind] ? { ...e, [c.kind]: null } : e));
     answered.hold(c);
     waiting.current.set(c.id, c);
@@ -479,7 +473,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
                           <span className="min-w-0 flex-1 break-words py-1.5">
                             <ContactText contact={c} client={client} dimPerson />
                           </span>
-                          <IconButton label={`Remove ${shown(c)}`} onClick={(e) => remove(c, e.currentTarget)}>
+                          <IconButton label={`Remove ${shown(c)}`} onClick={() => remove(c)}>
                             <Trash2 className="h-4 w-4" />
                           </IconButton>
                         </div>
