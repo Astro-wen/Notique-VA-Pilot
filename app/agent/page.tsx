@@ -182,6 +182,7 @@ function AgentApp() {
                 projects={data}
                 home={home}
                 va={va}
+                user={firstName(me?.profile.name) ?? undefined}
                 tz={tz}
                 sent={sent}
                 acts={{

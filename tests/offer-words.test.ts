@@ -4,7 +4,7 @@ import { offerLine, readsOn } from "@/lib/client/offer";
 import { numbersHeld } from "@/lib/client/words";
 
 /** The line as it is read, with the older amounts left out and plain spaces. */
-const line = (title: string, count = 1, va: string | null = "Rosalind") => offerLine(va, { title }, count).map((p) => p.now ?? p.text).join("").replace(/\u00a0/g, " ");
+const line = (title: string, count = 1, va: string | null = "Rosalind", user?: string) => offerLine(va, { title }, count, user).map((p) => p.now ?? p.text).join("").replace(/\u00a0/g, " ");
 
 const GOOD = `Call the lender about 74 Juniper Road
 Call Marta about the key
@@ -36,7 +36,20 @@ List three movers near Larkspur Lane
 Request two years of HOA minutes and the reserve study for Maple Ridge
 Build a repair-versus-skip list for 58 Tamarack Lane
 Summarize the inspection report
-order  the sign`.split("\n");
+order  the sign
+Offer the buyers a home warranty
+Update the list of homes sold near 41st Ave
+Get the sign put on the lawn
+Track the package to the title company
+Compare features of the two condos
+Compare tools for the open house guest book
+Extend the lease to January 5
+Order two framed prints
+List two needy spots on the roof
+Send date options to the Hartleys
+Send email addresses of the buyers to the lender
+Email Marta about the new card
+Call Formica about the counter`.split("\n");
 
 /** Titles that two checkers of the first version and its builder found to read wrong after "can", and others of their kind. */
 const BAD = `Report on the roof
@@ -140,7 +153,45 @@ Three lenders for Irene
 Photo of the gate
 Orders for the week
 Sending the list
-Race 3012`.split("\n");
+Race 3012
+Compare Three Lenders for the Hartleys And Their Son
+Compare quotes From three movers
+Find a stager For the Ponce house
+Offer the buyers put in on Monday
+Offer the seller will accept
+Offer the bank cannot live with
+Fix the plumber did last week
+Plan the architect drew for the deck
+Search the title company ran in May
+Message the tenant forgot to answer
+Request the buyer put in for the fridge
+Update the lender owes the buyers
+Contact Form to the website
+Email Chain about the roof
+Email Newsletter to the past clients
+Email Buyer Newsletter to the past clients
+Email Blurb about the open house
+Text Alert to the buyers
+Message Board about the pool
+Call Recording about the offer
+Contact Card to the lender
+Order two arrived damaged
+Order three came without a frame
+List two needs a new price
+Request two still open
+Schedule two starts Monday
+Send button does not work
+Send date for the letters
+Send time for the newsletter
+Ask rate for 12 Oak Street
+Ask amount for the Webb house
+Pull chain for the fan
+Pull handle for the gate
+Pull through driveway at 12 Oak St
+Translate app for the buyers
+Compare chart for two lenders
+Compare tool for rates
+Extend stay hotel for the Hartleys`.split("\n");
 
 test("offer: a title that certainly is something to do reads on after can", () => {
   for (const title of GOOD) assert.equal(readsOn(title), true, title);
@@ -170,6 +221,14 @@ test("offer: a full stop is not read in the middle of a sentence", () => {
 test("offer: an assistant is not told to ask the assistant, and a short name inside another word is not that name", () => {
   assert.equal(line("Ask Rosalind about the key"), "Rosalind can do this for you: Ask Rosalind about the key");
   assert.equal(line("Call the bank", 1, "Al"), "Al can call the bank");
+});
+
+test("offer: a title that names the User whose home it is keeps its own words", () => {
+  assert.equal(line("Remind Everett to call the lender", 1, "Rosalind", "Everett"), "Rosalind can do this for you: Remind Everett to call the lender");
+  assert.equal(line("Send Everett's list to Dana", 3, "Rosalind", "Everett"), "Rosalind can do 3 things for you");
+  assert.equal(line("Ask Mary-Ann about the key", 1, "Rosalind", "Mary-Ann"), "Rosalind can do this for you: Ask Mary-Ann about the key");
+  assert.equal(line("Remind Everett to call the lender", 1, "Rosalind", "Naomi"), "Rosalind can remind Everett to call the lender");
+  assert.equal(line("Call the bank", 1, "Rosalind", "Al"), "Rosalind can call the bank");
 });
 
 test("offer: a changed amount stays struck, and the title of the offer is left as it was", () => {

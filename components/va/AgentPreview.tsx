@@ -49,7 +49,7 @@ export function AgentPreview({ nav }: { nav: VaNav }) {
             }}
           />
         ) : (
-          <HomeOf key={userId} userId={userId} onOpen={(id, on) => nav.go("preview", { id, ...on, ...(id === client ? left : { from: left.from }) })} />
+          <HomeOf key={userId} userId={userId} user={userId === nav.agent.id ? firstName(nav.agent.name) ?? undefined : undefined} onOpen={(id, on) => nav.go("preview", { id, ...on, ...(id === client ? left : { from: left.from }) })} />
         )}
       </div>
     </div>
@@ -57,9 +57,9 @@ export function AgentPreview({ nav }: { nav: VaNav }) {
 }
 
 /** The home of this User, from what the User's own phone reads. */
-function HomeOf({ userId, onOpen }: { userId: string; onOpen: (projectId: string, at?: { request: string } | { show: string }) => void }) {
+function HomeOf({ userId, user, onOpen }: { userId: string; user?: string; onOpen: (projectId: string, at?: { request: string } | { show: string }) => void }) {
   const { data, error, reload } = useLoad(() => rpc<HomePreview>("previewHome", { agent_id: userId }), [userId], { refreshMs: 30000 });
   const home = useHome(data?.projects ?? null, data?.timezone);
   if (!data) return error ? <ErrorNote message={error} onRetry={() => reload()} /> : <Spinner />;
-  return <Home projects={data.projects} home={home} va={firstName(data.assistant)} tz={data.timezone} newAssistant={data.new_assistant} onOpen={onOpen} onChanged={() => reload(true)} />;
+  return <Home projects={data.projects} home={home} va={firstName(data.assistant)} user={user} tz={data.timezone} newAssistant={data.new_assistant} onOpen={onOpen} onChanged={() => reload(true)} />;
 }

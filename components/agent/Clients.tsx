@@ -19,12 +19,12 @@ const NOT_READ = 3;
 export const offering = (projects: ProjectListItem[]): ProjectListItem[] => currentClients(projects).filter((p) => p.suggested);
 
 /** What the assistant can do for this client. */
-function Offer({ client: { offer, suggested = 1 }, va }: { client: ProjectListItem; va: string | null }) {
-  return offer ? <RowTitle title="" parts={offerLine(va, offer, suggested)} /> : null;
+function Offer({ client: { offer, suggested = 1 }, va, user }: { client: ProjectListItem; va: string | null; user?: string }) {
+  return offer ? <RowTitle title="" parts={offerLine(va, offer, suggested, user)} /> : null;
 }
 
 /** What the assistant offers, by client, right under the heading that says nothing waits. Each opens the client at the offers. */
-export function Offers({ clients, va, onOpen }: { clients: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; onOpen: (id: string) => void }) {
+export function Offers({ clients, va, user, onOpen }: { clients: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; /** The first name of the User. */ user?: string; onOpen: (id: string) => void }) {
   const [all, setAll] = useState(false);
   const shown = all || clients.length <= OFFERS + 1 ? clients : clients.slice(0, OFFERS);
   return (
@@ -35,7 +35,7 @@ export function Offers({ clients, va, onOpen }: { clients: ProjectListItem[]; /*
             <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={() => onOpen(p.id)}>
               <span className="min-w-0 flex-1">
                 <span className="mb-0.5 block [overflow-wrap:anywhere] text-read-lg font-semibold">{p.client_name}</span>
-                <span className="block [overflow-wrap:anywhere] text-read tabular-nums text-ink-2"><Offer client={p} va={va} /></span>
+                <span className="block [overflow-wrap:anywhere] text-read tabular-nums text-ink-2"><Offer client={p} va={va} user={user} /></span>
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
             </button>
@@ -86,7 +86,7 @@ export function NotRead({ clients, shown, alone, va, className, onAll, onOpen }:
 }
 
 /** All clients of the User, the one spoken to last first, with the past ones folded at the end. A search looks through both. */
-export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }: { clients: ProjectListItem[]; /** Those whose offers stand at the top of home already. */ offered?: ProjectListItem[]; /** Those whose conversation that could not be read stands there. */ notRead?: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; tz?: string; onOpen: (id: string, at?: { show: string }) => void }) {
+export function Clients({ clients, offered = [], notRead = [], va, user, tz, onOpen }: { clients: ProjectListItem[]; /** Those whose offers stand at the top of home already. */ offered?: ProjectListItem[]; /** Those whose conversation that could not be read stands there. */ notRead?: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; /** The first name of the User. */ user?: string; tz?: string; onOpen: (id: string, at?: { show: string }) => void }) {
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [showPast, setShowPast] = useState(false);
@@ -104,7 +104,7 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
   if (clients.length === 0) return <p className="mt-1 text-read-sm-up text-ink-2">No clients yet.</p>;
   // The row of a client with an offer opens the client there.
   const names = (p: ProjectListItem) => !!p.offer && !offered.includes(p);
-  const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} offers={names(p)} failTold={notRead.includes(p)} va={va} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => (names(p) ? onOpen(p.id, { show: "offers" }) : onOpen(p.id))} />);
+  const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} offers={names(p)} failTold={notRead.includes(p)} va={va} user={user} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => (names(p) ? onOpen(p.id, { show: "offers" }) : onOpen(p.id))} />);
   return (
     <>
       {many ? (
@@ -159,7 +159,7 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
   );
 }
 
-function Row({ client: p, offers, failTold, va, tz, marked, onOpen }: { client: ProjectListItem; /** It says what the assistant offers. */ offers: boolean; failTold: boolean; va: string | null; tz?: string; marked: boolean; onOpen: () => void }) {
+function Row({ client: p, offers, failTold, va, user, tz, marked, onOpen }: { client: ProjectListItem; /** It says what the assistant offers. */ offers: boolean; failTold: boolean; va: string | null; user?: string; tz?: string; marked: boolean; onOpen: () => void }) {
   const small = "mt-0.5 block text-note-up tabular-nums text-ink-3";
   // What waits on her is said above.
   const failed = (p.failed_events ?? 0) - (p.waiting ?? []).filter((r) => r.kind === "unread").length;
@@ -171,7 +171,7 @@ function Row({ client: p, offers, failTold, va, tz, marked, onOpen }: { client: 
           {marked ? <span className={small}>Past client</span> : null}
           <span className={small}>{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
           {failed > 0 && !failTold ? <span className={small}>Could not read {failed === 1 ? "a conversation" : `${failed} conversations`}</span> : null}
-          {offers ? <span className="mt-0.5 block [overflow-wrap:anywhere] text-read-sm-up tabular-nums text-accent"><Offer client={p} va={va} /></span> : null}
+          {offers ? <span className="mt-0.5 block [overflow-wrap:anywhere] text-read-sm-up tabular-nums text-accent"><Offer client={p} va={va} user={user} /></span> : null}
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
       </button>

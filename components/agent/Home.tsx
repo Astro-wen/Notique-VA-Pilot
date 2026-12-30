@@ -50,6 +50,7 @@ export function Home({
   projects,
   home,
   va,
+  user,
   tz,
   sent = [],
   newAssistant,
@@ -61,6 +62,8 @@ export function Home({
   home: ReturnType<typeof useHome>;
   /** Her assistant's first name. */
   va: string | null;
+  /** The first name of the User whose home it is. */
+  user?: string;
   tz?: string;
   sent?: string[];
   /** For staff: the assistant who is news to her. She reads it from her own session. */
@@ -121,7 +124,7 @@ export function Home({
             </Card>
           </Fold>
 
-          {offered.length ? <Offers clients={offered} va={va} onOpen={(id) => onOpen(id, { show: "offers" })} /> : null}
+          {offered.length ? <Offers clients={offered} va={va} user={user} onOpen={(id) => onOpen(id, { show: "offers" })} /> : null}
 
           <ComingUp projects={projects} tz={tz} onOpen={(project, note) => onOpen(project, { show: note })} />
 
@@ -193,7 +196,7 @@ export function Home({
             >
               All clients
             </SectionTitle>
-            <Clients clients={clientsOnly(projects)} offered={offered} notRead={notReadTold} va={va} tz={tz} onOpen={onOpen} />
+            <Clients clients={clientsOnly(projects)} offered={offered} notRead={notReadTold} va={va} user={user} tz={tz} onOpen={onOpen} />
           </section>
         </>
       ) : null}
