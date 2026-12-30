@@ -208,10 +208,12 @@ export function Card({ className, children, ...rest }: React.HTMLAttributes<HTML
  * The title of a page. It sits in a row as tall as a button, so it is at the same height on every page, with or
  * without buttons in `right`. Keep it outside the part that loads.
  */
-export function PageHeader({ title, right }: { title: React.ReactNode; right?: React.ReactNode }) {
+export function PageHeader({ title, find, right }: { title: React.ReactNode; find?: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <div className="flex min-h-9 items-center justify-between gap-3 pointer-coarse:min-h-11">
+    <div className={cx("flex min-h-9 items-center justify-between gap-3 pointer-coarse:min-h-11", !!find && "max-sm:flex-wrap")}>
       <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{title}</h1>
+      {/* The search of the list stands beside the button. On a phone there is no room, so it has its own line. */}
+      {find ? <div className="max-sm:order-last max-sm:w-full sm:ml-auto sm:w-56 lg:w-64">{find}</div> : null}
       {right ? <div className="flex shrink-0 items-center gap-2">{right}</div> : null}
     </div>
   );

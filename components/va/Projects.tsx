@@ -4,8 +4,9 @@ import Link from "next/link";
 import { ArrowLeft, ChevronRight, Eye, FolderKanban, Link2, Pencil, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { isAnswer } from "@/lib/client/asked";
+import { MANY, hasWords } from "@/lib/client/words";
 import { NOT_YOURS } from "@/lib/words";
-import { clientOf, clientsOnly, currentClients } from "@/lib/ownCard";
+import { bySpoken, clientOf, clientsOnly, currentClients } from "@/lib/ownCard";
 import { OPEN_WORK, byFinished } from "@/lib/tickets";
 import { MAYBE_DROPPED, FEEDBACK_LABEL, SOURCE_LABEL, agoWords, dateOnly, dateTime, inSentence, minutes, requestParts, taskNo, projectLine } from "@/lib/client/format";
 import type { EventRow, Fact, Project, ProjectDetail, ProjectListItem, ShareLink, Task } from "@/lib/types";
@@ -177,8 +178,14 @@ export function ProjectList({ nav }: { nav: VaNav }) {
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
   const [create, setCreate] = useState(false);
   const [showPast, setShowPast] = useState(false);
-  const clients = currentClients(data ?? []);
+  const [find, setFind] = useState("");
+  useEffect(() => setFind(""), [nav.agent.id]);
+  const clients = currentClients(data ?? []).sort(bySpoken);
   const past = clientsOnly(data ?? []).filter((p) => p.archived_at);
+  const many = clients.length + past.length >= MANY;
+  const words = many ? find.trim() : "";
+  // A search looks through the past ones too.
+  const found = words ? [...clients, ...past].filter((p) => hasWords(p.client_name, words)) : [];
   const first = nav.agent.name.split(" ")[0];
   const grid = (list: ProjectListItem[]) => (
     <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -190,7 +197,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
               <div className="min-w-0 truncate text-[15px] font-semibold">{p.client_name}</div>
               {p.pending_events ? <Badge tone="warn">{p.pending_events} to verify</Badge> : null}
             </div>
-            <div className="truncate text-[13px] text-ink-3">{projectLine(p)}</div>
+            <div className="truncate text-[13px] text-ink-3">{words && p.archived_at ? `Past client, ${projectLine(p)}` : projectLine(p)}</div>
             <div className="mt-3 text-[13px] tabular-nums text-ink-2">
               {p.open_tasks ? `${p.open_tasks} open ${p.open_tasks === 1 ? "ticket" : "tickets"}` : "No open tickets"}
               {p.needs_answer ? <span className="text-warn">{`, ${p.needs_answer} waiting on ${first}`}</span> : null}
@@ -205,6 +212,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title="Clients"
+        find={many ? <Input type="search" aria-label="Find a client" placeholder="Find a client" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => setFind(e.target.value)} /> : null}
         right={
           <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreate(true)}>
             New client
@@ -221,8 +229,13 @@ export function ProjectList({ nav }: { nav: VaNav }) {
         </Card>
       ) : (
         <>
-          {clients.length ? grid(clients) : null}
-          {past.length ? (
+          {words && found.length === 0 ? (
+            <p className="mt-4 text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">
+              No client named &quot;{words}&quot;.
+            </p>
+          ) : null}
+          {words ? (found.length ? grid(found) : null) : clients.length ? grid(clients) : null}
+          {!words && past.length ? (
             <div className="mt-6">
               <button className="btn flex items-center gap-1 rounded py-0.5 text-[15px] font-semibold hover:text-accent" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
                 <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", showPast && "rotate-90")} aria-hidden />
