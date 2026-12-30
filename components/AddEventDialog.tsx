@@ -886,7 +886,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
             <div id={whenId} className="mb-1 text-note font-medium text-ink-2">
               When was it?
             </div>
-            <div role="radiogroup" aria-labelledby={whenId} className="inline-flex max-w-full flex-wrap rounded-md border border-line-strong p-0.5">
+            <div role="radiogroup" aria-labelledby={whenId} className="inline-flex max-w-full flex-wrap rounded-md border border-control p-0.5">
               {(["today", "yesterday", "other"] as const).map((d) => (
                 <button key={d} type="button" role="radio" aria-checked={day === d} onClick={() => setDay(d)} className={cx("btn h-8 rounded px-3.5 text-read pointer-coarse:h-10", day === d ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}>
                   {d === "today" ? "Today" : d === "yesterday" ? "Yesterday" : "Earlier"}
@@ -903,7 +903,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       <div ref={formRef} className="space-y-4">
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Source type">
           {KINDS.map((k) => (
-            <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => choose(k.key)} className={cx("btn h-9 rounded-md border px-3 text-read-sm font-medium", kind === k.key ? "border-accent bg-accent-soft text-accent" : "border-line text-ink-2 hover:bg-page")}>
+            <button key={k.key} type="button" role="radio" aria-checked={kind === k.key} onClick={() => choose(k.key)} className={cx("btn h-9 rounded-md border px-3 text-read-sm font-medium", kind === k.key ? "border-accent bg-accent-soft text-accent" : "border-control text-ink-2 hover:bg-page")}>
               {k.name}
             </button>
           ))}

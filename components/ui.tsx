@@ -105,16 +105,17 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
   // A finger gets 44px and the same text at every size. The sizes differ in their padding only.
   const touch = "pointer-coarse:h-11";
   const sizes = { sm: "h-8 px-3 text-read-sm-up2 rounded-md", md: "h-9 px-4 text-read-up rounded-md", lg: "h-11 px-6 text-read-up rounded-md" }[size];
+  // Grey means "you cannot". A button that is working keeps its colour.
+  const off = disabled && !working;
   const variants = {
     // The border has the button's own colour. It is there so black and outlined buttons are the same width.
     primary: "bg-ink text-white border border-transparent hover:bg-[#2a2a2a]",
-    outline: "bg-white text-ink border border-line-strong hover:bg-[#f7f7f7]",
+    outline: cx("bg-white text-ink border hover:bg-[#f7f7f7]", off ? "border-line-strong" : "border-control"),
     ghost: "text-ink-2 hover:bg-black/5",
-    danger: "bg-white text-bad border border-[#e2a9a3] hover:bg-bad-soft",
+    danger: cx("bg-white text-bad border hover:bg-bad-soft", off ? "border-control-bad-off" : "border-control-bad"),
     link: "text-accent hover:underline !h-auto !px-0",
   }[variant];
-  // Grey means "you cannot". A button that is working keeps its colour.
-  const dim = disabled && !working && "opacity-50";
+  const dim = off && "opacity-50";
   // The spinner never changes the width: it stands where the icon was, or over the label, which keeps its place unseen.
   const mark = "absolute inset-0 m-auto animate-spin";
   return (
@@ -353,7 +354,7 @@ export function Fold({ open, onGone, enter, as = "div", className, children }: {
 /* ---------- Form ---------- */
 
 // On every touch screen the text is 16px, because a phone zooms the page when a smaller field takes the focus.
-const inputBase = "w-full rounded-md border border-[#cfd3d8] bg-white px-3 text-read-up2 placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-page";
+const inputBase = "w-full rounded-md border border-control bg-white px-3 text-read-up2 placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-page";
 // One line fields are tall enough for a finger there.
 const inputLine = "h-9 pointer-coarse:h-11";
 

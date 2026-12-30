@@ -830,7 +830,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                   <button
                     key={p.label}
                     type="button"
-                    className="btn min-h-7 rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:bg-page pointer-coarse:py-2 aria-disabled:!cursor-default"
+                    className="btn min-h-7 rounded-full border border-control px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:bg-page pointer-coarse:py-2 aria-disabled:!cursor-default"
                     aria-disabled={etaOut || undefined}
                     onClick={() => choose(p.value)}
                   >
@@ -956,7 +956,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
           <h3 className={heading}>Other conversations</h3>
           <div className="mt-2 flex flex-wrap gap-2">
             {others.map((e) => (
-              <button key={e.id} className="btn h-7 max-w-full truncate rounded-full border border-line px-2.5 text-xs tabular-nums text-accent hover:bg-accent-soft" onClick={() => nav.go("event", { id: e.id })}>
+              <button key={e.id} className="btn h-7 max-w-full truncate rounded-full border border-control px-2.5 text-xs tabular-nums text-accent hover:bg-accent-soft" onClick={() => nav.go("event", { id: e.id })}>
                 {e.title}, {dateOnly(e.occurred_at, tz)}
               </button>
             ))}

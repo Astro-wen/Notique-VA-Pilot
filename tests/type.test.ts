@@ -44,6 +44,9 @@ test("A screen of the User names the role of a text, not its size", () => {
     "components/UserMenu.tsx": ["text-xs"],
     "components/ui.tsx": ["text-[13px]"],
   };
-  for (const f of ["app/agent/page.tsx", "app/help/page.tsx", "app/login/page.tsx", "app/not-found.tsx", "app/p/page.tsx", ...tsx("components"), ...tsx("components/agent")])
+  const screens = ["app/agent/page.tsx", "app/help/page.tsx", "app/login/page.tsx", "app/not-found.tsx", "app/p/page.tsx", ...tsx("components"), ...tsx("components/agent")];
+  // A file elsewhere that begins to use the roles is held to them as well.
+  const others = ["app", "components"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).map((f) => `${dir}/${f}`)).filter((f) => f.endsWith(".tsx") && /\btext-(?:read|note|title)\b/.test(readFileSync(join(root, f), "utf8")));
+  for (const f of new Set([...screens, ...others]))
     assert.deepEqual(readFileSync(join(root, f), "utf8").match(/\btext-(?:\[[\d.]+(?:px|rem)\]|(?:xs|sm|base|lg|[2-9]?xl)\b)/g) ?? [], own[f] ?? [], f);
 });

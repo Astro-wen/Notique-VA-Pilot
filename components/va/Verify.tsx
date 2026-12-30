@@ -1685,7 +1685,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         }}
                       />
                     ) : (
-                      <button key={raw} disabled={readOnly} onClick={() => setRenaming(raw)} title="Rename this speaker" className="inline-flex h-7 items-center gap-1 rounded-full border border-line px-2.5 text-xs text-ink-2 hover:bg-page">
+                      <button key={raw} disabled={readOnly} onClick={() => setRenaming(raw)} title="Rename this speaker" className="inline-flex h-7 items-center gap-1 rounded-full border border-control px-2.5 text-xs text-ink-2 hover:bg-page disabled:border-line">
                         {speakerMap[raw] && speakerMap[raw] !== raw ? (
                           <>
                             <span className="text-ink-3">{raw} =</span> <span className="font-medium text-ink">{speakerMap[raw]}</span>
@@ -1919,7 +1919,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                       const given = detail.handed_over?.find((h) => h.id === f.id);
                       const offered = (days: string[]) =>
                         days.map((d) => (
-                          <button key={d} className="btn rounded-full border border-line px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:border-[#d0d0d0] pointer-coarse:min-h-11 pointer-coarse:px-3.5" onClick={() => saveDay(f, d)}>
+                          <button key={d} className="btn rounded-full border border-control px-2.5 py-0.5 text-xs tabular-nums text-ink-2 hover:border-ink-3 pointer-coarse:min-h-11 pointer-coarse:px-3.5" onClick={() => saveDay(f, d)}>
                             {dayName(d)}
                           </button>
                         ));
@@ -2487,7 +2487,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                 say("escalate", null);
                 setEscalate(r);
               }}
-              className="h-8 rounded-full border border-line px-3 text-[13px] hover:bg-page"
+              className="h-8 rounded-full border border-control px-3 text-[13px] hover:bg-page"
             >
               {r}
             </button>

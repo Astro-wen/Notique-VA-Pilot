@@ -391,7 +391,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
           <span id={`${labelId}whose`} className="mb-1 block text-note font-medium text-ink-2">
             Whose is the new contact?
           </span>
-          <div role="radiogroup" aria-labelledby={`${labelId}whose`} className="grid grid-cols-2 rounded-md border border-line-strong bg-white p-0.5">
+          <div role="radiogroup" aria-labelledby={`${labelId}whose`} className="grid grid-cols-2 rounded-md border border-control bg-white p-0.5">
             {[false, true].map((someone) => (
               <button
                 key={String(someone)}

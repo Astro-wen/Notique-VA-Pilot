@@ -74,7 +74,7 @@ const contact = (phone: string | null, email: string | null, message = "", onMai
 );
 
 /** The two answers she can give stand on every row, so they are outlined only on the row in hand. A finger has no pointer to rest there. */
-const quiet = "border border-transparent group-hover:border-line-strong group-focus-within:border-line-strong pointer-coarse:border-line-strong";
+const quiet = "border border-transparent group-hover:border-control group-focus-within:border-control pointer-coarse:border-control";
 
 /** Once a day the VA asks the user about what is waiting on them. */
 export function Checkin({ nav }: { nav: VaNav }) {

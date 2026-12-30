@@ -237,7 +237,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
         </div>
       ) : (
         <form id={formId} onSubmit={submit} onKeyDown={enterGuard} noValidate className="space-y-4">
-          <div role="radiogroup" aria-label="Role" className="grid grid-cols-3 rounded-md border border-line-strong p-0.5">
+          <div role="radiogroup" aria-label="Role" className="grid grid-cols-3 rounded-md border border-control p-0.5">
             {(["agent", "va", "admin"] as Role[]).map((r) => (
               <button key={r} type="button" role="radio" aria-checked={role === r} onClick={() => setRole(r)} className={cx("btn h-8 rounded text-sm pointer-coarse:h-10", role === r ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-black/5")}>
                 {ROLE_LABEL[r]}
@@ -284,7 +284,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
           {role === "va" && agents.length > 0 ? (
             <fieldset>
               <legend className="mb-1 text-[13px] font-medium text-ink-2">Serves</legend>
-              <div className="divide-y divide-line rounded-md border border-[#cfd3d8]">
+              <div className="divide-y divide-line rounded-md border border-control">
                 {agents.map((a) => (
                   <label key={a.id} className="flex h-10 cursor-pointer items-center gap-2.5 px-3 text-sm pointer-coarse:h-11">
                     <input type="checkbox" className="h-4 w-4 accent-[#0d0d0d]" checked={serves.includes(a.id)} onChange={(e) => setServes(e.target.checked ? [...serves, a.id] : serves.filter((id) => id !== a.id))} />

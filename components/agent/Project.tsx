@@ -127,7 +127,7 @@ function KindLine({ project, line, onSaved, onPast }: { project: Project; line: 
       </div>
       <Fold open={open} enter className={cx("basis-full", shared && "order-last")}>
         <div className="py-2 text-read-sm-up">
-          <div role="radiogroup" aria-label="Buyer or seller" className="inline-flex rounded-md border border-line-strong bg-white p-0.5">
+          <div role="radiogroup" aria-label="Buyer or seller" className="inline-flex rounded-md border border-control bg-white p-0.5">
             {KINDS.map((k) => {
               const on = (busy && busy !== "past" ? busy : picked) === k.value;
               return (
