@@ -419,25 +419,50 @@ export function Restored({ onClear, label = "Clear text" }: { onClear: () => voi
 
 /* ---------- Tabs ---------- */
 
+/**
+ * Tabs. The word chosen has the room of its bold letters before it is bold, and a number has its room before it comes, so no
+ * word ever moves. A tab that can have a number says so with `count`, also while the number is not known.
+ */
 export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: { key: T; label: string; count?: number }[]; value: T; onChange: (key: T) => void; className?: string }) {
+  // The tab the keyboard stands on. It is not opened by that: a tab can be a page of its own, and opening it can count as read.
+  const [on, setOn] = useState<T | null>(null);
+  const stop = [on, value].find((key) => tabs.some((t) => t.key === key)) ?? tabs[0]?.key;
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Alt and Left is the Back of the browser.
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const all = Array.from(e.currentTarget.children) as HTMLElement[];
+    const at = all.indexOf(e.target as HTMLElement);
+    const to = e.key === "ArrowLeft" ? (at || all.length) - 1 : e.key === "ArrowRight" ? (at + 1) % all.length : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : -1;
+    if (at < 0 || to < 0) return;
+    e.preventDefault();
+    all[to].focus();
+  };
   return (
-    // Only sideways: each tab lies 1 px over the line below, and for that the browser would draw a scrollbar of its own.
-    <div role="tablist" className={cx("flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line", className)}>
-      {tabs.map((t) => {
-        const active = t.key === value;
-        return (
-          <button
-            key={t.key}
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(t.key)}
-            className={cx("-mb-px flex h-10 pointer-coarse:h-11 shrink-0 items-center gap-1.5 border-b-2 text-note-lg", active ? "border-ink font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}
-          >
-            {t.label}
-            {typeof t.count === "number" && t.count > 0 ? <span className="rounded-full bg-[#e7e9ec] px-1.5 text-note-sm font-normal tabular-nums text-ink-2">{t.count}</span> : null}
-          </button>
-        );
-      })}
+    <div className={cx("border-b border-line", className)}>
+      {/* Only sideways: the line of the chosen tab lies 1 px over the line below, and for that the browser would draw a scrollbar of its own. */}
+      <div role="tablist" data-counts={tabs.some((t) => "count" in t) || undefined} onKeyDown={onKeyDown} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOn(null)} className="tabs -mb-px flex overflow-x-auto overflow-y-hidden">
+        {tabs.map((t) => {
+          const active = t.key === value;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={t.key === stop ? 0 : -1}
+              data-count={"count" in t ? (t.count ?? 0) > 99 ? "long" : "" : undefined}
+              onFocus={() => setOn(t.key)}
+              onClick={() => onChange(t.key)}
+              className={cx("tab flex h-10 shrink-0 items-center text-note-lg focus-visible:-outline-offset-2 pointer-coarse:h-11", active ? "font-semibold text-ink" : "text-ink-3 hover:text-ink data-pressed:text-ink-2")}
+            >
+              <span className="bold-room" data-label={t.label}>
+                {t.label}
+              </span>
+              {t.count ? <span className="tab-count">{t.count}</span> : null}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -2,8 +2,8 @@
 import { useEffect } from "react";
 import { motionMs } from "./ui";
 
-/** What answers a press with the grey of app/globals.css. */
-const ANSWERS = ".row-press";
+/** What answers a press with the grey of app/globals.css: a row, a card, a tab. */
+const ANSWERS = ".row-press, .tab";
 /** What takes a press for itself inside such a row. */
 const OWN = `a, button, input, select, textarea, summary, ${ANSWERS}`;
 /** A finger that moves this far is not pressing. */

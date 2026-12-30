@@ -463,6 +463,100 @@ button:disabled {
   color: var(--color-ink-2);
 }
 
+/* Tabs. Each one is its word with room around it, and the first word starts where the page does. In a row that counts, the
+   room after a word is wide enough for a number of three digits. On a phone only a tab that counts has that room, for two. */
+.tabs {
+  --tab-before: 8px;
+  --tab-after: 8px;
+  --tab-number: 6px;
+  gap: 4px;
+  margin-inline: calc(-1 * var(--tab-before));
+}
+
+.tabs[data-counts] {
+  --tab-after: 28px;
+}
+
+@media (width < 40rem) {
+  .tabs[data-counts] {
+    --tab-before: 6px;
+    --tab-after: 6px;
+    --tab-number: 3px;
+    gap: 0;
+    margin-right: -10px;
+  }
+
+  .tabs[data-counts] > .tab[data-count] {
+    --tab-after: 18px;
+  }
+
+  .tabs[data-counts] > .tab[data-count="long"] {
+    --tab-after: 26px;
+  }
+}
+
+.tab {
+  position: relative;
+  isolation: isolate;
+  /* The words stand over the line, not over the foot of the row. */
+  padding: 0 var(--tab-after) 2px var(--tab-before);
+}
+
+/* Bold or not, the word starts at the same place. */
+.tab > .bold-room {
+  justify-items: start;
+}
+
+/* The grey of a press lies behind the word, and behind its number when there is one. */
+.tab::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4px calc(var(--tab-after) - var(--tab-before)) 4px 0;
+  border-radius: 6px;
+  transition: background-color var(--motion-hover-out) var(--motion-ease);
+}
+
+.tab:has(.tab-count)::before {
+  right: 0;
+}
+
+.tab[data-pressed]::before {
+  background-color: var(--color-line);
+  transition-duration: 0s;
+}
+
+/* The line under the chosen word alone, so a number that comes late never changes it. A border, because a ground is taken
+   away where the system sets the colours. */
+.tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: var(--tab-before);
+  right: var(--tab-after);
+  bottom: 0;
+  border-bottom: 2px solid var(--color-ink);
+}
+
+/* A plain number, as beside a section. */
+.tab-count {
+  position: absolute;
+  left: calc(100% - var(--tab-after) + var(--tab-number));
+  color: var(--color-ink-3);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab[data-pressed] .tab-count {
+  color: var(--color-ink-2);
+}
+
+.tab[aria-selected="true"] .tab-count {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
 /* The arrow of what folds. It keeps time with the fold. The classes that turn it set `rotate`, not `transform`. */
 .turn {
   transition: rotate var(--motion-list-collapse) var(--motion-ease);

@@ -2785,7 +2785,7 @@ def strip_fits(browser, session):
 
 
 def presses(browser, session):
-    """What opens something answers a press: a row turns grey under the mouse, a key and a finger that rests or taps, and not when a scroll starts on it."""
+    """What opens something answers a press: a row turns grey under the mouse, a key and a finger that rests or taps, and not when a scroll starts on it. Arrows turn in the time of the fold, and tabs stand still."""
     before = copy.deepcopy(ME)
     S.update(fresh_state())
     errors = []
@@ -2874,21 +2874,24 @@ def presses(browser, session):
     two = page.evaluate("greys")
     touch("touchCancel")
     page.wait_for_timeout(300)
-    at = middle("Emil Duarte")
-    page.evaluate(WATCH)
-    # Thrown up the page. It still runs when the finger lands again.
-    for step in range(9):
-        touch("touchMove" if step else "touchStart", (at[0], at[1] - 200 + 50 * step))
-        page.wait_for_timeout(8)
-    touch("touchEnd")
-    page.wait_for_timeout(80)
-    page.evaluate("greys.length = 0")
-    touch("touchStart", at)
-    page.wait_for_timeout(200)
-    stopped = page.evaluate("greys"), page.evaluate("(at) => !!document.elementFromPoint(...at)?.closest('main li button')", at)
-    touch("touchCancel")
-    page.wait_for_timeout(300)
-    check("R119: a second finger ends the grey, and a finger that stops a moving page brings none", two == ["on", "off"] and stopped == ([], True), f"{two} {stopped}")
+    # Thrown up the page. It still runs when the finger lands again. On a slow machine it can have ended by then, and it is thrown once more.
+    page.evaluate("() => { window.ran = 0; window.gap = null; addEventListener('scroll', (e) => (ran = e.timeStamp), true); addEventListener('pointerdown', (e) => (gap = e.timeStamp - ran), true); }")
+    for _ in range(8):
+        at = middle("Emil Duarte")
+        for step in range(9):
+            touch("touchMove" if step else "touchStart", (at[0], at[1] - 200 + 50 * step))
+            page.wait_for_timeout(8)
+        touch("touchEnd")
+        page.wait_for_timeout(80)
+        page.evaluate(WATCH)
+        touch("touchStart", at)
+        page.wait_for_timeout(200)
+        stopped = page.evaluate("[greys, gap < 100]"), page.evaluate("(at) => !!document.elementFromPoint(...at)?.closest('main li button')", at)
+        touch("touchCancel")
+        page.wait_for_timeout(300)
+        if stopped[0][1] and stopped[1]:
+            break
+    check("R119: a second finger ends the grey, and a finger that stops a moving page brings none", two == ["on", "off"] and stopped == ([[], True], True), f"{two} {stopped}")
 
     # The short grey of a tap lives through the change of the focus that the tap brings.
     at = middle("Lena Beck")
@@ -2982,6 +2985,87 @@ def presses(browser, session):
     ctx, page = opened(f"/va?view=queue&agent={UID}")
     seen = under_mouse(page.locator(f"main [id$='{EV2}']"))
     check("R120: the line of a conversation does not look as if it opened, only its title does", seen == ([PLAIN] * 3, True), str(seen))
+    ctx.close()
+
+    # Tabs. Where each word starts, to a tenth of a pixel.
+    words = lambda page: page.locator("main [role=tab]").evaluate_all("""all => all.map((e) => { const text = document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode(), r = document.createRange(); r.selectNodeContents(text); return Math.round(r.getBoundingClientRect().left * 10) / 10; })""")
+    tab = lambda page, name: page.locator("main [role=tab]", has_text=name)
+    chosen = lambda page: page.locator("main [role=tab][aria-selected=true]").inner_text().split("\n")[0]
+    calls = []
+    held = []
+
+    def later(route):
+        body = json.loads(route.request.post_data or "{}")
+        calls.append(body.get("fn"))
+        if body.get("fn") == "vaTasks" and held is not None and len(held) == 0:
+            held.append(route)
+        else:
+            answer(route)
+
+    tickets.extend(dict(tickets[0], id=f"s{i}", number=801 + i, status="suggested") for i in range(12))
+    for name, size in (("the desk", dict(viewport={"width": 1440, "height": 900})), ("a phone", PHONE)):
+        held.clear()
+        ctx, page = opened(f"/va?view=projects&agent={UID}", **size)
+        page.route("**/api/rpc", later)
+        page.goto(f"{BASE}/va?view=tasks&agent={UID}")
+        tab(page, "Delivered").wait_for()
+        page.wait_for_timeout(500)
+        page.evaluate("document.fonts.ready")
+        numbers = lambda: [t.split("\n")[1:] for t in page.locator("main [role=tab]").all_inner_texts()]
+        states, said = [words(page)], [numbers()]
+        answer(held[0])
+        page.wait_for_function("document.querySelector('main [role=tab]').innerText.includes('6')")
+        states.append(words(page))
+        said.append(numbers())
+        for each in ("Suggested", "Delivered", "All", "Open"):
+            tab(page, each).click()
+            page.wait_for_function("(name) => document.querySelector('main [role=tab][aria-selected=true]').innerText.startsWith(name)", arg=each)
+            states.append(words(page))
+        check(f"R122: on {name} no word of the tabs moves when the numbers come or another tab is chosen", said == [[[], [], [], []], [["6"], ["12"], [], []]] and all(s == states[0] for s in states), f"{said} {states}")
+        ctx.close()
+    held = None
+
+    # A client's page. Files holds one that the VA has not seen, and opening that tab says it was seen.
+    files = [{"id": "new", "project_id": PID, "task_id": None, "event_id": None, "kind": "project", "status": "delivered", "name": "Offer.txt", "path": "a/b/offer.txt", "url": None, "size": 60, "mime": "text/plain", "note": None, "uploaded_by": UID, "uploaded_role": "agent", "uploaded_by_name": "Jarvis Lin", "created_at": NOW}]
+    pages["getProject"] = lambda: dict(handle("getProject", {}), tasks=tickets[:6] * 2, contacts=[], files=files, unopened=["files:new"])
+    ctx, page = opened(f"/va?view=project&agent={UID}&id={PID}&tab=profile")
+    page.route("**/api/rpc", later)
+    calls.clear()
+    tab(page, "Deal status").focus()
+    length = page.evaluate("history.length")
+    on = lambda: page.evaluate("document.activeElement.getAttribute('role') === 'tab' ? document.activeElement.innerText.split('\\n')[0] : null")
+    walk = []
+    for key in ("ArrowRight", "ArrowRight", "Alt+ArrowUp", "End", "ArrowRight", "ArrowLeft", "Home", "ArrowRight", "ArrowRight", "ArrowRight"):
+        page.keyboard.press(key)
+        walk.append(on())
+    page.wait_for_timeout(400)
+    quiet = chosen(page), "vaOpened" in calls, page.evaluate("history.length") - length, page.locator("main [role=tab][tabindex='0']").count()
+    page.keyboard.press("Enter")
+    for _ in range(50):
+        if chosen(page) == "Watches":
+            break
+        page.wait_for_timeout(100)
+    opened_by_key = chosen(page), on()
+    check("R122: the arrow keys, Home and End move along the tabs and open none, so a new file is still new and Back has no extra step", walk == ["Files", "Watches", "Watches", "Delivered", "Tickets", "Delivered", "Tickets", "Deal status", "Files", "Watches"] and quiet == ("Deal status", False, 0, 1), f"{walk} {quiet}")
+    check("R122: Enter opens the tab the keyboard stands on", opened_by_key == ("Watches", "Watches"), str(opened_by_key))
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("Tab")
+    outside = on()
+    page.keyboard.press("Shift+Tab")
+    check("R122: the row of tabs is one stop for the Tab key, and one comes back to the tab that is open", outside is None and on() == "Watches", f"{outside} {on()}")
+    ctx.close()
+
+    pages["getProject"] = lambda: dict(handle("getProject", {}), tasks=tickets[:6] * 2, contacts=[], needsInput=S["confirm"] + S["confirm"][:1])
+    ctx, page = opened(f"/va?view=project&agent={UID}&id={PID}&tab=tickets", **PHONE)
+    seen = page.locator("main [role=tablist]").evaluate("""e => { const r = document.createRange(); r.selectNodeContents(e.lastElementChild); const b = r.getBoundingClientRect(), s = e.getBoundingClientRect(); return [e.innerText.split('\\n').filter((t) => /^[0-9]+$/.test(t)), b.right <= s.right && b.right <= innerWidth - 4, e.scrollWidth - e.clientWidth, document.documentElement.scrollWidth - innerWidth]; }""")
+    check("R122: on a phone the five tabs of a client with their numbers are whole on the screen", seen == [["12", "3"], True, 0, 0], str(seen))
+    finger = ctx.new_cdp_session(page)
+    box = tab(page, "Files").bounding_box()
+    finger.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}]})
+    page.wait_for_timeout(200)
+    seen = [tab(page, "Files").evaluate("e => getComputedStyle(e, '::before').backgroundColor"), page.locator("main [role=tablist] .rounded-full").count()]
+    finger.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+    check("R122: a tab answers the finger, and its number is plain", seen == [PRESSED, 0], str(seen))
     ctx.close()
 
     check("No script errors where rows are pressed", not errors, "; ".join(errors)[:300])
