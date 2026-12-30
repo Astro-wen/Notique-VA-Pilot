@@ -1724,6 +1724,10 @@ def her_requests(browser, session):
     page.click("[data-modal] button:text-is('Back')")
     page.wait_for_selector("[data-modal] button:has-text('Recording')")
     page.click("[data-modal] button[aria-label='Close']")
+    # The photo is still held behind the step back, so leaving asks first.
+    page.wait_for_selector("[data-modal] >> text=The file you chose will be lost.")
+    page.wait_for_timeout(450)
+    page.click("[data-modal] button:text-is('Discard')")
     page.wait_for_selector("[data-modal]", state="detached")
 
     # hu2-03: an edit of one request is not the end of the words kept for another. The day is sent only when the User changed it.
@@ -4913,6 +4917,70 @@ def leaving(browser, session):
     check("R101: with another name for the client it asks, and Discard clears what was typed", asked == WORDS and fields(page)[0] == PROJECT["client_name"] and "206 555 0144" not in fields(page) and not line(page), f"{asked} {fields(page)}")
     ctx.close()
     pages.clear()
+
+    # Add conversation on the phone.
+    ctx, page = opened(f"/agent?project={PID}", **PHONE)
+    TAPE = {"name": "walk.m4a", "mimeType": "audio/mp4", "buffer": b"sound"}
+    say = lambda: begin(page, lambda: page.click("main button:text-is('Add conversation')"))
+    kind = lambda name: page.locator("[data-modal] li button", has_text=name).click()
+    step_back = lambda: page.click("[data-modal] button:text-is('Back')")
+    has = lambda words: words in top(page).inner_text()
+    pick = lambda file: page.set_input_files("[data-modal] input[type=file]", file)
+    say()
+    kind("Recording")
+    pick(TAPE)
+    out(page, "close")
+    asked = dialogs(page) and asks(page)
+    if asked:
+        answer_it(page, "Keep editing")
+    there = dialogs(page) == 1 and has("walk.m4a")
+    out(page, "back")
+    shut(page)
+    say()
+    kind("Recording")
+    check("R102: a chosen recording is asked about. Keep editing leaves it there, and Discard lets it go", asked == FILE and there and not has("walk.m4a"), f"{asked} {there}")
+    pick(TAPE)
+    step_back()
+    kind("Recording")
+    check("R102: a step back and the same kind again brings the recording back", has("walk.m4a"), top(page).inner_text())
+    if not has("walk.m4a"):
+        pick(TAPE)
+    step_back()
+    kind("Note")
+    top(page).locator("textarea").fill("Call Dana")
+    out(page, "escape")
+    first = dialogs(page)
+    shut(page)
+    say()
+    note = lambda: next(iter(fields(page)), None)
+    check("R102: another kind drops it, and a short note is kept without a question, and says so", first == 0 and note() == "Call Dana" and line(page), f"{first} {fields(page)}")
+    if line(page):
+        step_back()
+    kind("File or photo")
+    pick(PHOTO)
+    out(page, "close")
+    asked = dialogs(page) and asks(page)
+    if asked:
+        answer_it(page, "Keep editing")
+        top(page).locator("button[aria-label='Remove leak.png']").click()
+        out(page, "close")
+    first = dialogs(page)
+    shut(page)
+    say()
+    check("R102: a note and a photo are both named. With the photo taken out it closes, and the note is kept", (asked, first, note()) == (BOTH, 0, "Call Dana"), f"{asked} {first} {fields(page)}")
+    if line(page):
+        step_back()
+    kind("Recording")
+    pick(TAPE)
+    page.locator("[data-modal] button[aria-label='Remove walk.m4a']").click(timeout=2000) if page.locator("[data-modal] button[aria-label='Remove walk.m4a']").count() else None
+    check("R102: one recording can be taken out as well", not has("walk.m4a"), top(page).inner_text())
+    if not has("walk.m4a"):
+        pick(TAPE)
+    out(page, "close")
+    shut(page)
+    say()
+    check("R102: Discard clears the note too, as the question said", not dialogs(page) or (not line(page) and has("Text messages")), top(page).inner_text())
+    ctx.close()
 
     check("No script errors on the way out of the dialogs", not errors, "; ".join(errors)[:300])
     ME.clear()

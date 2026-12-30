@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileAudio, FileText, MessageSquareText, NotebookPen, Paperclip, Trash2, Upload } from "lucide-react";
 import { ANSWER_KEY, DRAFT_KEY, adoptDraft, readDraft, writeDraft, type AddKind } from "@/lib/client/addDraft";
 import { ApiError, MAX_UPLOAD_MB, SEND_MS, rpc, uploadProblem } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { byWhen, fileSize, fromLocalInput, toLocalInput, tzAbbr } from "@/lib/client/format";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import { NONE } from "@/lib/ownCard";
@@ -181,6 +182,8 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   const [tried, setTried] = useState<Try | null>(null);
   // What the device keeps of the files on their way: under which name, since when the server knows of them, and which earlier tries they took the place of.
   const mark = useRef<{ id: string; asked?: number; task?: string; took: NotSent[] } | null>(null);
+  // What was chosen before the step back to the five kinds. The same kind brings it back, another one drops it. So no file is out of sight while something else is sent.
+  const [held, setHeld] = useState<{ kind: AddKind; files: File[]; stamp: number | null; mark: typeof mark.current } | null>(null);
   const hasDraft = useRef(false);
   // On the way in, the fields still hold what stood there the last time the dialog was open.
   const opening = useRef(false);
@@ -213,6 +216,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     setStamp(null);
     setMemo(false);
     setFiles([]);
+    setHeld(null);
     setText(start);
     setHelp(false);
     setRestored(false);
@@ -297,10 +301,12 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
   function choose(next: AddKind | null) {
     if (next === kind) return;
     setKind(next);
+    setHeld(!next && kind && files.length ? { kind, files, stamp, mark: mark.current } : null);
+    const back = held?.kind === next ? held : null;
     // Another kind of thing is another one, and does not take the place of what failed.
-    mark.current = null;
-    setFiles([]);
-    setStamp(null);
+    mark.current = back?.mark ?? null;
+    setFiles(back?.files ?? []);
+    setStamp(back?.stamp ?? null);
     setHelp(false);
     if (fileRef.current) fileRef.current.value = "";
     setProblem(null);
@@ -622,18 +628,24 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     tell(outcome);
     onClose();
   }
-  /** Closed with the X, Escape or a tap outside, which can be a slip: a note of some length waits on the device for next time. */
+  /** Closed with the X, Escape, a tap outside or Back, which can be a slip: the words wait on the device for next time. */
   function dismiss() {
-    if (!blank && text.trim().length >= 20) {
-      tell(outcome);
-      onClose();
-    } else leave();
+    if (blank) return leave();
+    // Left where the words are out of sight: what was typed since goes with them.
+    if (wordless || !kind) writeDraft(slot, scope, { kind: readDraft(slot, scope)?.kind ?? "note", projectId, newClient, title, text, ...(user ? { day } : {}), when, tried });
+    tell(outcome);
+    onClose();
   }
   /** Leaving after it went through: the page behind learns about it now. */
   function finish() {
     tell(outcome);
     onClose();
   }
+
+  // Words are kept, and with them the name and the title. A file cannot be, and Discard then clears all of it.
+  const chosen = files.length > 0 || !!held;
+  const beside = (projectId === "new" && newClient.trim() !== (again && !again.pid ? again.client.trim() : "")) || title.trim() !== (answer ? `${answer.name}'s answer` : "");
+  const losing = phase !== "form" || busy ? false : asksToLeave({ words: chosen ? !blank || beside : blank && beside, file: chosen });
 
   const current = KINDS.find((k) => k.key === kind) ?? null;
   const pct = progress ? (progress.total ? Math.min(100, Math.round((progress.sent / progress.total) * 100)) : 0) : 0;
@@ -724,9 +736,20 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
                     <Trash2 className="h-4 w-4" />
                   </IconButton>
                 ) : (
-                  <Button size="sm" onClick={browse}>
-                    Change
-                  </Button>
+                  <>
+                    <Button size="sm" onClick={browse}>
+                      Change
+                    </Button>
+                    <IconButton
+                      label={`Remove ${f.name}`}
+                      onClick={() => {
+                        setFiles([]);
+                        setStamp(null);
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </IconButton>
+                  </>
                 )}
               </li>
             ))}
@@ -933,7 +956,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
 
   // Sent once more, the button keeps its words and with them its width, or a second tap on its edge would meet Cancel.
   const sendLabel = problem?.where === "send" || (phase === "sending" && retry) ? "Try again" : assistant ? `Send to ${assistant}` : "Send";
-  /** The form has only just come back, under a finger that still taps Cancel. Back stands there now, and drops the file, or after "Try again" the wider Send, which sends it once more. */
+  /** The form has only just come back, under a finger that still taps Cancel. Back stands there now, or after "Try again" the wider Send, which sends it once more. */
   const justBack = () => performance.now() - backAt.current < 800;
 
   const footer =
@@ -986,7 +1009,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     );
 
   return (
-    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} title={user && kind && phase === "form" ? (known ? `${current!.name} ${current!.link} ${known}` : current!.name) : (heading ?? (userName ? `Add a conversation for ${userName}` : "Add conversation"))} wide={!user} footer={footer}>
+    <Modal open={open} onClose={phase === "done" ? finish : busy ? () => {} : dismiss} losing={losing} onDiscard={leave} title={user && kind && phase === "form" ? (known ? `${current!.name} ${current!.link} ${known}` : current!.name) : (heading ?? (userName ? `Add a conversation for ${userName}` : "Add conversation"))} wide={!user} footer={footer}>
       {body}
     </Modal>
   );
