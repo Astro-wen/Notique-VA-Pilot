@@ -100,7 +100,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
         {fact.evidence.length ? "Quote" : "Source"}
       </button>
     ) : null;
-  const chevron = <ChevronDown className={cx("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />;
+  const chevron = <ChevronDown className={cx("h-3 w-3 shrink-0 turn", open && "rotate-180")} aria-hidden />;
   return (
     // On a phone the action sits under the note, so the note keeps the full width.
     <div className="py-3 sm:flex sm:items-start sm:gap-3">
@@ -610,7 +610,7 @@ function SectionRow({ label, count, mark, open, onToggle }: { label: string; cou
           <span className="ml-2 text-note font-normal tabular-nums text-ink-3">{count}</span>
         </span>
         {mark}
-        <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", open && "rotate-180")} aria-hidden />
+        <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 turn", open && "rotate-180")} aria-hidden />
       </button>
     </h3>
   );

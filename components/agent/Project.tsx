@@ -121,7 +121,7 @@ function KindLine({ project, line, onSaved, onPast }: { project: Project; line: 
       <div ref={row} className="text-note-up">
         <button className={cx("btn row-press -mx-1.5 inline-flex items-center gap-1 rounded-md px-1.5 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "text-read-sm-up2 font-medium text-accent")} aria-expanded={open} onClick={toggle}>
           {known ? line : other ? "Other" : "Buyer or seller?"}
-          <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
+          <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 turn", open && "rotate-180")} aria-hidden />
         </button>
         {!known && line ? <span className="ml-2 text-ink-3">{line}</span> : null}
       </div>
@@ -336,7 +336,7 @@ function Requests({
             <span className="min-w-0 flex-1 text-read-up font-medium tabular-nums">
               {cancelled.length} cancelled {cancelled.length === 1 ? "request" : "requests"}
             </span>
-            <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showCancelled && "rotate-180")} aria-hidden />
+            <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 turn", showCancelled && "rotate-180")} aria-hidden />
           </button>
           <Fold open={showCancelled} enter>
             <ul className="divide-y divide-line border-t border-line">{items(cancelled)}</ul>

@@ -246,7 +246,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
           {!words && past.length ? (
             <div className="mt-6">
               <button className="btn row-press -mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[15px] font-semibold hover:text-accent" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
-                <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", showPast && "rotate-90")} aria-hidden />
+                <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3 turn", showPast && "rotate-90")} aria-hidden />
                 <span>
                   Past clients
                   <span className="ml-1.5 font-normal tabular-nums text-ink-3">{past.length}</span>
@@ -644,7 +644,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
               return (
                 <div key={g.key}>
                   <button className={"btn row-press -mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[15px] font-semibold hover:text-accent"} aria-expanded={isOpen} onClick={() => setShown((v) => ({ ...v, [g.key]: !isOpen }))}>
-                    <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", isOpen && "rotate-90")} aria-hidden />
+                    <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3 turn", isOpen && "rotate-90")} aria-hidden />
                     <span>
                       {g.label}
                       <span className="ml-1.5 font-normal tabular-nums text-ink-3">{g.rows.length}</span>

@@ -2934,6 +2934,15 @@ def presses(browser, session):
     check("R119: with a mouse a row has the hover grey, the darker one at once when it is pressed, and none for the other button or once the mouse has left", [over, other, down, left] == [HOVER, HOVER, PRESSED, PLAIN], f"{over} {other} {down} {left}")
     ctx.close()
 
+    # The arrow of what folds.
+    turned = {}
+    for motion in ("no-preference", "reduce"):
+        ctx, page = opened("/help", reduced_motion=motion)
+        turned[motion] = page.locator("main li button[aria-expanded]").first.evaluate("""async (e) => { e.click(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const arrow = e.querySelector('svg'); return [arrow.getAnimations().map((a) => [a.transitionProperty, a.effect.getTiming().duration, a.effect.getTiming().easing]), getComputedStyle(arrow).rotate !== 'none']; }""")
+        ctx.close()
+    check("R121: the arrow of a question turns in the time of the fold, and with reduced motion it stands turned at once", turned == {"no-preference": [[["rotate", 200, "cubic-bezier(0.22, 1, 0.36, 1)"]], True], "reduce": [[], True]}, str(turned))
+
     # The VA's tickets, an open ticket and the clients.
     ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
     tickets = [dict(S["tasks"][1], id=f"t{i}", number=701 + i, title=f"Order yard sign {i + 1}", status="received", origin_fact_id=None) for i in range(6)]

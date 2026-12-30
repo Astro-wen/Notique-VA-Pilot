@@ -33,3 +33,9 @@ test("What fills its line and starts at the left is a row, and answers a press",
   assert.ok(rows.length > 10);
   for (const { file, text } of rows.filter((r) => r.file !== MENU)) assert.ok(words(text).some((w) => w.includes("row-press")), `${file}: ${text.trim()}`);
 });
+
+test("Every arrow that folds turns on the clock of the fold", () => {
+  const arrows = lines.filter(({ text }) => /\brotate-(180|90)\b/.test(text));
+  assert.equal(arrows.length, 14);
+  for (const { file, text } of arrows) assert.ok(words(text).some((w) => w.includes("turn")), `${file}: ${text.trim()}`);
+});

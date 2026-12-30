@@ -121,7 +121,7 @@ function Question({ q, a }: { q: string; a: string }) {
     <li>
       <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="row-press flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left font-medium">
         <span className="min-w-0 flex-1">{q}</span>
-        <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3", open && "rotate-180")} />
+        <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3 turn", open && "rotate-180")} />
       </button>
       <Fold open={open} enter>
         <p id={id} className="px-4 pb-3.5 text-read text-ink-2 [overflow-wrap:anywhere]">
@@ -173,7 +173,7 @@ function ForVAs({ topics }: { topics: Topic[] }) {
       <Card className="overflow-hidden">
         <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="row-press flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left font-medium">
           <span className="min-w-0 flex-1">For your VAs</span>
-          <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3", open && "rotate-180")} />
+          <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3 turn", open && "rotate-180")} />
         </button>
       </Card>
       <Fold open={open} enter>

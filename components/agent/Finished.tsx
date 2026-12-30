@@ -17,7 +17,7 @@ export function Finished({ projects, tz, onOpen }: { projects: ProjectListItem[]
         <span className="min-w-0 flex-1 text-read-up font-medium">
           Finished in the last 14 days<span className="ml-2 text-note font-normal tabular-nums text-ink-3">{done.length}</span>
         </span>
-        <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", open && "rotate-180")} aria-hidden />
+        <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 turn", open && "rotate-180")} aria-hidden />
       </button>
       <Fold open={open} enter>
         <ul className="divide-y divide-line border-t border-line">

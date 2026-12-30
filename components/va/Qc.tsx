@@ -28,7 +28,7 @@ function Bar({ label, value, total, open, onToggle }: { label: string; value: nu
       <div className="flex items-baseline gap-3 text-[13px] tabular-nums">
         <span className="flex flex-1 items-center gap-1 text-ink-2">
           {label}
-          {onToggle ? <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", open && "rotate-90")} aria-hidden /> : null}
+          {onToggle ? <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3 turn", open && "rotate-90")} aria-hidden /> : null}
         </span>
         <span className={cx("font-semibold", value === 0 && "text-ink-3")}>{value}</span>
         <span className="w-10 text-right text-ink-3">{pct}%</span>

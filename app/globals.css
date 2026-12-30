@@ -463,6 +463,17 @@ button:disabled {
   color: var(--color-ink-2);
 }
 
+/* The arrow of what folds. It keeps time with the fold. The classes that turn it set `rotate`, not `transform`. */
+.turn {
+  transition: rotate var(--motion-list-collapse) var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn {
+    transition: none;
+  }
+}
+
 /* Grey means "you cannot". A busy button is working, so it keeps its colour and a plain cursor. */
 button[aria-busy="true"][aria-disabled="true"] {
   cursor: default;

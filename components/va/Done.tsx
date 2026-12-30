@@ -12,7 +12,7 @@ export function FoldedLine({ title, count, open, onToggle, children }: { title: 
   return (
     <section aria-label={title} className="pt-5">
       <button type="button" className="btn row-press -mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[15px] font-semibold hover:text-accent pointer-coarse:min-h-11" aria-expanded={open} onClick={onToggle}>
-        <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3 transition-transform", open && "rotate-90")} aria-hidden />
+        <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3 turn", open && "rotate-90")} aria-hidden />
         <span>
           {title}
           {count === undefined ? null : <span className="ml-1.5 font-normal tabular-nums text-ink-3">{count}</span>}

@@ -147,7 +147,7 @@ export function Clients({ clients, offered = [], notRead = [], va, user, tz, onO
                   <span className="min-w-0 flex-1 text-read-up font-medium">
                     Past clients<span className="ml-2 text-note font-normal tabular-nums text-ink-3">{past.length}</span>
                   </span>
-                  <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showPast && "rotate-180")} aria-hidden />
+                  <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 turn", showPast && "rotate-180")} aria-hidden />
                 </button>
                 <Fold open={showPast} enter>
                   <ul className="divide-y divide-line border-t border-line">{rows(past)}</ul>
