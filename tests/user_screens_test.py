@@ -4734,6 +4734,17 @@ def one_clock(browser, session):
     files.page.locator("[role=tab]:has-text('Files')").tap()
     files.page.get_by_role("button", name="Remove", exact=True).tap()
 
+    # Undo by mouse gives the focus back to the button, and the mouse presses that one again: no key is in it.
+    mouse = Seat(f"/agent?project={PID}", dict(own, answerFact=lambda a: {"ok": True}), wait="h1:has-text('Dana Whitfield')")
+    box = mouse.page.locator("textarea[aria-label^='Your answer: Would Dana']")
+    box.fill("Only in Irvine.")
+    box.press("Enter")
+    undo(mouse, "Sent to VA1.").click()
+    box.wait_for()
+    mouse.page.locator("button:text-is('Send answer'):focus").wait_for()
+    mouse.press(mouse.page.locator("button:has-text('Send answer')"))
+    mouse.line("Sent to VA1.").wait_for()
+
     yes = at_client()
     yes.page.keyboard.press("Tab")
     yes.page.locator("button:text-is('That is right')").focus()
@@ -4776,6 +4787,7 @@ def one_clock(browser, session):
 
     files.page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began) * 1000)))
     check("R109: a removed address waits while the mouse is on its line", card.line("Removed dana@example.test.").count() == 1 and card.sent("removeClientContact") == [], str(card.sent("removeClientContact")))
+    check("R107: answered with the mouse the line goes by itself, also when a key was used before", until(lambda: not mouse.line("Sent to VA1.").count()), mouse.on())
     check("R109: with the mouse away it goes once, when its line goes", quick.sent("removeClientContact") == [{"project_id": PID, "contact_id": "k1"}] and quick.line("Removed dana@example.test.").count() == 0, str(quick.sent("removeClientContact")))
     check("R108: a file removed with a finger goes once, when its line goes", until(lambda: files.sent("deleteFile") == [{"file_id": "f1"}] and files.line("Removed Survey.pdf.").count() == 0), str(files.sent("deleteFile")))
     check("R107: answered with a key, the keyboard stands on Undo and the line stays", at_undo == "Undo" and yes.line("Added.").count() == 1 and yes.on() == "Undo", f"{at_undo} {yes.on()}")

@@ -52,6 +52,13 @@ export function undoClock(over: () => void, now: () => number = () => performanc
   };
 }
 
+/** The last press was a key. The browser goes on marking the focus as the keyboard's when a button that had it is pressed with the mouse. */
+let keyed = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", () => (keyed = true), true);
+  window.addEventListener("pointerdown", () => (keyed = false), true);
+}
+
 /**
  * Holds the clock while the mouse has moved on `line`, while a press is down on it, or while the keyboard is in it. A mouse
  * that only lies there, because the line opened under it, is no hand on Undo. Returns what ends that.
@@ -70,7 +77,7 @@ export function holdUnder(line: HTMLElement, clock: UndoClock): () => void {
   window.addEventListener("pointerup", lifted, how);
   window.addEventListener("pointercancel", lifted, how);
   // A press of the mouse or a finger leaves the focus on Undo too. Only the keyboard's own focus is a hand on it.
-  line.addEventListener("focusin", () => here() && line.querySelector(":focus-visible") && clock.hold(keys), how);
+  line.addEventListener("focusin", () => here() && keyed && line.querySelector(":focus-visible") && clock.hold(keys), how);
   line.addEventListener("focusout", (e) => !line.contains(e.relatedTarget as Node | null) && clock.release(keys), how);
   window.addEventListener("blur", free, how);
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && free(), how);
