@@ -193,7 +193,7 @@ export function Home({
             >
               All clients
             </SectionTitle>
-            <Clients clients={clientsOnly(projects)} offered={offered} notRead={notReadTold} va={va} tz={tz} onOpen={(id) => onOpen(id)} />
+            <Clients clients={clientsOnly(projects)} offered={offered} notRead={notReadTold} va={va} tz={tz} onOpen={onOpen} />
           </section>
         </>
       ) : null}

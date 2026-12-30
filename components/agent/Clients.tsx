@@ -3,9 +3,10 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { agoWords } from "@/lib/client/format";
 import { currentClients } from "@/lib/ownCard";
-import { offers } from "@/lib/client/who";
+import { offerLine } from "@/lib/client/offer";
 import { hasWords } from "@/lib/client/words";
 import type { ProjectListItem } from "@/lib/types";
+import { RowTitle } from "../Amounts";
 import { Button, Card, Fold, Input, cx } from "../ui";
 
 /** From this many clients on they can be searched, and this many stand before "Show all". */
@@ -20,6 +21,11 @@ const NOT_READ = 3;
 /** The clients the assistant has offers for that wait for a yes. Those on a past one stay on its row. */
 export const offering = (projects: ProjectListItem[]): ProjectListItem[] => currentClients(projects).filter((p) => p.suggested);
 
+/** What the assistant can do for this client. */
+function Offer({ client: { offer, suggested = 1 }, va }: { client: ProjectListItem; va: string | null }) {
+  return offer ? <RowTitle title="" parts={offerLine(va, offer, suggested)} /> : null;
+}
+
 /** What the assistant offers, by client, right under the heading that says nothing waits. Each opens the client at the offers. */
 export function Offers({ clients, va, onOpen }: { clients: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; onOpen: (id: string) => void }) {
   const [all, setAll] = useState(false);
@@ -32,7 +38,7 @@ export function Offers({ clients, va, onOpen }: { clients: ProjectListItem[]; /*
             <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={() => onOpen(p.id)}>
               <span className="min-w-0 flex-1">
                 <span className="mb-0.5 block [overflow-wrap:anywhere] text-[15px] font-semibold">{p.client_name}</span>
-                <span className="block text-sm tabular-nums text-ink-2">{offers(p.suggested ?? 0, va)}</span>
+                <span className="block [overflow-wrap:anywhere] text-sm tabular-nums text-ink-2"><Offer client={p} va={va} /></span>
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
             </button>
@@ -83,7 +89,7 @@ export function NotRead({ clients, shown, alone, va, className, onAll, onOpen }:
 }
 
 /** All clients of the User, the one spoken to last first, with the past ones folded at the end. A search looks through both. */
-export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }: { clients: ProjectListItem[]; /** Those whose offers stand at the top of home already. */ offered?: ProjectListItem[]; /** Those whose conversation that could not be read stands there. */ notRead?: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; tz?: string; onOpen: (id: string) => void }) {
+export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }: { clients: ProjectListItem[]; /** Those whose offers stand at the top of home already. */ offered?: ProjectListItem[]; /** Those whose conversation that could not be read stands there. */ notRead?: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; tz?: string; onOpen: (id: string, at?: { show: string }) => void }) {
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [showPast, setShowPast] = useState(false);
@@ -94,7 +100,9 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
   const words = many ? find.trim() : "";
   const found = words ? [...current, ...past].filter((p) => hasWords(p.client_name, words)) : all ? current : current.slice(0, MANY);
   if (clients.length === 0) return <p className="mt-1 text-[13px] text-ink-2 pointer-coarse:text-sm">No clients yet.</p>;
-  const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} told={offered.includes(p)} failTold={notRead.includes(p)} va={va} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => onOpen(p.id)} />);
+  // The row of a client with an offer opens the client there.
+  const names = (p: ProjectListItem) => !!p.offer && !offered.includes(p);
+  const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} offers={names(p)} failTold={notRead.includes(p)} va={va} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => (names(p) ? onOpen(p.id, { show: "offers" }) : onOpen(p.id))} />);
   return (
     <>
       {many ? <Input type="search" className="mt-2" aria-label="Find a client" placeholder="Find a client" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => setFind(e.target.value)} /> : null}
@@ -131,7 +139,7 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
   );
 }
 
-function Row({ client: p, told, failTold, va, tz, marked, onOpen }: { client: ProjectListItem; told: boolean; failTold: boolean; va: string | null; tz?: string; marked: boolean; onOpen: () => void }) {
+function Row({ client: p, offers, failTold, va, tz, marked, onOpen }: { client: ProjectListItem; /** It says what the assistant offers. */ offers: boolean; failTold: boolean; va: string | null; tz?: string; marked: boolean; onOpen: () => void }) {
   const small = "mt-0.5 block text-[13px] tabular-nums text-ink-3 pointer-coarse:text-sm";
   // What waits on her is said above.
   const failed = (p.failed_events ?? 0) - (p.waiting ?? []).filter((r) => r.kind === "unread").length;
@@ -143,7 +151,7 @@ function Row({ client: p, told, failTold, va, tz, marked, onOpen }: { client: Pr
           {marked ? <span className={small}>Past client</span> : null}
           <span className={small}>{p.last_activity ? `Last conversation ${agoWords(p.last_activity, tz)}` : "No conversations yet"}</span>
           {failed > 0 && !failTold ? <span className={small}>Could not read {failed === 1 ? "a conversation" : `${failed} conversations`}</span> : null}
-          {p.suggested && !told ? <span className="mt-0.5 block text-[13px] tabular-nums text-accent pointer-coarse:text-sm">{offers(p.suggested, va)}</span> : null}
+          {offers ? <span className="mt-0.5 block [overflow-wrap:anywhere] text-[13px] tabular-nums text-accent pointer-coarse:text-sm"><Offer client={p} va={va} /></span> : null}
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
       </button>

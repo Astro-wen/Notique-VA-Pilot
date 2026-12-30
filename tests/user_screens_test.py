@@ -106,7 +106,7 @@ def handle(fn, a):
     if fn == "listProjects":
         ts = visible_tasks()
         return [dict(PROJECT, event_count=2, pending_events=1, open_tasks=len(ts), needs_answer=int(bool(S.get("question"))), waiting=waiting_rows(),
-                     suggested=sum(t["status"] == "suggested" for t in ts), in_progress=sum(t["status"] == "received" for t in ts),
+                     suggested=sum(t["status"] == "suggested" for t in ts), offer=next(({"title": t["title"]} for t in ts if t["status"] == "suggested"), None), in_progress=sum(t["status"] == "received" for t in ts),
                      with_assistant=[{"id": t["id"], "title": t["title"], "title_parts": t.get("title_parts"), "eta": t["eta"], "status": t["status"], "promised": promised(t), "day_kind": t.get("day_kind"), "day_time": t.get("day_time"), "is_request": bool(t.get("is_request")), "seen_by": t.get("seen_by"), "description": t["description"].split("\n")[0], "maybe_dropped": t.get("maybe_dropped")} for t in ts if t["status"] == "received"],
                      failed_events=len(S.get("not_read", [])), not_read=S.get("not_read", []), to_confirm=sum(f["section"] != "questions" for f in S["confirm"]), last_activity=NOW)]
     if fn == "getProject":
@@ -242,7 +242,7 @@ def main():
         t = text()
         top = page.inner_text("[data-tour='home-waiting']")
         check("Home reads out the question on a note, and counts only the other note", "VA1 has a question" in top and "Would Dana consider a condo" in top and "1 note to confirm" in top, top)
-        check("A suggestion waits on nobody. It stands quietly on the client's row", "can do" not in top and "VA1 can do 1 thing for you" in page.inner_text("[data-tour='project-list']"), t[:300])
+        check("A suggestion waits on nobody. It stands quietly on the client's row", "VA1 can" not in top and "VA1 can prepare a call sheet for the listing agent" in page.inner_text("[data-tour='project-list']"), t[:300])
         check("The heading is followed by what waits, and the button stands above it", page.locator("[data-tour='add-conversation']").bounding_box()["y"] < page.locator("h1").bounding_box()["y"] < page.locator("[data-tour='home-waiting']").bounding_box()["y"])
         check("Home shows the requests already with the assistant", "Build the Tustin and Irvine shortlist" in t)
         first = page.locator("[data-tour='home-with'] li").first.inner_text()
@@ -1264,8 +1264,8 @@ def clients(browser, session):
     S.update(fresh_state())
     names = ["Walt Jensen", "Nora Beck", "Lena Duarte", "Irene Sato", "Hugo Marchetti", "Emil Fontaine", "Dora Lindqvist", "Ben Okafor", "Adele Novak", "Kim Aoki", "Olga Ruiz"]
     rows = [dict(PROJECT, id=f"c{i}", client_name=n, event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[]) for i, n in enumerate(names)]
-    rows.append(dict(rows[0], id="old", client_name="Jonas Pike", archived_at=NOW, suggested=1))
-    rows[2]["suggested"] = 2
+    rows.append(dict(rows[0], id="old", client_name="Jonas Pike", archived_at=NOW, suggested=1, offer={"title": "Report on the roof"}))
+    rows[2].update(suggested=2, offer={"title": "Compare lenders for a $540,000 purchase.", "title_parts": [{"text": "Compare lenders for a "}, {"text": "$540,000", "now": "$560,000"}, {"text": " purchase."}]})
     days = ["2026-12-14", "2026-12-15", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-21"]
     rows[0]["coming"] = [{"id": "f0000004-0000-4000-8000-000000000004" if i == 1 else f"n{i}", "day": d, "text": f"Something on day {i}.", "unverified": i == 2} for i, d in enumerate(days)]
     rows[1]["finished"] = [{"id": "d1", "title": "Pull the tax record", "delivered_at": "2026-12-10T18:00:00Z", "by": "Toby"}]
@@ -1316,7 +1316,8 @@ def clients(browser, session):
         page.wait_for_timeout(300)
 
     top = page.locator("[data-tour='home-offers']")
-    check("ud2j-3: with nothing waiting an offer stands right under the heading, once, and one on a past client does not", " ".join(top.inner_text().split()) == "Lena Duarte VA1 can do 2 things for you" and main().count("can do 2 things") == 1 and page.locator("h1").bounding_box()["y"] < top.bounding_box()["y"] < page.locator("h2").first.bounding_box()["y"], main()[:300])
+    check("ud2j-3: with nothing waiting an offer stands right under the heading, once, and one on a past client does not", " ".join(top.inner_text().split()) == "Lena Duarte VA1 can compare lenders for a $540,000 $560,000 purchase and do 1 other thing" and main().count("VA1 can") == 1 and page.locator("h1").bounding_box()["y"] < top.bounding_box()["y"] < page.locator("h2").first.bounding_box()["y"], main()[:300])
+    check("R89: the older amount in an offer is struck there, and a number stays with the word after it", top.locator("s").all_inner_texts() == ["$540,000"] and "$560,000\u00a0purchase and do 1\u00a0other thing" in top.inner_text(), top.inner_text())
     top.locator("button").click()
     page.wait_for_selector("h2:text-is('VA1 can do this for you')")
     page.wait_for_timeout(300)
@@ -1344,7 +1345,22 @@ def clients(browser, session):
     check("Find looks through all of them", listed().count() == 1 and "Olga Ruiz" in listed().first.inner_text())
     page.fill("[aria-label='Find a client']", "pike")
     check("Also through the past ones, and says so", "Past client" in listed().first.inner_text())
-    check("A follow-up suggested on a past client stands on its row", "VA1 can do 1 thing for you" in listed().first.inner_text())
+    check("A follow-up suggested on a past client stands on its row, and a title that cannot follow can stands behind a colon", "VA1 can do this for you: Report on the roof" in listed().first.inner_text(), listed().first.inner_text())
+    listed().first.locator("button").click()
+    page.wait_for_selector("h2:text-is('VA1 can do this for you')")
+    page.wait_for_timeout(300)
+    at = page.locator("h2:text-is('VA1 can do this for you')").bounding_box()["y"]
+    check("R89: a row that says what is offered opens Requests at the offers", page.locator("[role=tab][aria-selected=true]").inner_text().startswith("Requests") and 56 <= at < 700, f"{at} {main()[:300]}")
+    page.click("button:has-text('All clients')")
+    page.fill("[aria-label='Find a client']", "Beck")
+    listed().first.locator("button").click()
+    page.wait_for_selector("[role=tab][aria-selected=true]")
+    check("R89: a row without an offer opens Deal status", page.locator("[role=tab][aria-selected=true]").inner_text() == "Deal status")
+    page.click("button:has-text('All clients')")
+    rows[2].update(suggested=3, offer={"title": "Report on the roof"})
+    page.goto(f"{BASE}/agent")
+    top.wait_for()
+    check("R89: several offers whose first cannot follow can are counted", " ".join(top.inner_text().split()) == "Lena Duarte VA1 can do 3 things for you", top.inner_text())
     page.fill("[aria-label='Find a client']", "Ward")
     check("Nobody by that name is said in one sentence", 'No client named "Ward".' in main())
     page.fill("[aria-label='Find a client']", "")
