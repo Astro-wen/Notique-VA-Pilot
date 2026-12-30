@@ -5143,6 +5143,24 @@ def one_clock(browser, session):
     drop.page.wait_for_timeout(500)
     held_by = drop.page.evaluate("document.activeElement === document.body")
     check("R117: and one whose row was answered in it gives the focus to what follows", not held_by and drop.sent("cancelTask") != [], drop.on())
+    # A dialog opened from another one that goes with the press.
+    inner = Seat(f"/va?view=project&agent={UID}&id={PID}&tab=profile", dict(here, getProject=lambda a: dict(handle("getProject", a), contacts=[], empty=True)), va=True, wait="[aria-label='Edit client']")
+    seen = []
+    for how in ("Escape", "Keep client"):
+        inner.page.keyboard.press("Tab")
+        inner.page.get_by_role("button", name="Edit client").first.focus()
+        inner.page.keyboard.press("Enter")
+        inner.page.locator("[data-modal] button:text-is('Delete client')").click()
+        inner.page.locator("[data-modal] button:text-is('Keep client')").wait_for()
+        inner.page.wait_for_timeout(500)
+        if how == "Escape":
+            inner.page.keyboard.press("Escape")
+        else:
+            inner.page.locator("[data-modal] button:text-is('Keep client')").click()
+        inner.page.wait_for_selector("[data-modal]", state="detached")
+        inner.page.wait_for_timeout(200)
+        seen.append(inner.on())
+    check("R117: a dialog opened from another one gives the focus to the button that opened the first", seen == ["Edit client"] * 2, str(seen))
 
     # A message over a dialog.
     over = Seat(f"/agent?project={PID}", dict(own), wait="button:text-is('New request')", **PHONE)
@@ -6158,6 +6176,13 @@ def leaving(browser, session):
     stays = dialogs(page) == 1 and fields(page)[0]
     shut(page)
     check("R105: Edit asks once a field is changed, and stays under the window that closes the account", (untouched, asked, stays) == (0, WORDS, "Jarvis Linden"), f"{untouched} {asked} {stays}")
+    change()
+    top(page).locator("button.mr-auto").click()
+    page.wait_for_function("document.querySelector('[data-modal] h2')?.innerText.startsWith('Close')")
+    page.wait_for_timeout(300)
+    out(page, "escape")
+    gone(page)
+    check("R117: Close account opened from Edit gives the focus back to the button of that person", page.evaluate("document.activeElement.ariaLabel") == "Edit Jarvis Lin", page.evaluate("document.activeElement.tagName"))
     turn = lambda: begin(page, lambda: page.click("[aria-label='Reset password for Jarvis Lin']"))
     turn()
     out(page, "close")

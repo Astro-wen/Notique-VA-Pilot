@@ -878,7 +878,9 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
     if (!open) return;
     openedAt.current = performance.now();
     dirty.current = false;
-    const back = opener.current as HTMLElement | null;
+    const pressed = opener.current as HTMLElement | null;
+    // Pressed in a dialog that closed for this one: it has just given the focus back to its own opener, and so does this one.
+    const back = pressed && (!pressed.isConnected || pressed.closest("[inert]")) ? (document.activeElement as HTMLElement | null) : pressed;
     // What was pressed can be gone by the time the dialog closes: its row was answered, or its button has another name now.
     const place = back?.isConnected ? placeOf(back) : null;
     if (!about.current.atAddress || loadedAt === window.location.href) guardRef.current();
