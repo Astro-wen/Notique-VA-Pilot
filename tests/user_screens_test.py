@@ -4907,8 +4907,8 @@ def one_clock(browser, session):
     held.pop()("down")
     message = toast.page.locator(".toast", has_text="Not sent: \"Find a roofer\"")
     message.wait_for()
+    toast.page.keyboard.press("Tab")
     toast.page.locator("button:text-is('New request')").first.focus()
-    toast.page.keyboard.press("Shift")
     message.get_by_role("button", name="Try again").focus()
     began_toast = time.monotonic()
 
@@ -5090,6 +5090,23 @@ def one_clock(browser, session):
     need.page.keyboard.press("Enter")
     check("R112: also on a request that may not be needed any more", until(lambda: need.on() == "Still need it", 2000), need.on())
 
+    # Enter in a field sends, and puts the focus on Undo. The hand is in no line by that.
+    asked = dict(answerFact=lambda a: {"ok": True})
+    typed = [Seat(f"/agent?project={PID}", asked, wait="h1:has-text('Dana Whitfield')", **more) for more in ({}, PHONE)]
+    for s in typed:
+        box = s.page.locator("textarea[aria-label^='Your answer: Would Dana']")
+        box.tap() if s is typed[1] else box.click()
+        box.fill("Only in Irvine.")
+        box.press("Enter")
+        s.line("Sent to VA1.").wait_for()
+    began = time.monotonic()
+    where = []
+    for s in typed:
+        until(lambda: s.on() == "Undo", 2000)
+        where.append(s.on())
+
+    typed[0].page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began) * 1000)))
+    check("R106: an answer sent with Enter in a field goes by itself after eight seconds, at the desk and on a phone", where == ["Undo", "Undo"] and all(s.line("Sent to VA1.").count() == 0 for s in typed) and "BODY" not in [s.on() for s in typed], f"{where} {[s.line('Sent to VA1.').count() for s in typed]} {[s.on() for s in typed]}")
     for s in seats:
         s.ctx.close()
     seats.clear()

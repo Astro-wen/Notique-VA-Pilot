@@ -52,10 +52,22 @@ export function undoClock(over: () => void, now: () => number = () => performanc
   };
 }
 
-/** The last press was a key. The browser goes on marking the focus as the keyboard's when a button that had it is pressed with the mouse. */
+/**
+ * The focus was last moved by a key: Tab, or Enter or Space on a button or a link. Not by one typed in a field: Enter there can
+ * send too, also from the keyboard of a phone, and nobody has a hand on Undo then. The browser goes on marking the focus as the
+ * keyboard's in that case, and when a button that had it is pressed with the mouse.
+ */
 let keyed = false;
 if (typeof window !== "undefined") {
-  window.addEventListener("keydown", () => (keyed = true), true);
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      const at = e.target instanceof Element ? e.target : null;
+      if (e.key === "Tab" || ((e.key === "Enter" || e.key === " ") && at?.closest("a[href], button, summary"))) keyed = true;
+      else if (at?.matches("input, textarea, select")) keyed = false;
+    },
+    true,
+  );
   window.addEventListener("pointerdown", () => (keyed = false), true);
 }
 
