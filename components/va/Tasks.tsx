@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { taskNo } from "@/lib/client/format";
-import { MANY, hasWords } from "@/lib/client/words";
+import { MANY, hasWords, titleWords } from "@/lib/client/words";
 import { clientsOnly } from "@/lib/ownCard";
 import { FINISHED, OPEN_WORK, byFinished, cutFinished } from "@/lib/tickets";
 import type { ProjectListItem, Task } from "@/lib/types";
@@ -39,7 +39,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
   const many = data ? all.length >= MANY : !!find.trim();
   const words = many ? find.trim() : "";
   // A search looks through all of them, whichever tab was open: what can still be worked on first.
-  const found = words ? [...sets.open, ...sets.suggested, ...all.filter((t) => FINISHED.includes(t.status)).sort(byFinished)].filter((t) => hasWords(`${t.title} ${t.project_name ?? ""} ${taskNo(t.number)}`, words)) : [];
+  const found = words ? [...sets.open, ...sets.suggested, ...all.filter((t) => FINISHED.includes(t.status)).sort(byFinished)].filter((t) => hasWords(`${titleWords(t)} ${t.project_name ?? ""} ${taskNo(t.number)}`, words)) : [];
   const rows = sets[filter];
   const open = (t: Task) => nav.go("project", { id: t.project_id, tab: "tickets", from: "tasks", task: t.id });
   // "Needs an ETA" and "Waiting on" are said by the heading, so the row has only its day, if there is one.

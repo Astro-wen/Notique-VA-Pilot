@@ -4259,6 +4259,7 @@ def desk_lists(browser, session):
     statuses = ["received"] * 9 + ["suggested", "suggested", "delivered"]
     tickets = [dict(base, id=f"t{i}", number=701 + i, title=f"Order yard sign {i + 1}", status=st, project_name=names[i % 11], delivered_at=NOW if st == "delivered" else None) for i, st in enumerate(statuses)]
     tickets[2]["title"], tickets[9]["title"], tickets[11]["title"] = "Call about 74 Juniper Road", "Photos of 74 Juniper Road", "Plan of 9 Juniper Road"
+    tickets[4].update(title="Compare lenders for a $540,000 purchase", title_parts=[{"text": "Compare lenders for a "}, {"text": "$540,000", "now": "$560,000"}, {"text": " purchase"}])
     contacts = [{"id": "k1", "project_id": PID, "kind": "email", "value": "dana.whitfield@homes.example", "person": None, "created_at": NOW}, {"id": "k2", "project_id": PID, "kind": "phone", "value": "+15125550148", "person": None, "created_at": NOW}]
     server = {"tickets": tickets, "contacts": contacts}
 
@@ -4338,6 +4339,12 @@ def desk_lists(browser, session):
         page.wait_for_timeout(50)
         by.append([rows(page).nth(i).inner_text().split("\n")[0] for i in range(rows(page).count())])
     check("R90: and by its client, by its number, and by words from both", by == [["NQ-708"], ["NQ-706"], ["NQ-706"], ["NQ-708"], ["NQ-707"]], str(by))
+    by = []
+    for typed in ("$540,000", "560,000", "$560,000 purchase"):
+        field(page, "ticket").fill(typed)
+        page.wait_for_timeout(50)
+        by.append([rows(page).nth(i).inner_text().split("\n")[0] for i in range(rows(page).count())])
+    check("R97: a ticket whose amount has changed is found by the old amount and by the one that counts now", by == [["NQ-705"]] * 3, str(by))
     field(page, "ticket").fill("lockbox")
     check("R90: nothing found is one sentence", said(page) == 'No ticket found for "lockbox".' and rows(page).count() == 0 and page.locator("main h2").count() == 0, said(page))
     field(page, "ticket").fill("")
