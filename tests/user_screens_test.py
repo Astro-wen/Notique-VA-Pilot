@@ -5071,6 +5071,71 @@ def leaving(browser, session):
     pages.clear()
     as_user()
 
+    # The admin's dialogs.
+    ME["profile"].update(role="admin")
+    ways = {"notify": "off", "brief": "off", "phone": "+13105550100", "devices": 0}
+    person = lambda id, name, role, **more: {"id": id, "name": name, "role": role, "email": f"{id}@example.test", "timezone": "America/Los_Angeles", "company": "Lin Homes", "assigned_agent_ids": [], "served_by": [], "contact": ways, "last_seen_at": NOW, **more}
+    pages.update(adminListUsers=lambda a: [person("u5", "Jarvis Lin", "agent", served_by=["va1"]), person("va1", "Rosa Lind", "va", assigned_agent_ids=["u5"]), person(UID, "Dora Admin", "admin")], reachStatus=lambda a: {"email": True, "sms": True}, adminService=lambda a: {"ok": True, "checks": [], "items": []},
+                 adminCreateUser=lambda a: person("u6", a["name"], "va"), adminResetPassword=lambda a: {"email": "u5@example.test"}, adminAccountHolds=lambda a: {"clients": 0, "conversations": 0, "requests": 0, "work": False})
+    ctx, page = opened("/admin", viewport={"width": 1440, "height": 900})
+    add = lambda: begin(page, lambda: page.locator("main button:text-is('Add person')").first.click())
+    add()
+    out(page, "escape")
+    untouched = dialogs(page)
+    if not untouched:
+        add()
+    top(page).locator("input[type=email]").fill("new@example.test")
+    out(page, "beside")
+    asked = dialogs(page) and asks(page)
+    if asked:
+        answer_it(page, "Keep editing")
+        top(page).locator("[role=radio]:text-is('VA')").click()
+        top(page).locator("input").first.fill("Ben Alder")
+        top(page).locator("button:text-is('Create account')").click()
+        page.wait_for_selector("[data-modal] h2:has-text('Send Ben')")
+        out(page, "close")
+    made = dialogs(page)
+    shut(page)
+    check("R105: Add person asks once something was typed, and not after the account was made", (untouched, asked, made) == (0, WORDS, 0), f"{untouched} {asked} {made}")
+    change = lambda: begin(page, lambda: page.click("[aria-label='Edit Jarvis Lin']"))
+    change()
+    out(page, "close")
+    untouched = dialogs(page)
+    if not untouched:
+        change()
+    top(page).locator("input").first.fill("Jarvis Linden")
+    out(page, "back")
+    asked = dialogs(page) and asks(page)
+    if asked:
+        answer_it(page, "Keep editing")
+        top(page).locator("button.mr-auto").click()
+        page.wait_for_function("document.querySelectorAll('[data-modal]').length === 2")
+        page.wait_for_timeout(300)
+        out(page, "escape")
+    stays = dialogs(page) == 1 and fields(page)[0]
+    shut(page)
+    check("R105: Edit asks once a field is changed, and stays under the window that closes the account", (untouched, asked, stays) == (0, WORDS, "Jarvis Linden"), f"{untouched} {asked} {stays}")
+    turn = lambda: begin(page, lambda: page.click("[aria-label='Reset password for Jarvis Lin']"))
+    turn()
+    out(page, "close")
+    untouched = dialogs(page)
+    if not untouched:
+        turn()
+    top(page).locator("input").fill("river stone lamp 42")
+    out(page, "escape")
+    asked = dialogs(page) and asks(page)
+    if asked:
+        answer_it(page, "Keep editing")
+        top(page).locator("button:text-is('Change password')").click()
+        page.wait_for_selector("[data-modal] h2:has-text('the new password')")
+        out(page, "close")
+    made = dialogs(page)
+    shut(page)
+    check("R105: Reset password asks when the password is another one than was filled in, and not once it is changed", (untouched, asked, made) == (0, WORDS, 0), f"{untouched} {asked} {made}")
+    ctx.close()
+    pages.clear()
+    as_user()
+
     check("No script errors on the way out of the dialogs", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)

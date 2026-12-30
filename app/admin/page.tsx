@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Copy, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { newPassword, passwordProblem } from "@/lib/password";
 import { dateOnly, phoneText } from "@/lib/client/format";
 import { ZONES, zoneName } from "@/lib/client/zones";
@@ -215,7 +216,9 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      // On its way, the answer brings the sign-in details, and they are shown nowhere else.
+      onClose={busy ? () => {} : onClose}
+      losing={busy || done ? false : asksToLeave({ words: !!(name.trim() || email.trim() || phone.trim() || company.trim()) || password !== made })}
       title={done ? `Send ${first(done.name)} the sign-in details` : "Add person"}
       footer={
         done ? (
@@ -304,7 +307,7 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
 /* ---------- Edit ---------- */
 
 /** `reach` is null where no notice can go out. The dialog then leaves out the notices, and what was chosen for them stays as it is. */
-function EditDialog({ open, onClose, user, people, self, serves, reach, onSaved, onCloseAccount }: { open: boolean; onClose: () => void; user: AdminUser; people: AdminUser[]; self: boolean; /** This VA has Users. The window that closes the account asks who takes over. */ serves: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; onCloseAccount: () => void }) {
+function EditDialog({ open, onClose, user, people, self, serves, reach, onSaved, onCloseAccount }: { open: boolean; onClose: () => void; user: AdminUser; people: AdminUser[]; self: boolean; /** This VA has Users. The window that closes the account asks who takes over. */ serves: boolean; reach: Reach | null; onSaved: (u: AdminUser) => void; /** With words typed here that are not saved, this window stays open under the next one. */ onCloseAccount: (typed: boolean) => void }) {
   const formId = useId();
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
@@ -342,6 +345,7 @@ function EditDialog({ open, onClose, user, people, self, serves, reach, onSaved,
   const off = notices ? notConnected(reach, { email: uses(notify, "email") || uses(brief, "email"), sms: texts }) : null;
   const phoneRefused = phoneRefusal(failed);
   const newEmail = email.trim().toLowerCase() === user.email ? null : email.trim().toLowerCase();
+  const typed = name.trim() !== user.name.trim() || !!newEmail || phone.trim() !== phoneBefore || company.trim() !== (user.company ?? "") || writeTo.trim() !== (user.write_to ?? "");
   const emailRefused = newEmail && failed && /email/i.test(failed) ? failed : null;
   // What was refused is said about the address that was sent, not about the one being typed.
   const typeEmail = (value: string) => {
@@ -405,12 +409,13 @@ function EditDialog({ open, onClose, user, people, self, serves, reach, onSaved,
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
+      losing={busy ? false : asksToLeave({ words: typed })}
       title={`Edit ${user.name}`}
       footer={
         <>
           {self || newRole ? null : (
-            <Button variant="danger" className="mr-auto" disabled={busy} onClick={onCloseAccount}>
+            <Button variant="danger" className="mr-auto" disabled={busy} onClick={() => onCloseAccount(typed)}>
               {serves ? "Hand over and close" : "Close account"}
             </Button>
           )}
@@ -509,7 +514,8 @@ function EditDialog({ open, onClose, user, people, self, serves, reach, onSaved,
 /** A password reset, as the three parts a dialog shows. */
 function usePasswordReset(user: AdminUser, onClose: () => void, onReset: () => void) {
   const formId = useId();
-  const [password, setPassword] = useState(newPassword);
+  const [made] = useState(newPassword);
+  const [password, setPassword] = useState(made);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -535,6 +541,8 @@ function usePasswordReset(user: AdminUser, onClose: () => void, onReset: () => v
   }
 
   return {
+    onClose: busy ? () => {} : onClose,
+    losing: busy || done ? false : asksToLeave({ words: password !== made }),
     title: done ? `Send ${first(user.name)} the new password` : `Reset password for ${user.name}`,
     footer: done ? (
       <Button onClick={onClose}>Done</Button>
@@ -562,7 +570,7 @@ function usePasswordReset(user: AdminUser, onClose: () => void, onReset: () => v
 function ResetDialog({ open, onClose, onReset, user }: { open: boolean; onClose: () => void; /** The password is changed, and every phone is signed out. */ onReset: () => void; user: AdminUser }) {
   const reset = usePasswordReset(user, onClose, onReset);
   return (
-    <Modal open={open} onClose={onClose} title={reset.title} footer={reset.footer}>
+    <Modal open={open} onClose={reset.onClose} losing={reset.losing} title={reset.title} footer={reset.footer}>
       {reset.body}
     </Modal>
   );
@@ -690,6 +698,12 @@ function AdminPage() {
 
   /** Somebody left the list. Without an id only the list is read again. */
   const left = (id: string) => (id ? setLeaving((l) => [...l, id]) : void reload(true));
+
+  // Edit may still stand under the window that closed the account.
+  const ended = (id: string) => {
+    edit.close();
+    left(id);
+  };
 
   // The row has folded. Where the person stands now, and who serves whom, the server says.
   function gone(id: string) {
@@ -930,8 +944,8 @@ function AdminPage() {
           self={edit.value.id === myId}
           serves={servedBy(edit.value).length > 0}
           reach={channels}
-          onCloseAccount={() => {
-            edit.close();
+          onCloseAccount={(typed) => {
+            if (!typed) edit.close();
             if (edit.value) close.show(edit.value);
           }}
           onSaved={(u) => {
@@ -948,7 +962,7 @@ function AdminPage() {
         />
       ) : null}
       {reset.value ? <ResetDialog key={`reset${reset.n}`} open={reset.open} onClose={reset.close} onReset={() => patch(reset.value!.id, (u) => (u.contact ? { ...u, contact: { ...u.contact, devices: 0 } } : u))} user={reset.value} /> : null}
-      {close.value ? <CloseDialog key={`close${close.n}`} open={close.open} onClose={close.close} user={close.value} people={users} onClosed={left} onDeleted={left} /> : null}
+      {close.value ? <CloseDialog key={`close${close.n}`} open={close.open} onClose={close.close} user={close.value} people={users} onClosed={ended} onDeleted={ended} /> : null}
       {remove.value ? <CloseDialog key={`remove${remove.n}`} open={remove.open} onClose={remove.close} user={remove.value} people={users} closed onClosed={left} onDeleted={left} /> : null}
     </div>
   );
