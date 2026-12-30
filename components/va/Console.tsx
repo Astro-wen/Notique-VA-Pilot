@@ -475,7 +475,8 @@ export function Console() {
   return (
     <div className="flex min-h-screen flex-col">
       <Coach name="va" steps={vaHelp(me, agent?.name ?? null, view)} about={agentId} ready={!!agent} primary />
-      <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white px-4">
+      {/* One above the strip of sections, which the menu would go under in a low window. */}
+      <header className="sticky top-0 z-[31] flex h-14 items-center gap-3 border-b border-line bg-white px-4">
         <Link href="/va" aria-label="Today" onClick={(e) => mustStay() && e.preventDefault()} onNavigate={() => startTransition(() => showSection("today"))}>
           <Logo />
         </Link>
