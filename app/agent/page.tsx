@@ -214,7 +214,7 @@ function AgentApp() {
         ) : (
           <>
             {error && !data ? <ErrorNote message={error} onRetry={() => reload()} /> : null}
-            {loading && !data ? <Spinner /> : null}
+            {loading && !data && !error ? <Spinner /> : null}
             {data ? (
               <Home
                 projects={data}

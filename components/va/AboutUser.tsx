@@ -142,7 +142,7 @@ function About({ user, words: { drafts, setDrafts, notes, setNotes } }: AboutPro
               {failed ? <ErrorNote message={failed} /> : null}
             </div>
           ) : error ? (
-            <ErrorNote message={error} onRetry={() => void reload()} />
+            <ErrorNote message={error} onRetry={() => reload()} />
           ) : (
             <Spinner />
           )}

@@ -93,7 +93,7 @@ export function Qc({ nav }: { nav: VaNav }) {
         ]}
       />
       {error && !both ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
-      {loading && !both ? <Spinner /> : null}
+      {loading && !both && !error ? <Spinner /> : null}
       {nothing ? <p className="mt-4 text-sm text-ink-2">Nothing finished {when}.</p> : null}
       {data && v && !nothing ? (
         <>

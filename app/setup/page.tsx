@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { rpc, supabase, ApiError, OFFLINE } from "@/lib/client/api";
@@ -20,17 +20,17 @@ export default function SetupPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
-  const [checks, setChecks] = useState(0);
 
+  const look = useCallback(
+    () =>
+      rpc<{ needsSetup: boolean; problem: string | null }>("setupStatus")
+        .then((s) => setState({ needsSetup: s.needsSetup, problem: s.problem ? DOWN : null }))
+        .catch((err) => setState({ needsSetup: false, problem: err instanceof ApiError && err.status === 0 ? OFFLINE : DOWN })),
+    [],
+  );
   useEffect(() => {
-    let stale = false;
-    rpc<{ needsSetup: boolean; problem: string | null }>("setupStatus")
-      .then((s) => !stale && setState({ needsSetup: s.needsSetup, problem: s.problem ? DOWN : null }))
-      .catch((err) => !stale && setState({ needsSetup: false, problem: err instanceof ApiError && err.status === 0 ? OFFLINE : DOWN }));
-    return () => {
-      stale = true;
-    };
-  }, [checks]);
+    void look();
+  }, [look]);
 
   const missing = {
     name: !name.trim() ? "Enter a name." : null,
@@ -66,7 +66,7 @@ export default function SetupPage() {
         {!state ? (
           <div className="mt-4 h-11" aria-busy="true" />
         ) : state.problem ? (
-          <ErrorNote className="mt-4" message={state.problem} onRetry={() => setChecks((n) => n + 1)} />
+          <ErrorNote className="mt-4" message={state.problem} onRetry={look} />
         ) : !state.needsSetup ? (
           <p className="mt-2 text-sm text-ink-2">
             This is already done.{" "}

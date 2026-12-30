@@ -287,15 +287,25 @@ export function Empty({ icon, title, body, action }: { icon?: React.ReactNode; t
   );
 }
 
-export function ErrorNote({ message, onRetry, className }: { message: string; onRetry?: () => void; className?: string }) {
+/** `onRetry` gives the promise of the new try. The button shows that it works, also when the try fails at once. */
+export function ErrorNote({ message, onRetry, className }: { message: string; onRetry?: () => unknown; className?: string }) {
+  const [tries, setTries] = useState(0);
+  const [trying, setTrying] = useState(false);
+  async function again() {
+    setTrying(true);
+    await Promise.allSettled([onRetry?.(), new Promise((done) => window.setTimeout(done, motionMs("--motion-feedback-delay") + 50))]);
+    setTrying(false);
+    setTries((n) => n + 1);
+  }
   return (
     <div role="alert" className={cx("flex items-start gap-2 rounded-lg border border-[#f0c4bf] bg-bad-soft px-3 py-2.5 text-read-sm text-bad", className)}>
       <AlertCircle className="mt-(--type-read-drop) h-4 w-4 shrink-0" aria-hidden />
-      <div className="flex-1">{onRetry ? message.replace(/ Try again( in a moment)?\.$/, "") : message}</div>
+      {/* Drawn anew after a try that failed, so it is said again. */}
+      <div key={tries} className="flex-1">{onRetry ? message.replace(/ Try again( in a moment)?\.$/, "") : message}</div>
       {onRetry ? (
-        <button type="button" className="btn rounded-sm font-medium underline" onClick={onRetry}>
+        <Button variant="link" busy={trying} className="!rounded-sm !text-read-sm !text-bad underline" onClick={() => void again()}>
           Try again
-        </button>
+        </Button>
       ) : null}
     </div>
   );
@@ -1079,6 +1089,7 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options?: 
   useEffect(() => {
     filled.current = false;
     setData(null);
+    setError(null);
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);

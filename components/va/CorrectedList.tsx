@@ -13,10 +13,10 @@ export function CorrectedList({ agentId, tz, range, verdict, onOpen }: { agentId
 
   async function load(had: CorrectedNotes["notes"]) {
     setBusy(true);
-    setFailed(null);
     try {
       const page = await rpc<CorrectedNotes>("vaCorrected", { agent_id: agentId, range, verdict, from: had.length });
       setData({ ...page, notes: [...had, ...page.notes] });
+      setFailed(null);
     } catch (err) {
       setFailed((err as Error).message);
     } finally {
@@ -32,7 +32,7 @@ export function CorrectedList({ agentId, tz, range, verdict, onOpen }: { agentId
   const same = data && !data.more ? data.same_words : 0;
   return (
     <div className="border-b border-line pb-2">
-      {!data && busy ? <Spinner /> : null}
+      {!data && busy && !failed ? <Spinner /> : null}
       {data?.notes.length ? (
         <ul className="divide-y divide-line">
           {data.notes.map((n) => (
@@ -53,7 +53,7 @@ export function CorrectedList({ agentId, tz, range, verdict, onOpen }: { agentId
         </ul>
       ) : null}
       {same ? <p className="py-2 text-[13px] tabular-nums text-ink-3">{`${same}${data?.notes.length ? " more" : ""} ${same === 1 ? "was" : "were"} edited without changing the words.`}</p> : null}
-      {failed ? <ErrorNote className="my-2" message={failed} onRetry={() => void load(data?.notes ?? [])} /> : null}
+      {failed ? <ErrorNote className="my-2" message={failed} onRetry={() => load(data?.notes ?? [])} /> : null}
       {data?.more && !failed ? (
         <Button size="sm" variant="ghost" className="-ml-3" busy={busy} onClick={() => void load(data.notes)}>
           Show more

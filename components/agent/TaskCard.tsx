@@ -817,7 +817,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
   return (
     <Modal open={!!taskId} onClose={onClose} title={title} atAddress={atAddress} wide>
       {error && !data ? <ErrorNote message={error} onRetry={() => reload()} /> : null}
-      {loading && !task ? <Spinner /> : null}
+      {loading && !task && !error ? <Spinner /> : null}
       {task && status ? (
         // The thread keeps one place in here whatever the state, so words being typed survive a change of state. Only its order moves.
         // While the rest loads the sheet already has about the height it will need.
@@ -870,7 +870,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
           ) : null}
 
           {/* A suggestion is whole from its row, so nothing seems to be missing while the rest loads. */}
-          {loading && !data && !suggested ? <Spinner /> : null}
+          {loading && !data && !error && !suggested ? <Spinner /> : null}
 
           {parts ? <p className="text-read">{parts.body}</p> : null}
 

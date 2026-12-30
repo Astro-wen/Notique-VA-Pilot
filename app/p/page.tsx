@@ -62,14 +62,14 @@ function Shared() {
         </div>
       </header>
       <main className="mx-auto max-w-2xl sm:px-4 sm:py-8">
-        {loading && !data ? <Spinner /> : null}
+        {loading && !data && !error ? <Spinner /> : null}
         {data === "gone" ? <Empty title="This page is no longer available" body="Ask the person who sent it for a new link." /> : null}
         {error && !data ? (
           <Empty
             title="This page did not load"
             body="Check your connection and try again."
             action={
-              <Button variant="primary" onClick={() => reload()}>
+              <Button variant="primary" busy={loading} onClick={() => reload()}>
                 Try again
               </Button>
             }

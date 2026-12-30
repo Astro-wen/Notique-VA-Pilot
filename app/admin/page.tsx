@@ -787,7 +787,7 @@ function AdminPage() {
           }
         />
         {error && !data ? <ErrorNote className="mt-4" message={error} onRetry={() => reload()} /> : null}
-        {(loading && !data) || (data && reach.loading) ? <Spinner /> : null}
+        {(loading && !data && !error) || (data && reach.loading) ? <Spinner /> : null}
 
         {data && !reach.loading ? (
           <>
