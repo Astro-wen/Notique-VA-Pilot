@@ -4499,6 +4499,8 @@ def repairs(pw, session):
         "vaMessages": lambda a: {"waiting": 0},
         "vaTasks": lambda a: tickets,
         "userNote": lambda a: {"body": "", "phone": None, "email": "user@example.test", "updated_at": None, "updated_by": None},
+        "getEvent": lambda a: {"event": dict(event(EV2, "Call with Dana", "in_review"), source="transcript_upload"), "project": PROJECT, "facts": [], "audioUrl": None, "position": {"index": 1, "total": 1}, "verify_by": None, "canReopen": False, "openItems": [], "ticketed": [], "escalated_by": None, "lead_answer": None, "handed_over": [],
+                               "lines": [{"id": f"line{i}", "event_id": EV2, "idx": i, "start_ms": None, "speaker": who, "text": words} for i, (who, words) in enumerate([("Jarvis", "Hi Dana, how did the visit go?"), ("Dana", "The kitchen is small. A new kitchen costs $30,000."), ("Jarvis", "I will ask about the roof.")])]},
     }
 
     def answer(route):
@@ -4542,8 +4544,15 @@ def repairs(pw, session):
         page.wait_for_timeout(300)
         return page.evaluate("scrollY") - at
 
+    def as_va():
+        ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+
+    def as_user():
+        ME.clear()
+        ME.update(copy.deepcopy(before))
+
     # The VA logs a request over a long list.
-    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    as_va()
     ctx, page = opened(f"/va?view=tasks&agent={UID}")
     page.get_by_text("Order yard sign 30", exact=True).wait_for()
     PLACES = "() => [innerWidth - document.documentElement.clientWidth, ...['header', 'h1', '[role=tablist]', 'header button:last-of-type'].flatMap((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.right]; })]"
@@ -4566,8 +4575,7 @@ def repairs(pw, session):
     page.wait_for_timeout(300)
     check("R92: closed, the scrollbar is back, nothing has moved and the page scrolls", page.evaluate(PLACES) == rest and wheel(page, 60, 800) > 0, f"{rest} {page.evaluate(PLACES)}")
     ctx.close()
-    ME.clear()
-    ME.update(copy.deepcopy(before))
+    as_user()
 
     # A dialog on a dialog, on a low window so that the page behind has something to scroll.
     ctx, page = opened(f"/agent?project={PID}&request={base['id']}", viewport={"width": 1440, "height": 420})
@@ -4612,6 +4620,35 @@ def repairs(pw, session):
     page.wait_for_timeout(300)
     check("R92: a finger on the sheet or beside it leaves the page behind where it is, and moves it once the sheet is closed", still == (0, 0) and drag(600, 300) > 0, str(still))
     ctx.close()
+
+    # Buttons that take something away stand apart.
+    ctx, page = opened(f"/agent?project={PID}&request={base['id']}", **PHONE)
+    button = lambda name: page.locator(f"button:text-is('{name}')").first.bounding_box()
+    page.wait_for_selector("[data-modal] button:text-is('Cancel request')")
+    page.wait_for_timeout(500)
+
+    def beside(name):
+        """The room between Cancel request and a button on its line. A line of its own counts as far."""
+        a, b = button(name), button("Cancel request")
+        return b["x"] - a["x"] - a["width"] if abs(a["y"] - b["y"]) < 20 else 999
+
+    with_edit = beside("Edit request"), beside("Add file")
+    ctx.close()
+    base["status"] = "in_progress"
+    ctx, page = opened(f"/agent?project={PID}&request={base['id']}", **PHONE)
+    page.wait_for_selector("[data-modal] button:text-is('Cancel request')")
+    page.wait_for_timeout(500)
+    check("R93: on a phone Cancel request stands apart from Edit request and from Add file", min(*with_edit, beside("Add file")) >= 60, f"{with_edit} {beside('Add file')}")
+    ctx.close()
+    base["status"] = "received"
+    as_va()
+    ctx, page = opened(f"/va?view=event&agent={UID}&id={EV2}")
+    page.wait_for_selector("button:text-is('Wrong client')")
+    wrong, gone = button("Wrong client"), button("Delete")
+    apart = gone["x"] - wrong["x"] - wrong["width"], page.locator("button[aria-label='Keyboard shortcuts']").bounding_box()["x"] - gone["x"] - gone["width"]
+    check("R93: Delete stands apart from Wrong client, on the same line", min(apart) >= 24 and gone["y"] == wrong["y"], str(apart))
+    ctx.close()
+    as_user()
 
     check("No script errors with the repairs", not errors, "; ".join(errors)[:300])
     browser.close()

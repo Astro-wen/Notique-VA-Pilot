@@ -959,14 +959,15 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
                 <div className="flex flex-wrap items-start gap-x-2 gap-y-3">
                   {canAttach ? <AddFile projectId={task.project_id} taskId={task.id} kind="attachment" onAdded={() => { reload(true); onChanged(); }} /> : null}
                   {canCancel || (canEdit && !suggested) ? (
-                    <div className="flex gap-2">
+                    // Cancel request stands at the other end, away from the buttons a thumb uses every day.
+                    <div className="flex grow justify-between gap-10">
                       {canEdit && !suggested ? (
                         <Button size="sm" onClick={() => setEdit(true)}>
                           Edit request
                         </Button>
                       ) : null}
                       {canCancel && !task.maybe_dropped ? (
-                        <Button size="sm" variant="ghost" className={canEdit ? undefined : "-ml-3"} onClick={() => setConfirmCancel(true)}>
+                        <Button size="sm" variant="ghost" className={canEdit || canAttach ? "-mr-3 ml-auto" : "-ml-3"} onClick={() => setConfirmCancel(true)}>
                           Cancel request
                         </Button>
                       ) : null}

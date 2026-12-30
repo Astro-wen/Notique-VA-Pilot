@@ -1551,7 +1551,8 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             </Badge>
           ) : null}
           {!preparing ? (
-            <span className="flex">
+            // Delete stands apart, so a hand that slips does not land on it.
+            <span className="flex gap-6 pr-3">
               <Button size="sm" variant="ghost" onClick={() => (quiet ? setMisfiled("move") : openEdit())}>
                 Wrong client
               </Button>
