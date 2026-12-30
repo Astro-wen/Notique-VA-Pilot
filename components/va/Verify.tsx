@@ -21,6 +21,7 @@ import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
 import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
+import { stand } from "../focus";
 import { UndoLine, useUndoClocks } from "../UndoLine";
 import { conversationHandled } from "./Queue";
 import { dayMissing, daysNamed, guessedInSummary, guessedOnNote, isCarried, movedDay, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, whyClosely, writeTheDay, type NoteContext } from "./words";
@@ -1127,7 +1128,11 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     say(fact.id, null);
     // The hand moves to the note that takes its place.
     const at = facts.findIndex((f) => f.id === fact.id);
-    setFocusId((facts[at + 1] ?? facts[at - 1])?.id ?? null);
+    const next = (facts[at + 1] ?? facts[at - 1])?.id ?? null;
+    setFocusId(next);
+    // So does the keyboard. On Undo, the next Enter would bring the note back.
+    const card = document.getElementById(`fact-${next}`) ?? document.querySelector("main");
+    if (card) stand(card);
     // The click on Remove also reaches the note it sits in. That must not take the hand back.
     movedOn.current = true;
     window.setTimeout(() => (movedOn.current = false), 0);
@@ -1947,6 +1952,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         <div
                           key={f.id}
                           id={`fact-${f.id}`}
+                          data-place
                           data-pending-fact={!done && !readOnly ? "" : undefined}
                           data-tour={f.id === (facts.find((x) => x.verdict === "pending") ?? facts[0])?.id ? "fact" : undefined}
                           onClickCapture={(e) => {

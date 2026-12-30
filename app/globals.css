@@ -219,7 +219,8 @@ summary {
   cursor: pointer;
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   cursor: not-allowed;
 }
 
@@ -591,6 +592,11 @@ button[aria-busy="true"][aria-disabled="true"] {
 
 /* A dialog without fields takes the focus itself, so the keyboard stays inside. It is not a control. */
 .dialog-panel:focus-visible {
+  outline: none;
+}
+
+/* A place that took the focus because the button in it left. It cannot be pressed, so it is not marked. */
+[data-stood]:focus-visible {
   outline: none;
 }
 

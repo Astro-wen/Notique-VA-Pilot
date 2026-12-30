@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/client/api";
 import { WORDS_LOST } from "@/lib/client/asksToLeave";
 import { UNDO_MS } from "@/lib/client/undoClock";
 import { UndoLine, useUndoClocks } from "./UndoLine";
-import { placeOf, tabStops } from "./focus";
+import { keepsPlace, leaveFold, placeOf, tabStops } from "./focus";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -77,6 +77,8 @@ function useKeyPress(own: PressKeys, idle: boolean) {
   const keys: PressKeys = {
     onKeyDown: (e) => {
       if ((e.key === "Enter" || e.key === " ") && !e.repeat) setDown(true);
+      // Held down, Enter presses once. The next press could already be on Undo, where the focus went.
+      if (e.key === "Enter" && e.repeat) e.preventDefault();
       own.onKeyDown?.(e);
     },
     onKeyUp: (e) => {
@@ -89,6 +91,24 @@ function useKeyPress(own: PressKeys, idle: boolean) {
     },
   };
   return { pressed: down && !idle, keys };
+}
+
+/** A button that is switched off while it has the focus keeps it, and takes no presses. It is off for the browser too once the focus has gone on. */
+function useStaysFocused(off: boolean, own: Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, "onFocus" | "onBlur">) {
+  const [focused, setFocused] = useState(false);
+  return {
+    kept: off && focused,
+    stays: {
+      onFocus: (e: React.FocusEvent<HTMLButtonElement>) => {
+        setFocused(true);
+        own.onFocus?.(e);
+      },
+      onBlur: (e: React.FocusEvent<HTMLButtonElement>) => {
+        setFocused(false);
+        own.onBlur?.(e);
+      },
+    },
+  };
 }
 
 /* ---------- Button ---------- */
@@ -110,7 +130,8 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
   const touch = "pointer-coarse:h-11";
   const sizes = { sm: "h-8 px-3 text-read-sm-up2 rounded-md", md: "h-9 px-4 text-read-up rounded-md", lg: "h-11 px-6 text-read-up rounded-md" }[size];
   // Grey means "you cannot". A button that is working keeps its colour.
-  const off = disabled && !working;
+  const off = !!disabled && !working;
+  const { kept, stays } = useStaysFocused(off, { onFocus: rest.onFocus, onBlur: keys.onBlur });
   const variants = {
     // The border has the button's own colour. It is there so black and outlined buttons are the same width.
     primary: "bg-ink text-white border border-transparent hover:bg-[#2a2a2a]",
@@ -126,16 +147,18 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
     <button
       type={type ?? "button"}
       className={cx(base, variant !== "link" && "btn-press", sizes, touch, variants, dim, className)}
+      ref={keepsPlace}
       // A disabled button loses the focus, so one that is working stays enabled and takes no clicks.
-      disabled={disabled && !working}
-      aria-disabled={working || undefined}
+      disabled={off && !kept}
+      aria-disabled={working || kept || undefined}
       aria-busy={working || undefined}
       data-pressed={pressed || undefined}
       {...rest}
       {...keys}
+      {...stays}
       // This also holds back Enter in a form, which arrives as a click on its submit button.
       onClick={(e) => {
-        if (working) {
+        if (working || kept) {
           e.preventDefault();
           e.stopPropagation();
           return;
@@ -163,17 +186,23 @@ export function Button({ variant = "outline", size = "md", busy, icon, className
   );
 }
 
-export function IconButton({ label, className, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
-  const { pressed, keys } = useKeyPress(rest, !!rest.disabled);
+export function IconButton({ label, className, children, disabled, onClick, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  const { pressed, keys } = useKeyPress(rest, !!disabled);
+  const { kept, stays } = useStaysFocused(!!disabled, { onFocus: rest.onFocus, onBlur: keys.onBlur });
   return (
     <button
+      ref={keepsPlace}
       type="button"
       aria-label={label}
       title={label}
-      className={cx("btn btn-press btn-press-icon inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-3 hover:bg-black/5 hover:text-ink disabled:opacity-40", className)}
+      className={cx("btn btn-press btn-press-icon inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-3 hover:bg-black/5 hover:text-ink disabled:opacity-40 aria-disabled:opacity-40", className)}
+      disabled={disabled && !kept}
+      aria-disabled={kept || undefined}
       data-pressed={pressed || undefined}
       {...rest}
       {...keys}
+      {...stays}
+      onClick={(e) => (kept ? e.preventDefault() : onClick?.(e))}
     >
       {children}
     </button>
@@ -303,6 +332,10 @@ function FoldBox({ as: Tag, closing, enter, className, children }: { as: "div" |
   const ref = useRef<HTMLDivElement & HTMLLIElement>(null);
   const [phase, setPhase] = useState<"from" | "entering" | "rest">(enter ? "from" : "rest");
   const folded = closing || phase === "from";
+  // The row stays on the page while it folds. With the focus in it, the focus goes on.
+  useLayoutEffect(() => {
+    if (closing && ref.current) leaveFold(ref.current);
+  }, [closing]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;

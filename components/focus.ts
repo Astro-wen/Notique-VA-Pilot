@@ -16,7 +16,7 @@ const isField = (el: HTMLElement) => el.matches("select, textarea, input:not([ty
 const go = (el: HTMLElement) => el.focus({ preventScroll: true });
 
 /** A place without a control of its own takes the focus once, unseen, so the next Tab goes on from there. */
-function stand(el: HTMLElement) {
+export function stand(el: HTMLElement) {
   if (!el.matches("[tabindex]")) {
     el.tabIndex = -1;
     el.dataset.stood = "";
@@ -51,4 +51,28 @@ export function placeOf(el: HTMLElement): () => void {
     if (next) go(next);
     else stand(home);
   };
+}
+
+/** `ref={keepsPlace}` on a control, or on a box around some, that may be taken off the page while it has the focus. */
+export function keepsPlace(el: HTMLElement | null) {
+  return () => {
+    const at = document.activeElement as HTMLElement | null;
+    if (!el || !at || !el.contains(at)) return;
+    const back = placeOf(at);
+    // The rest of the change is on the page by then. Whoever has put the focus somewhere on purpose was first.
+    queueMicrotask(() => !el.isConnected && (!document.activeElement || document.activeElement === document.body) && back());
+  };
+}
+
+/** For a row that folds away and stays on the page meanwhile. The line that opens in its place comes first, then what follows. */
+export function leaveFold(row: HTMLElement) {
+  if (!row.contains(document.activeElement)) return;
+  const back = placeOf(row);
+  queueMicrotask(() => {
+    if (!row.contains(document.activeElement) && document.activeElement !== document.body) return;
+    const opens = [row.nextElementSibling, row.previousElementSibling].find((x): x is HTMLElement => x instanceof HTMLElement && ["from", "entering"].includes(x.dataset.fold ?? ""));
+    const first = opens && Array.from(opens.querySelectorAll<HTMLElement>(STOPS)).find((x) => !isField(x) && takes(x));
+    if (first) go(first);
+    else back();
+  });
 }

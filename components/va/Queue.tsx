@@ -162,7 +162,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
       <Card className="mt-2">
         <ul className="divide-y divide-line">
           {list.map(({ row: e, leaving, entering }) => (
-            <HeldRow key={e.id} open={!leaving} held={deletes.held(e)} text={`Deleted "${e.title}".`} clock={deletes.clock(e)} onUndo={() => deletes.putBack(e)} enter={entering} onGone={() => gone(e.id)} takeFocus>
+            <HeldRow key={e.id} open={!leaving} held={deletes.held(e)} text={`Deleted "${e.title}".`} clock={deletes.clock(e)} onUndo={() => deletes.putBack(e)} enter={entering} onGone={() => gone(e.id)}>
               <div id={rowId(e.id)} className="flex scroll-mb-20 scroll-mt-20 flex-wrap items-center gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1 basis-64">
                   <div className="truncate font-medium">{e.title}</div>
