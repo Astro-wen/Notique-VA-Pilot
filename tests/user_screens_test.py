@@ -4742,7 +4742,7 @@ def one_clock(browser, session):
     box.press("Enter")
     undo(mouse, "Sent to VA1.").click()
     box.wait_for()
-    mouse.page.locator("button:text-is('Send answer'):focus").wait_for()
+    until(lambda: mouse.on() == "Send answer", 1500)
     mouse.press(mouse.page.locator("button:has-text('Send answer')"))
     mouse.line("Sent to VA1.").wait_for()
 
