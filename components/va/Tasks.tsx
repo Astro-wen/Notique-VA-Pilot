@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { rpc } from "@/lib/client/api";
 import { taskNo } from "@/lib/client/format";
@@ -10,19 +10,20 @@ import type { ProjectListItem, Task } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, Input, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import { NewTicketDialog } from "./Ticket";
 import type { VaNav } from "./Console";
+import { useListAddress } from "./listAddress";
 import { TicketList, TicketRow } from "./Projects";
 import { DUE_ORDER, byDue, soonLabel, ticketDue, type DueGroup } from "./ticketBits";
 
 /** Under a list that holds only the tickets finished last. */
 const OLDER = "Older finished tickets are not listed.";
 
-type Filter = "open" | "suggested" | "delivered" | "all";
+const FILTERS = ["open", "suggested", "delivered", "all"] as const;
+type Filter = (typeof FILTERS)[number];
 
 export function TasksView({ nav }: { nav: VaNav }) {
   const { data, error, loading, reload } = useLoad(() => rpc<Task[]>("vaTasks", { agent_id: nav.agent.id }), [nav.agent.id], { refreshMs: 30000 });
-  const [filter, setFilter] = useState<Filter>("open");
-  const [find, setFind] = useState("");
-  useEffect(() => setFind(""), [nav.agent.id]);
+  const [{ find, list }, keep] = useListAddress("tasks");
+  const filter: Filter = FILTERS.find((f) => f === list) ?? "open";
   const [logging, setLogging] = useState(false);
   const projects = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
   const { tasks: all, older } = cutFinished(data ?? []);
@@ -34,7 +35,8 @@ export function TasksView({ nav }: { nav: VaNav }) {
     delivered: all.filter((t) => t.status === "delivered").sort(byFinished),
     all,
   };
-  const many = all.length >= MANY;
+  // Back on a list that was searched, the field stands there before the tickets do.
+  const many = data ? all.length >= MANY : !!find.trim();
   const words = many ? find.trim() : "";
   // A search looks through all of them, whichever tab was open: what can still be worked on first.
   const found = words ? [...sets.open, ...sets.suggested, ...all.filter((t) => FINISHED.includes(t.status)).sort(byFinished)].filter((t) => hasWords(`${t.title} ${t.project_name ?? ""} ${taskNo(t.number)}`, words)) : [];
@@ -83,7 +85,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
           <Tabs
             className={many ? "lg:pr-72" : undefined}
             value={filter}
-            onChange={setFilter}
+            onChange={(key) => keep({ list: key === "open" ? "" : key })}
             tabs={[
               { key: "open", label: "Open", count: sets.open.length },
               { key: "suggested", label: "Suggested", count: sets.suggested.length },
@@ -94,7 +96,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
         )}
         {many ? (
           <div className="sm:max-w-sm lg:absolute lg:right-0 lg:top-0 lg:w-64">
-            <Input type="search" aria-label="Find a ticket" placeholder="Find a ticket" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => setFind(e.target.value)} />
+            <Input type="search" aria-label="Find a ticket" placeholder="Find a ticket" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => keep({ find: e.target.value })} />
           </div>
         ) : null}
       </div>

@@ -22,7 +22,7 @@ import { Checkin } from "./Checkin";
 import { AgentPreview } from "./AgentPreview";
 import { Today } from "./Today";
 import { AboutUser, type AboutDrafts, type AboutNotes } from "./AboutUser";
-import { afterSwitch, tabTitle } from "./words";
+import { afterSwitch, listWords, tabTitle } from "./words";
 
 export type VaView = "today" | "queue" | "event" | "projects" | "project" | "tasks" | "checkin" | "sources" | "qc" | "preview";
 
@@ -327,6 +327,7 @@ export function Console() {
         for (const [k, v] of Object.entries({ from: "ticket", project: params.get("id"), tab: params.get("tab"), task: params.get("task"), via: params.get("from") })) if (v) qs.set(k, v);
       }
       for (const [k, v] of Object.entries(extra ?? {})) if (v) qs.set(k, v);
+      for (const [k, v] of Object.entries(listWords(new URLSearchParams(window.location.search), qs))) if (v && !qs.has(k)) qs.set(k, v);
       // Today puts itself back where it was left.
       startTransition(() => {
         // A conversation takes the sidebar away, so on the way there nothing in it moves.

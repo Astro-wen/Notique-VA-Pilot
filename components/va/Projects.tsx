@@ -23,6 +23,7 @@ import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Tabs, composing, cx, useLoad, useToast, type Tone } from "../ui";
 import { SettleAnswer } from "./SettleAnswer";
+import { useListAddress } from "./listAddress";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
 import { CopyButton, NewMark, afterPromise, byDue, openDue, rowH, ticketDue } from "./ticketBits";
@@ -178,11 +179,11 @@ export function ProjectList({ nav }: { nav: VaNav }) {
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
   const [create, setCreate] = useState(false);
   const [showPast, setShowPast] = useState(false);
-  const [find, setFind] = useState("");
-  useEffect(() => setFind(""), [nav.agent.id]);
+  const [{ find }, keep] = useListAddress("projects");
   const clients = currentClients(data ?? []).sort(bySpoken);
   const past = clientsOnly(data ?? []).filter((p) => p.archived_at);
-  const many = clients.length + past.length >= MANY;
+  // Back on a list that was searched, the field stands there before the clients do.
+  const many = data ? clients.length + past.length >= MANY : !!find.trim();
   const words = many ? find.trim() : "";
   // A search looks through the past ones too.
   const found = words ? [...clients, ...past].filter((p) => hasWords(p.client_name, words)) : [];
@@ -212,7 +213,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title="Clients"
-        find={many ? <Input type="search" aria-label="Find a client" placeholder="Find a client" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => setFind(e.target.value)} /> : null}
+        find={many ? <Input type="search" aria-label="Find a client" placeholder="Find a client" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => keep({ find: e.target.value })} /> : null}
         right={
           <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreate(true)}>
             New client
@@ -454,7 +455,8 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
   const tz = data.agent.timezone;
   const first = data.agent.name.split(" ")[0];
   // Keep where the VA came from (Tickets, Check-in), so the sidebar does not jump to Projects.
-  const from = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("from") ?? undefined : undefined;
+  const at = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+  const from = at.get("from") ?? undefined;
   const back = from === "today" ? ({ to: "today", label: "Back to Today" } as const) : from === "tasks" ? ({ to: "tasks", label: "Back to Tickets" } as const) : from === "checkin" ? ({ to: "checkin", label: "Back to Check-in" } as const) : ({ to: "projects", label: "All clients" } as const);
   const setTab = (key: string, extra?: Record<string, string | undefined>) => nav.go("project", { id: projectId, tab: key, from, ...extra });
   // The tickets that are about no client. There is no deal, no contact and no conversation to show for them.
@@ -538,7 +540,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
   return (
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-start gap-3">
-        <IconButton label={back.label} onClick={() => nav.go(back.to)}>
+        <IconButton label={back.label} onClick={() => nav.go(back.to, back.to === "tasks" || back.to === "projects" ? { find: at.get("find") ?? undefined, list: at.get("list") ?? undefined } : undefined)}>
           <ArrowLeft className="h-4 w-4" />
         </IconButton>
         <div className="min-w-0 grow basis-60">

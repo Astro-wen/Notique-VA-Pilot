@@ -545,6 +545,8 @@ function dropGuard(id: number) {
 }
 /** For a dialog that closes with a change of the address: first off the entries that closed dialogs left, or the old address would stay under the new one. */
 export function onOwnEntry(then: () => void) {
+  // After a reload no dialog may have opened yet, and an entry one left before it is stepped off all the same.
+  installTracker();
   // By then the dialog is closed.
   window.setTimeout(() => {
     if (!leftover(window.history.state)) return then();

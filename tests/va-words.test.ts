@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { profileNote, underTitles } from "@/components/dealNote";
 import type { Fact } from "@/lib/types";
 import { workNames } from "@/lib/server/checkin";
-import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, guessedInSummary, guessedOnNote, isCarried, missedDay, movedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, whyClosely, workName, isOneThing, isOrder } from "@/components/va/words";
+import { afterSwitch, dayLine, dayMissing, daysNamed, etaOf, guessedInSummary, guessedOnNote, isCarried, listWords, missedDay, movedDay, notesIn, openGaps, openListLabel, passingIn, proofOf, quotesFor, relativeDay, settlesAfter, shownOf, submittedLine, summaryIsOlder, tabTitle, tickedRows, titleFrom, toDo, wantedText, whyClosely, workName, isOneThing, isOrder } from "@/components/va/words";
 
 const PRUITT =
   "Linda called me last night after dinner. She has a new client, Joan Pruitt, who wants a condo in Edmonds, two bedrooms and no stairs, up to $520,000. Joan can go out on Saturday, January 2. Linda wants me to make a list of four condos and send it to her by Monday. She also asked me to find out if the Harbor Pointe building allows small dogs.";
@@ -112,6 +112,33 @@ test("N6, N7: another User keeps the place, and a link that leaves Today says wh
   assert.equal(afterSwitch("event", false), "queue");
   assert.equal(afterSwitch("checkin", false), "checkin");
   assert.equal(openListLabel("tasks", "Morgan"), "Open Morgan's tickets");
+});
+
+test("R90: the words of a list go along to what is opened from it and back, and nowhere else", () => {
+  const go = (was: string, next: string) => Object.entries(listWords(new URLSearchParams(was), new URLSearchParams(next))).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join("&");
+  const typed = "&agent=u1&find=juniper&list=suggested";
+  const tickets = `view=tasks${typed}`;
+  const ticket = "view=project&agent=u1&from=tasks&task=t1";
+  assert.equal(go(tickets, ticket), "find=juniper&list=suggested");
+  assert.equal(go(`${ticket}&find=juniper&list=suggested`, "view=preview&agent=u1&from=tasks"), "find=juniper&list=suggested");
+  assert.equal(go(`view=preview&agent=u1&from=tasks&find=juniper`, ticket), "find=juniper");
+  // A conversation opened from the ticket, and back.
+  const talk = "view=event&agent=u1&from=ticket&project=p1&task=t1&via=tasks";
+  assert.equal(go(`${ticket}&find=juniper`, talk), "find=juniper");
+  assert.equal(go(`${talk}&find=juniper`, ticket), "find=juniper");
+  assert.equal(go("view=projects&agent=u1&find=ali", "view=project&agent=u1&id=c1"), "find=ali");
+  // The words of Tickets are not those of Clients.
+  assert.equal(go(`${talk}&find=juniper`, "view=project&agent=u1&id=c1"), "");
+  assert.equal(go(tickets, `view=projects&agent=u1`), "");
+  // Opened from Today or from Conversations.
+  assert.equal(go(tickets, "view=project&agent=u1&from=today"), "");
+  assert.equal(go(tickets, "view=event&agent=u1"), "");
+  // The section pressed, from a ticket and on the list itself, and another User chosen.
+  assert.equal(go(`${ticket}&find=juniper&list=suggested`, "view=tasks&agent=u1"), "");
+  assert.equal(go(tickets, "view=tasks&agent=u1"), "list=suggested");
+  assert.equal(go(tickets, "view=tasks&agent=u2"), "list=suggested");
+  assert.equal(go("view=projects&agent=u1&find=ali", "view=projects&agent=u1"), "");
+  assert.equal(go("view=projects&agent=u1&find=ali", "view=project&agent=u2&id=c1"), "");
 });
 
 /* The conversation of Bettina Rowe, as Ivy checked it. */

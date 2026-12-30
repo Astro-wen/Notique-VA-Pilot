@@ -797,6 +797,31 @@ export function afterSwitch<V extends string>(view: V, ticketOpen: boolean): V |
   return view;
 }
 
+type Address = { get(name: string): string | null };
+
+/** The list a page was opened from and goes back to. Null where it is neither Tickets nor Clients. */
+function listOf(at: Address): "tasks" | "projects" | null {
+  const view = at.get("view");
+  if (view === "tasks" || view === "projects") return view;
+  // A conversation opened from a ticket goes back through that ticket.
+  const from = view === "project" || view === "preview" ? at.get("from") : view === "event" && at.get("from") === "ticket" ? at.get("via") : undefined;
+  return from === undefined ? null : from === null ? "projects" : from === "tasks" ? "tasks" : null;
+}
+
+/**
+ * What was typed (find) and chosen (list) on that list, from one address of the console to the next: it goes along to
+ * a client, a ticket and what is opened from there, so the way back finds the list as it was left. Pressing the
+ * section, or choosing another User, starts without words. The tab of Tickets stays.
+ */
+export function listWords(was: Address, next: Address): { find?: string; list?: string } {
+  const kept = (key: string) => was.get(key) ?? undefined;
+  const list = listOf(was);
+  if (was.get("view") === "tasks" && next.get("view") === "tasks") return { list: kept("list") };
+  if (!list || list !== listOf(next) || next.get("view") === list) return {};
+  if (was.get("agent") && was.get("agent") !== next.get("agent")) return {};
+  return { find: kept("find"), list: kept("list") };
+}
+
 const PLACE = { tasks: "tickets", queue: "conversations", sources: "email" };
 
 /** The link at the end of a long group on Today. It leaves the page, so it says where it goes. */
