@@ -34,6 +34,17 @@ html:has(textarea[aria-label="First draft"]:focus) {
   scroll-padding-bottom: 84px;
 }
 
+/* While a dialog is open the page behind does not scroll. Where a scrollbar takes room, that room is kept until it is
+   back, so nothing moves sideways. What is fixed to the window reads it too. */
+:root {
+  --bar-room: 0px;
+}
+
+html[data-held] {
+  overflow: hidden;
+  padding-right: var(--bar-room);
+}
+
 html,
 body {
   height: 100%;
@@ -279,6 +290,8 @@ button[aria-busy="true"][aria-disabled="true"] {
    so opening again while it leaves turns it around from where it is. */
 .dialog {
   --dialog-time: var(--motion-sheet-enter);
+  /* The room of the scrollbar. The dark ground lies under it, and the dialog stands where it stands once the bar is back. */
+  border-right: var(--bar-room) solid transparent;
   transition: background-color var(--dialog-time) var(--motion-ease);
 }
 

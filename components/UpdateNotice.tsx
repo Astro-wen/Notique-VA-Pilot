@@ -43,7 +43,7 @@ export function UpdateNotice() {
   if (!mounted) return null;
   // Just under the top bar, and behind it: an open account menu, a dialog and a toast all sit over the notice. It arrives from above.
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-16 z-20 flex justify-center px-4">
+    <div className="pointer-events-none fixed left-0 right-(--bar-room) top-16 z-20 flex justify-center px-4">
       <div role="status" data-closing={closing || undefined} inert={closing} style={{ "--toast-from": "calc(-1 * var(--motion-distance-toast))" } as React.CSSProperties} className="toast pointer-events-auto flex items-center gap-2 rounded-lg bg-ink py-1.5 pl-4 pr-1.5 text-[13px] text-white shadow-lg">
         <span className="mr-1">A new version is ready.</span>
         <Button

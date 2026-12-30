@@ -956,6 +956,7 @@ def main():
         desk_lists(browser, session)
         home_field(browser, session)
         browser.close()
+        repairs(pw, session)
     failed = [r for r in RESULTS if not r[1]]
     print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
     sys.exit(1 if failed else 0)
@@ -4481,6 +4482,141 @@ def home_field(browser, session):
     check("R90: from the empty field a tap on a client still opens it", "c0" in page.url, page.url)
     check("No script errors with the field on the phone", not errors, "; ".join(errors)[:300])
     ctx.close()
+
+
+def repairs(pw, session):
+    """R92, R93: a dialog holds the keyboard and the page behind, and small repairs. The scrollbars of this browser take room, as on Windows."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    for k in ("moved", "own", "earlier", "files", "news", "question", "not_read", "said"):
+        S.pop(k, None)
+    browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"], ignore_default_args=["--hide-scrollbars"])
+    errors = []
+    base = S["tasks"][1]
+    tickets = [dict(base, id=f"t{i}", number=i + 1, title=f"Order yard sign {i + 1}", status="in_progress", eta=None, eta_older=False, promised=None, day_met=False, day_kind=None, day_time=None) for i in range(30)]
+    pages = {
+        "vaCounts": lambda a: {"queue": 0, "tasks": 30, "checkin": 0, "mail": 0},
+        "vaMessages": lambda a: {"waiting": 0},
+        "vaTasks": lambda a: tickets,
+        "userNote": lambda a: {"body": "", "phone": None, "email": "user@example.test", "updated_at": None, "updated_by": None},
+    }
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": pages[fn](args) if fn in pages else handle(fn, args)}))
+
+    PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
+
+    def opened(path, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **{"viewport": {"width": 1440, "height": 900}, **more})
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.clock.set_fixed_time(NOW)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("header").wait_for()
+        page.wait_for_timeout(1000)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    has_focus = lambda page: page.evaluate("[...document.querySelectorAll('[data-modal]')].pop().contains(document.activeElement)")
+    on = lambda page: page.evaluate("document.activeElement.ariaLabel || document.activeElement.innerText || document.activeElement.tagName")
+
+    def walk(page, key, times):
+        """Presses a key so often, and says after each press whether the focus is in the top dialog."""
+        out = []
+        for _ in range(times):
+            page.keyboard.press(key)
+            out.append(has_focus(page))
+        return out
+
+    def wheel(page, x, y):
+        page.mouse.move(x, y)
+        at = page.evaluate("scrollY")
+        page.mouse.wheel(0, 500)
+        page.wait_for_timeout(300)
+        return page.evaluate("scrollY") - at
+
+    # The VA logs a request over a long list.
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    ctx, page = opened(f"/va?view=tasks&agent={UID}")
+    page.get_by_text("Order yard sign 30", exact=True).wait_for()
+    PLACES = "() => [innerWidth - document.documentElement.clientWidth, ...['header', 'h1', '[role=tablist]', 'header button:last-of-type'].flatMap((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.right]; })]"
+    rest = page.evaluate(PLACES)
+    page.click("button:has-text('Log a request')")
+    page.wait_for_selector("[data-modal] textarea")
+    page.wait_for_timeout(400)
+    over = page.evaluate(PLACES)
+    check("R92: where the scrollbar takes room it goes while a dialog is open, and nothing moves sideways", rest[0] > 0 and over[0] == 0 and over[1:] == rest[1:], f"{rest} {over}")
+    check("R92: twelve times Tab and more stay in Log a request", all(walk(page, "Tab", 14)))
+    page.locator("[data-modal] button[aria-label='Close']").focus()
+    page.keyboard.press("Shift+Tab")
+    last = on(page)
+    page.keyboard.press("Tab")
+    check("R92: Shift+Tab from the first control goes to the last, and Tab from there to the first", (last, on(page)) == ("Create ticket", "Close"), f"{last}, {on(page)}")
+    moved = wheel(page, 60, 800), wheel(page, 720, 450)
+    check("R92: the wheel over the backdrop and over the dialog leaves the page behind where it is", moved == (0, 0) and page.locator("[data-modal]").count() == 1, str(moved))
+    page.keyboard.press("Escape")
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.wait_for_timeout(300)
+    check("R92: closed, the scrollbar is back, nothing has moved and the page scrolls", page.evaluate(PLACES) == rest and wheel(page, 60, 800) > 0, f"{rest} {page.evaluate(PLACES)}")
+    ctx.close()
+    ME.clear()
+    ME.update(copy.deepcopy(before))
+
+    # A dialog on a dialog, on a low window so that the page behind has something to scroll.
+    ctx, page = opened(f"/agent?project={PID}&request={base['id']}", viewport={"width": 1440, "height": 420})
+    page.click("[data-modal] button:text-is('Edit request')")
+    page.wait_for_function("document.querySelectorAll('[data-modal]').length === 2")
+    inside = walk(page, "Tab", 20) + walk(page, "Shift+Tab", 20)
+    check("R92: with a dialog on a dialog the upper one has the keyboard, and the page stands", all(inside) and wheel(page, 40, 400) == 0, str(inside))
+    page.keyboard.press("Escape")
+    page.wait_for_function("document.querySelectorAll('[data-modal]').length === 1")
+    check("R92: the lower one has it then, and the page still stands", all(walk(page, "Tab", 20)) and wheel(page, 40, 400) == 0)
+    page.keyboard.press("Escape")
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.wait_for_timeout(300)
+    check("R92: with both closed the page scrolls again", wheel(page, 40, 400) > 0)
+    ctx.close()
+
+    # The sheet on a phone.
+    ctx, page = opened(f"/agent?project={PID}", **PHONE)
+    page.click("button:text-is('New request')")
+    page.wait_for_selector("[data-modal] textarea")
+    page.wait_for_timeout(500)
+    page.locator("[data-modal] input[type=file]").set_input_files({"name": "sign.png", "mimeType": "image/png", "buffer": b"x"})
+    page.go_back()
+    page.wait_for_selector("[data-modal] >> text=Leave without saving?")
+    walked = walk(page, "Tab", 20)
+    check("R92: on a phone Back still asks before a photo is lost, and the keyboard stays in the sheet", page.locator("[data-modal]").count() == 1 and f"project={PID}" in page.url and all(walked), str(walked))
+
+    def drag(y, to):
+        at, touch = page.evaluate("scrollY"), ctx.new_cdp_session(page)
+        touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 195, "y": y}]})
+        for i in range(1, 11):
+            touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 195, "y": y + (to - y) * i / 10}]})
+            page.wait_for_timeout(16)
+        touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_timeout(500)
+        return page.evaluate("scrollY") - at
+
+    top = page.locator("[data-modal] [role=dialog]").bounding_box()["y"]
+    still = drag(top - 10, 5), drag(top + 30, 5)
+    page.click("[data-modal] button:text-is('Discard')")
+    page.wait_for_selector("[data-modal]", state="detached")
+    page.wait_for_timeout(300)
+    check("R92: a finger on the sheet or beside it leaves the page behind where it is, and moves it once the sheet is closed", still == (0, 0) and drag(600, 300) > 0, str(still))
+    ctx.close()
+
+    check("No script errors with the repairs", not errors, "; ".join(errors)[:300])
+    browser.close()
+    ME.clear()
+    ME.update(before)
 
 
 if __name__ == "__main__":

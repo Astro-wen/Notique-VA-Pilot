@@ -592,6 +592,29 @@ export function useBackGuard(active: boolean, onBlocked: () => void) {
   }, [active]);
 }
 
+/** What Tab stops at inside a dialog, in order. */
+function tabStops(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, summary, audio[controls], video[controls], [tabindex]")).filter(
+    (el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert], [data-edge]") && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden",
+  );
+}
+
+let held = 0;
+/** The page behind stands still while a dialog is open. Where the scrollbar takes room, that room stays (app/globals.css), so nothing moves sideways. */
+function holdPage(): () => void {
+  const root = document.documentElement;
+  if (held++ === 0) {
+    const width = root.clientWidth;
+    root.dataset.held = "";
+    root.style.setProperty("--bar-room", `${root.clientWidth - width}px`);
+  }
+  return () => {
+    if (--held > 0) return;
+    delete root.dataset.held;
+    root.style.removeProperty("--bar-room");
+  };
+}
+
 /** How long the dialog takes to leave: it is a sheet below the sm width and a centred dialog from there up. */
 function dialogExitMs(): number {
   return motionMs(window.matchMedia("(min-width: 40rem)").matches ? "--motion-overlay-exit" : "--motion-sheet-exit");
@@ -662,6 +685,19 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
     dirty.current = true;
     guard();
   };
+  /** An open dialog on top of this one has the keyboard. */
+  const onTop = () => {
+    const dialogs = Array.from(document.querySelectorAll("[data-modal]"));
+    const mine = ref.current?.closest("[data-modal]");
+    return !dialogs.some((d) => d !== mine && mine?.contains(d)) && (!dialogs.length || dialogs[dialogs.length - 1] === mine);
+  };
+  /** Goes on at the other end, so the keyboard stays inside. */
+  const goTo = (end: "first" | "last") => {
+    const stops = ref.current ? tabStops(ref.current) : [];
+    stops.at(end === "first" ? 0 : -1)?.focus();
+  };
+  // Before the browser draws, so the scrollbar goes and its room is kept in the same moment.
+  useLayoutEffect(() => (open ? holdPage() : undefined), [open]);
   useEffect(() => {
     if (!open) return;
     openedAt.current = Date.now();
@@ -669,13 +705,17 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
     setAskDiscard(false);
     if (!about.current.atAddress || loadedAt === window.location.href) guardRef.current();
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Tab") {
+        // From a place outside, such as a message with Undo, the next Tab comes back in. Inside, the two edges below do the rest.
+        if (!onTop() || ref.current?.contains(document.activeElement)) return;
+        e.preventDefault();
+        goTo(e.shiftKey ? "last" : "first");
+        return;
+      }
       if (e.key !== "Escape") return;
       // Escape while an input method is composing (Chinese, Japanese, Korean) cancels the candidate, not the dialog.
       if (composing(e)) return;
-      const dialogs = Array.from(document.querySelectorAll("[data-modal]"));
-      const mine = ref.current?.closest("[data-modal]");
-      if (dialogs.length && dialogs[dialogs.length - 1] !== mine && !mine?.contains(dialogs[dialogs.length - 1]) ) return;
-      if (mine && dialogs.some((d) => d !== mine && mine.contains(d))) return;
+      if (!onTop()) return;
       e.stopPropagation();
       closeRef.current();
     };
@@ -707,6 +747,8 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       inert={closing}
       onMouseDown={(e) => e.target === e.currentTarget && Date.now() - openedAt.current > 400 && !loses() && onClose()}
     >
+      {/* The browser walks through the dialog itself, also inside a day field. Only past an end it lands on an edge, which hands on. */}
+      {closing ? null : <span data-edge tabIndex={0} aria-hidden onFocus={() => goTo("last")} />}
       <div ref={ref} tabIndex={-1} onInput={markDirty} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 id={titleId} className="text-base font-semibold">
@@ -743,6 +785,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
           </div>
         ) : null}
       </div>
+      {closing ? null : <span data-edge tabIndex={0} aria-hidden onFocus={() => goTo("first")} />}
     </div>
   );
 }
@@ -794,7 +837,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex flex-col items-center gap-2 px-4 sm:top-auto sm:bottom-4" aria-live="polite">
+      <div className="pointer-events-none fixed left-0 right-(--bar-room) top-3 z-[60] flex flex-col items-center gap-2 px-4 sm:top-auto sm:bottom-4" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-[13px] text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
             <span>{t.message}</span>

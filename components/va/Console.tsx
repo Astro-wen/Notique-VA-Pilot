@@ -568,7 +568,7 @@ export function Console() {
       </div>
 
       {!focus ? (
-        <nav ref={strip} aria-label="Sections" className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-line bg-white [scrollbar-width:none] md:hidden">
+        <nav ref={strip} aria-label="Sections" className="fixed left-0 right-(--bar-room) bottom-0 z-30 flex overflow-x-auto border-t border-line bg-white [scrollbar-width:none] md:hidden">
           {sections.map((n) => {
             const active = n.key === section;
             return (
