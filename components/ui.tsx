@@ -624,8 +624,10 @@ function handlePopState() {
     chase = { mode: "leave", href: departed.href };
     return window.history.back();
   }
-  // Coming back from another page onto a leftover entry: step over it to the real one.
   if (leftover(window.history.state)) {
+    // From the entry under it: Forward goes on to the page ahead. With none ahead the person stays, on the same page.
+    if (departed && window.location.href === departed.href) return window.history.forward();
+    // Coming back from another page onto a leftover entry: step over it to the real one.
     chase = { mode: "skipDead" };
     window.history.back();
   }

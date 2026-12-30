@@ -4623,6 +4623,13 @@ def one_clock(browser, session):
         away = lambda self: self.page.mouse.move(3, 3, steps=3)
         line = lambda self, words: self.page.locator("[role=status]:visible", has_text=words)
         on = lambda self: self.page.evaluate("(() => { const e = document.activeElement; return e.ariaLabel || e.innerText?.trim().slice(0, 40) || e.tagName; })()")
+        # The focus is on a line with Undo, and not on its button.
+        at_line = lambda self: self.page.evaluate("document.activeElement.matches('[data-undo-line]')")
+
+        def forward(self):
+            """The browser's Forward, and the time for the steps that may follow it."""
+            self.page.evaluate("void setTimeout(() => history.forward(), 0)")
+            self.page.wait_for_timeout(900)
 
     def until(ok, ms=9000):
         """Waits until something is so, and says whether it came."""
@@ -5189,6 +5196,41 @@ def one_clock(browser, session):
     menu.page.go_back()
     menu.page.wait_for_timeout(600)
     check("R118: closed another way, one Back leaves the page", menu.page.url.endswith("/help"), menu.page.url)
+    # What the menu or a dialog leaves in the history is stepped over in the direction the person goes.
+    menu.forward()
+    first = menu.page.url
+    menu.forward()
+    at_end = menu.page.url
+    menu.page.go_back()
+    menu.page.wait_for_timeout(600)
+    check("R118: Forward with no page ahead stays, and one Back still leaves", first.endswith("/agent") and at_end.endswith("/agent") and menu.page.url.endswith("/help"), f"{first} {at_end} {menu.page.url}")
+    ahead = Seat("/agent", {}, wait="[data-tour='project-list']")
+    ahead.page.get_by_role("button", name="Account menu").click()
+    ahead.page.get_by_role("menuitem", name="Help").click()
+    ahead.page.wait_for_url("**/help")
+    ahead.page.wait_for_timeout(500)
+    seen = []
+    for _ in range(2):
+        ahead.page.go_back()
+        ahead.page.wait_for_timeout(700)
+        seen.append(ahead.page.url.removeprefix(BASE))
+        ahead.forward()
+        seen.append(ahead.page.url.removeprefix(BASE))
+    check("R118: after Help from the menu, Back and Forward go between the two pages", seen == ["/agent", "/help"] * 2, str(seen))
+    # A dialog, closed, and then a client.
+    ahead = Seat("/agent", {}, wait="[data-tour='project-list']")
+    ahead.page.locator("main button:text-is('New request')").first.click()
+    ahead.page.wait_for_timeout(500)
+    ahead.page.keyboard.press("Escape")
+    ahead.page.wait_for_selector("[data-modal]", state="detached")
+    ahead.press(ahead.page.locator("[data-tour='project-list'] li button, [data-tour='project-list'] li a").first)
+    until(lambda: "project=" in ahead.page.url, 3000)
+    ahead.page.wait_for_timeout(500)
+    ahead.page.go_back()
+    ahead.page.wait_for_timeout(700)
+    was = "project=" not in ahead.page.url
+    ahead.forward()
+    check("R118: so they do when a dialog was closed before the next page", was and "project=" in ahead.page.url, f"{was} {ahead.page.url}")
 
     typed[0].page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began) * 1000)))
     check("R106: an answer sent with Enter in a field goes by itself after eight seconds, at the desk and on a phone", where == ["Undo", "Undo"] and all(s.line("Sent to VA1.").count() == 0 for s in typed) and "BODY" not in [s.on() for s in typed], f"{where} {[s.line('Sent to VA1.').count() for s in typed]} {[s.on() for s in typed]}")
