@@ -1,14 +1,14 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
+import type { UndoClock } from "@/lib/client/undoClock";
 import { useGrow } from "./TaskThread";
+import { UndoLine, useUndoClocks } from "./UndoLine";
 import { Button, Fold, Textarea, composing, cx, useBackGuard } from "./ui";
 
 /* Lists that are answered where they stand. An answered row gives way to one line that says what
    happened, with Undo, and that line then folds away, so the list is seen getting shorter. */
 
-/** How long the line stays: long enough to read it and to reach Undo. */
-const RECEIPT_MS = 8000;
 /** Longer than a row takes to fold away. */
 const GONE_MS = 600;
 
@@ -20,6 +20,9 @@ interface Handled<T> {
   phase: "held" | "done" | "leaving" | "undone";
   text: React.ReactNode;
   undo?: () => Promise<unknown>;
+  over?: () => void | Promise<unknown>;
+  /** What waited for the end of Undo is on its way. The list behind may still hold the row until it is back. */
+  sending?: boolean;
   busy: boolean;
   error: string | null;
 }
@@ -33,8 +36,12 @@ export interface Answered<T extends { id: string }> {
   hold: (row: T) => void;
   /** The answer did not go through. The row is as it was. */
   release: (id: string) => void;
-  /** The answer went through. The row gives way to one line that says so. problem: it came too late, and this says what is true. */
-  settle: (id: string, text: React.ReactNode, undo?: () => Promise<unknown>, problem?: string) => void;
+  /**
+   * The answer went through. The row gives way to one line that says so. problem: it came too late, and this says what is true.
+   * over: a call that waits until Undo is no longer on offer. It runs once then, and never after Undo. The row stays away until its promise is back.
+   */
+  settle: (id: string, text: React.ReactNode, undo?: () => Promise<unknown>, more?: { problem?: string; over?: () => void | Promise<unknown> }) => void;
+  clock: (id: string) => UndoClock;
   /** For AnswerRow. */
   of: (id: string) => Handled<T> | undefined;
   takeBack: (id: string) => void;
@@ -77,7 +84,7 @@ export function useAnswered<T extends { id: string }>(rows: T[]): Answered<T> {
   const forget = (id: string) =>
     setHandled((h) => {
       // A row answered again in the meantime keeps its new answer.
-      if (!h[id] || (h[id].phase !== "leaving" && h[id].phase !== "undone")) return h;
+      if (!h[id] || h[id].sending || (h[id].phase !== "leaving" && h[id].phase !== "undone")) return h;
       const rest = { ...h };
       delete rest[id];
       return rest;
@@ -87,32 +94,39 @@ export function useAnswered<T extends { id: string }>(rows: T[]): Answered<T> {
     window.clearTimeout(timers.current[id]);
     timers.current[id] = window.setTimeout(() => forget(id), GONE_MS);
   };
-  const leaveLater = (id: string) => {
-    window.clearTimeout(timers.current[id]);
-    timers.current[id] = window.setTimeout(() => {
-      patch(id, { phase: "leaving" });
-      forgetLater(id);
-    }, RECEIPT_MS);
-  };
+  // Undo is no longer on offer, and the line folds away.
+  const clock = useUndoClocks((id) => {
+    const sent = latest.current[id]?.over?.();
+    patch(id, { phase: "leaving", over: undefined, sending: !!sent });
+    if (!sent) return forgetLater(id);
+    const back = () => {
+      patch(id, { sending: false });
+      forget(id);
+    };
+    sent.then(back, back);
+  });
 
   return {
     list,
+    clock,
     open: list.filter((r) => !handled[r.id] || handled[r.id].phase === "held" || handled[r.id].phase === "undone"),
     hold: (row) => {
       window.clearTimeout(timers.current[row.id]);
+      clock(row.id).stop();
       setHandled((h) => ({ ...h, [row.id]: { row, at: Math.max(0, order.current.findIndex((r) => r.id === row.id)), phase: "held", text: "", busy: false, error: null } }));
     },
     release: (id) => patch(id, null),
-    settle: (id, text, undo, problem) => {
+    settle: (id, text, undo, more) => {
       back.current.add(id);
-      patch(id, { phase: "done", text, undo, busy: false, error: problem ?? null });
-      leaveLater(id);
+      patch(id, { phase: "done", text, undo, over: more?.over, busy: false, error: more?.problem ?? null });
+      window.clearTimeout(timers.current[id]);
+      clock(id).start();
     },
     of: (id) => handled[id],
     takeBack: (id) => {
       const h = latest.current[id];
       if (!h?.undo || h.busy || h.phase !== "done") return;
-      window.clearTimeout(timers.current[id]);
+      clock(id).stop();
       patch(id, { busy: true, error: null });
       h.undo().then(
         () => {
@@ -121,14 +135,14 @@ export function useAnswered<T extends { id: string }>(rows: T[]): Answered<T> {
         },
         (err: Error) => {
           patch(id, { busy: false, error: err.message });
-          leaveLater(id);
+          clock(id).start();
         },
       );
     },
     forget,
     cameBack: (id) => back.current.has(id),
     live: list.some((r) => handled[r.id]?.phase !== "leaving"),
-    sweep: () => setHandled((h) => Object.fromEntries(Object.entries(h).filter(([, x]) => x.phase !== "leaving"))),
+    sweep: () => setHandled((h) => Object.fromEntries(Object.entries(h).filter(([, x]) => x.phase !== "leaving" || x.sending))),
   };
 }
 
@@ -145,7 +159,7 @@ export function AnswerRow<T extends { id: string }>({ answered, row, as = "div",
       </Fold>
       <Fold as={as} open={h?.phase === "done"} enter onGone={() => answered.forget(row.id)}>
         {h ? (
-          <div className={cx("flex items-start gap-2 py-3 text-read-sm text-ink-2", receiptClassName)} role="status">
+          <UndoLine clock={answered.clock(row.id)} className={cx("flex items-start gap-2 py-3 text-read-sm text-ink-2", receiptClassName)} role="status">
             <Check className={cx("mt-0.5 h-4 w-4 shrink-0", h.error ? "invisible" : "text-ok")} aria-hidden />
             <span className={cx("min-w-0 flex-1", h.error && "text-bad")}>{h.error ?? h.text}</span>
             {h.undo && !h.error ? (
@@ -153,7 +167,7 @@ export function AnswerRow<T extends { id: string }>({ answered, row, as = "div",
                 Undo
               </Button>
             ) : null}
-          </div>
+          </UndoLine>
         ) : null}
       </Fold>
     </>

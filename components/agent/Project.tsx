@@ -198,7 +198,7 @@ function Requests({
     if (!late) return;
     const { task, message } = late;
     const now = [...tasks, ...cancelled].find((t) => t.id === task.id);
-    if (now?.status !== "suggested") return ideas.settle(task.id, null, undefined, now?.status === "cancelled" ? "This request was cancelled." : now ? (vaName ? `Already sent to ${vaName}.` : "This was already sent.") : "This was dismissed, not sent.");
+    if (now?.status !== "suggested") return ideas.settle(task.id, null, undefined, { problem: now?.status === "cancelled" ? "This request was cancelled." : now ? (vaName ? `Already sent to ${vaName}.` : "This was already sent.") : "This was dismissed, not sent." });
     // The list could not be loaded, so the page knows no better than the server's own words.
     ideas.release(task.id);
     setFailed({ id: task.id, message });
