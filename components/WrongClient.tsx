@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { currentClients } from "@/lib/ownCard";
 import type { ProjectListItem } from "@/lib/types";
 import { NameTaken, takenBy, type Taken } from "./NameTaken";
@@ -109,6 +110,7 @@ export function WrongClientDialog({ event, canDelete, deleting = false, unread, 
     <Modal
       open={!!event}
       onClose={busy ? () => {} : onClose}
+      losing={busy ? false : asksToLeave({ words: to === "new" && !!name.trim() })}
       title={asking ? (why ? `This cannot be ${unread ? "removed" : "deleted"}` : unread ? `Remove "${unread}"?` : "Delete this conversation?") : checker !== undefined && canDelete ? "Move or delete" : "Wrong client"}
       footer={
         asking ? (

@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { thisPhone } from "@/lib/client/push";
 import { sameTry, type Try } from "@/lib/client/tries";
 import { passwordProblem } from "@/lib/password";
@@ -61,7 +62,9 @@ export function ChangePassword({ open, onClose }: { open: boolean; onClose: () =
   return createPortal(
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
+      // Browsers fill in the current one by themselves, so only the new one was typed for certain.
+      losing={busy ? false : asksToLeave({ words: !!next })}
       title="Change password"
       footer={
         <Button type="submit" form={form} variant="primary" busy={busy}>

@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useState, useEffect, useRef } from "react";
+import { Suspense, useState, useEffect, useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { rpc } from "@/lib/client/api";
@@ -17,17 +17,49 @@ import { AgentProject } from "@/components/agent/Project";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { zoneToAsk } from "@/components/agent/ZoneCard";
 import { Coach, userWelcome } from "@/components/Coach";
-import { Button, ErrorNote, Field, Input, Logo, Modal, Spinner, composing, onOwnEntry, useLoad, useToast } from "@/components/ui";
+import { Button, ErrorNote, Field, Input, Logo, Modal, Restored, Spinner, composing, onOwnEntry, useLoad, useToast } from "@/components/ui";
 
 function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (p: Pick<Project, "id">) => void }) {
+  const { me } = useSession();
+  // A name that was typed and not saved waits for this visit, for the person who typed it.
+  const place = `notique.newclient.${me?.profile.id ?? ""}`;
   const [name, setName] = useState("");
+  const [restored, setRestored] = useState(false);
   const [busy, setBusy] = useState(false);
   // Said next to the field it is about, and next to the button when the save itself failed.
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [taken, setTaken] = useState<Taken | null>(null);
+  function type(words: string) {
+    setName(words);
+    setMissing(false);
+    setTaken(null);
+    try {
+      if (words.trim()) window.sessionStorage.setItem(place, words);
+      else window.sessionStorage.removeItem(place);
+    } catch {
+      /* Storage is off. The name still stands in the window for as long as the page does. */
+    }
+  }
+  // Before it is drawn, so the line about the name never comes in late.
+  useLayoutEffect(() => {
+    if (!open) return;
+    let kept = name;
+    try {
+      kept = window.sessionStorage.getItem(place) ?? name;
+    } catch {
+      /* Storage is off. */
+    }
+    setName(kept);
+    setRestored(!!kept.trim());
+    setMissing(false);
+    setFailed(null);
+    setTaken(null);
+    // Only as it opens. Later the name is what is being typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, place]);
   function done(p: Pick<Project, "id">) {
-    setName("");
+    type("");
     setTaken(null);
     onSaved(p);
     onClose();
@@ -57,10 +89,18 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
     <Modal
       open={open}
       onClose={onClose}
+      losing={false}
       title="New client"
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            onClick={() => {
+              type("");
+              onClose();
+            }}
+          >
+            Cancel
+          </Button>
           <Button variant="primary" busy={busy} onClick={save}>
             Add client
           </Button>
@@ -68,14 +108,12 @@ function NewProject({ open, onClose, onSaved }: { open: boolean; onClose: () => 
       }
     >
       <div className="space-y-4">
+        {restored && name.trim() ? <Restored onClear={() => type("")} /> : null}
         <Field label="Client name" error={missing ? "Enter the client name." : null}>
           <Input
+            data-kept
             value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setMissing(false);
-              setTaken(null);
-            }}
+            onChange={(e) => type(e.target.value)}
             onKeyDown={onEnter}
             placeholder="Michael and Jenny Chen"
             maxLength={80}

@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { SEND_MS, rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { MAYBE_DROPPED, changeForUser, changedSinceWords, correctionForTicket, correctionForUser, dateTime, dayName, expectedOpen, hourOf, inSentence, openedLine, requestParts, taskState, toLocalInput } from "@/lib/client/format";
 import { backLine, dayGone, notStartedBack, whatComes, withBack } from "@/lib/client/back";
 import { OPENED_LINE, forHerToRead, originLine } from "@/lib/client/origin";
@@ -143,15 +144,17 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     // background and hands in a new object each time, which must never wipe what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task?.id]);
+  // The words it opened with are not typed, so alone they are not kept, and nobody is asked about them.
+  const typed = task
+    ? title.trim() !== began.title.trim() || description.trim() !== began.description.trim() || (!!needed && dayMoved)
+    : title.trim() !== (start ?? "").trim() || description.trim() !== startDetails.trim() || !!needed;
   useEffect(() => {
     if (opening.current) {
       opening.current = false;
       return;
     }
     if (!open || task || made) return;
-    // The words it opened with are not typed, so alone they are not kept.
-    const typed = title.trim() !== (start ?? "").trim() || description.trim() !== startDetails.trim() || !!(start && needed);
-    if (typed && (title.trim() || description.trim())) keepDraft();
+    if (typed && (title.trim() || description.trim() || needed)) keepDraft();
     else dropDraft();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task, start, startDetails, made, scope, pid, title, description, needed, hour]);
@@ -327,6 +330,8 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
         open={open}
         // The window is lower than the form was, so on a computer the second click of a double click lands beside it.
         onClose={(how) => (busy && how === "beside" ? undefined : leave())}
+        // The request itself says which of its files did not go.
+        losing={false}
         title="New request"
         footer={
           <>
@@ -367,8 +372,9 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       open={open}
       onClose={busy && files.length ? () => {} : onClose}
       title={task ? "Edit request" : "New request"}
-      // The words of a new request are kept. A photo cannot be.
-      losing={files.length && !busy ? "Leave without saving? The photo or file you chose will not be kept." : undefined}
+      // The words of a new request are kept. A photo cannot be, and Discard then clears both. What an edit changed is kept nowhere.
+      losing={busy ? false : asksToLeave({ words: typed && (!!task || files.length > 0), file: files.length > 0 })}
+      onDiscard={cancel}
       footer={
         <>
           <Button disabled={busy && files.length > 0} onClick={cancel}>{locked ? "Discard change" : "Cancel"}</Button>
@@ -567,7 +573,7 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
   const [edit, setEdit] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   // What should change, and where those words wait on the device until they are sent.
-  const [revision, setRevision] = useState<{ words: string; kept: string } | null>(null);
+  const [revision, setRevision] = useState<{ words: string; kept: string; /** Typed here at an earlier time, and never sent. */ restored: boolean } | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
   // The newest message when this was opened, null for none.
   const [before, setBefore] = useState<string | null>();
@@ -642,10 +648,11 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
     setProblem(null);
     // Words for one version are never offered for the next one, also when they were sent and only the answer was lost.
     const kept = `${reader}:${data.task.id}:changes:${data.task.delivered_at}${said ? `:${said.id}` : ""}`;
-    setRevision({ words: readUnsent(kept).send || (said?.body ?? ""), kept });
+    const typed = readUnsent(kept).send;
+    setRevision({ words: typed || (said?.body ?? ""), kept, restored: !!typed.trim() });
   }
   const typeChanges = (words: string, kept: string) => {
-    setRevision({ words, kept });
+    setRevision((now) => ({ words, kept, restored: !!now?.restored && !!words.trim() }));
     keepUnsent(kept, { send: words, log: "" });
   };
   async function sendChanges({ words, kept }: { words: string; kept: string }) {
@@ -1026,6 +1033,11 @@ export function TaskCard({ taskId, atAddress, row, corrected, vaName, tz, previe
           </>
         }
       >
+        {revision?.restored ? (
+          <div className="mb-4">
+            <Restored onClear={() => typeChanges("", revision.kept)} />
+          </div>
+        ) : null}
         <Field label="What should change?">
           <Textarea data-kept rows={4} value={revision?.words ?? ""} onChange={(e) => revision && typeChanges(e.target.value, revision.kept)} />
         </Field>

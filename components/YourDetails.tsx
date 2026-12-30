@@ -1,14 +1,15 @@
 "use client";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { phoneText } from "@/lib/client/format";
 import { otherZone, ZONES, zoneName } from "@/lib/client/zones";
 import { useContact } from "./AskContact";
 import { useSession } from "./Session";
 import { Button, composing, ErrorNote, Field, Input, Modal, Select, useToast } from "./ui";
 
-function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => void; onClose: () => void }) {
+function Form({ id, onBusy, onTyped, onClose }: { id: string; onBusy: (busy: boolean) => void; /** Whether the name or the number is another one than before. */ onTyped: (typed: boolean) => void; onClose: () => void }) {
   const { me, refresh } = useSession();
   const toast = useToast();
   const contact = useContact();
@@ -20,6 +21,8 @@ function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => 
   const [timezone, setTimezone] = useState(zoneBefore);
   const others = zoneBefore && !ZONES.some(([z]) => z === zoneBefore) ? [[zoneBefore, zoneName(zoneBefore)] as const] : [];
   const [failed, setFailed] = useState<string | null>(null);
+  const typed = name.trim() !== (me?.profile.name ?? "").trim() || phone.trim() !== phoneBefore;
+  useEffect(() => onTyped(typed), [typed, onTyped]);
   const about = !failed ? null : /a name\./.test(failed) ? "name" : /mobile number/.test(failed) ? "phone" : "save";
 
   async function save(e: React.FormEvent) {
@@ -80,11 +83,13 @@ function Form({ id, onBusy, onClose }: { id: string; onBusy: (busy: boolean) => 
 export function YourDetails({ open, onClose }: { open: boolean; onClose: () => void }) {
   const id = useId();
   const [busy, setBusy] = useState(false);
+  const [typed, setTyped] = useState(false);
   // Outside the header, which keeps everything inside it under the rest of the page.
   return createPortal(
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
+      losing={busy ? false : asksToLeave({ words: typed })}
       title="Your details"
       footer={
         <Button type="submit" form={id} variant="primary" busy={busy}>
@@ -92,7 +97,7 @@ export function YourDetails({ open, onClose }: { open: boolean; onClose: () => v
         </Button>
       }
     >
-      <Form id={id} onBusy={setBusy} onClose={onClose} />
+      <Form id={id} onBusy={setBusy} onTyped={setTyped} onClose={onClose} />
     </Modal>,
     document.body,
   );

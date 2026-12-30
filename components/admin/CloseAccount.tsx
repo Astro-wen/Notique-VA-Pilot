@@ -134,6 +134,8 @@ export function CloseDialog({ open, onClose, user, people, closed = false, onClo
       <Modal
         open={open}
         onClose={onClose}
+        // The name is typed again to be sure. It is nothing to keep.
+        losing={false}
         title={isUser ? `Delete ${name} and everything in the account?` : `Delete ${name}?`}
         footer={
           <>
@@ -162,6 +164,7 @@ export function CloseDialog({ open, onClose, user, people, closed = false, onClo
     <Modal
       open={open}
       onClose={onClose}
+      losing={false}
       title={`Close ${first(user.name)}'s account?`}
       footer={
         <>

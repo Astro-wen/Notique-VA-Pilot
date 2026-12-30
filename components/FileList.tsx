@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, ExternalLink, FileText, Link2, Share, Trash2, Upload } from "lucide-react";
 import { ApiError, SEND_MS, openFile, rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { addedAgain, addedGoing, addedHere, didNotGo, keepAdded } from "@/lib/client/filesLeft";
 import { shareOf } from "@/lib/client/finished";
 import { dateTime, fileSize, inSentence } from "@/lib/client/format";
@@ -317,7 +318,8 @@ export function AddFile({ projectId, taskId, kind, onAdded, allowLink, label, ti
       ) : null}
       <Modal
         open={linkOpen}
-        onClose={() => setLinkOpen(false)}
+        onClose={() => busy !== "link" && setLinkOpen(false)}
+        losing={busy === "link" ? false : asksToLeave({ words: !!url.trim() || !!name.trim() })}
         title="Add link"
         footer={
           <>

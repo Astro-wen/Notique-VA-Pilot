@@ -4541,6 +4541,8 @@ def leaving(browser, session):
     def answer(route):
         body = json.loads(route.request.post_data or "{}")
         fn, args = body.get("fn"), body.get("args") or {}
+        if fn in pages:
+            S["calls"].append((fn, args))
         data = pages[fn](args) if fn in pages else handle(fn, args)
         route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
 
@@ -4600,7 +4602,7 @@ def leaving(browser, session):
 
     def account(name):
         page.click("header button[aria-haspopup]")
-        page.get_by_text(name, exact=True).click()
+        page.locator(f"[role=menuitem]:has-text('{name}')").click()
         top(page).wait_for()
 
     twice(0, 300)
@@ -4752,6 +4754,165 @@ def leaving(browser, session):
     ctx.close()
     pages.clear()
     S.update(fresh_state())
+
+    # The dialogs of the User. Each look: how it was left, what was asked, how many dialogs still stood.
+    def shut(page):
+        """Everything closed, whatever is asked."""
+        for _ in range(6):
+            if not dialogs(page):
+                break
+            if asks(page):
+                answer_it(page, "Discard")
+            else:
+                out(page, "escape")
+        gone(page)
+
+    line = lambda page: page.locator("[data-modal] >> text=Restored from earlier.").count() == 1
+    fields = lambda page: top(page).evaluate("(d) => [...d.querySelectorAll('textarea, input:not([type=file]):not([type=radio]):not([type=checkbox])')].map((e) => e.value)")
+    PHOTO = {"name": "leak.png", "mimeType": "image/png", "buffer": b"photo"}
+
+    def begin(page, press):
+        press()
+        top(page).wait_for()
+        page.wait_for_timeout(300)
+
+    ctx, page = opened(f"/agent?project={PID}", **PHONE)
+    ask_for = lambda: begin(page, lambda: page.click("main button:text-is('New request')"))
+    ask_for()
+    top(page).locator("textarea").first.fill("Look at the leak")
+    top(page).locator("input[type=file]").set_input_files(PHOTO)
+    out(page, "close")
+    first = dialogs(page) and asks(page)
+    shut(page)
+    ask_for()
+    check("R101: New request names the words and the photo, and Discard clears both", first == BOTH and fields(page) == ["", ""] and not line(page) and "leak.png" not in top(page).inner_text(), f"{first} {fields(page)}")
+    top(page).locator("textarea").first.fill("Look at the leak")
+    out(page, "back")
+    first = dialogs(page)
+    shut(page)
+    ask_for()
+    check("R101: words alone are kept without a question, and it says so", first == 0 and fields(page)[0] == "Look at the leak" and line(page), f"{first} {fields(page)}")
+    top(page).locator("button:text-is('Cancel')").click()
+    gone(page)
+    ask_for()
+    top(page).locator("button:text-is('Add a day you need it by')").click()
+    top(page).locator("input[type=date]").fill("2027-01-15")
+    out(page, "close")
+    shut(page)
+    ask_for()
+    check("R101: a day alone is there again", "2027-01-15" in fields(page) and line(page), str(fields(page)))
+    if "2027-01-15" in fields(page):
+        top(page).locator("button:text-is('Clear text')").click()
+    shut(page)
+    # A photo that is on its way is not lost, so nothing asks. The words of an edit are asked about, once they are other words.
+    S["tasks"][0].update(status="received", is_request=True)
+    page.goto(f"{BASE}/agent?project={PID}&request={S['tasks'][0]['id']}")
+    edit = lambda: begin(page, lambda: page.click("[data-modal] button:text-is('Edit request')"))
+    pages["updateTask"] = lambda a: (S["tasks"][0].update(title=a["title"]), S["tasks"][0])[1]
+    edit()
+    out(page, "close")
+    first = dialogs(page)
+    edit()
+    top(page).locator("textarea").first.fill("Look up the tax rates")
+    out(page, "escape")
+    asked = dialogs(page) == 2 and asks(page)
+    if dialogs(page) == 1:
+        edit()
+        top(page).locator("textarea").first.fill("Look up the tax rates")
+    elif asked:
+        answer_it(page, "Keep editing")
+    top(page).locator("button:text-is('Save')").click()
+    page.wait_for_function("document.querySelectorAll('[data-modal]').length === 1")
+    check("R101: Edit request asks only when something was changed, and a save closes it without a question", (first, asked) == (1, WORDS) and last_call("updateTask")["title"] == "Look up the tax rates", f"{first} {asked}")
+    pages.pop("updateTask")
+    ctx.close()
+
+    # Ask for changes says that the words are from before.
+    done = S["tasks"][1]
+    done.update(status="delivered", delivered_at=NOW)
+    pages["getTask"] = lambda a: dict(handle("getTask", a), files=[{"id": "file1", "project_id": PID, "task_id": done["id"], "event_id": None, "kind": "deliverable", "status": "delivered", "name": "List.pdf", "path": "a/b/list.pdf", "url": None, "size": 60, "mime": "application/pdf", "note": None, "uploaded_by": "va1", "uploaded_role": "va", "uploaded_by_name": "VA1 Reyes", "delivered_by": "VA1 Reyes", "created_at": NOW}])
+    ctx, page = opened(f"/agent?project={PID}&request={done['id']}", **PHONE)
+    change = lambda: begin(page, lambda: page.click("[data-modal] button:text-is('Ask for changes')"))
+    change()
+    new = line(page)
+    top(page).locator("textarea").fill("Shorter, please.")
+    out(page, "close")
+    change()
+    check("R101: Ask for changes says that its words are from before", not new and line(page) and fields(page) == ["Shorter, please."], str(fields(page)))
+    if line(page):
+        page.click("[data-modal] button:text-is('Clear text')")
+        page.wait_for_timeout(100)
+        check("R101: Clear text empties it and the line goes", fields(page) == [""] and not line(page), str(fields(page)))
+    ctx.close()
+    pages.clear()
+    S.update(fresh_state())
+
+    # A new client of the User.
+    pages["listProjects"] = lambda a: clients
+    ctx, page = opened("/agent", **PHONE)
+    add = lambda: begin(page, lambda: page.click("main button:text-is('New client')"))
+    add()
+    top(page).locator("input").fill("Harriet Boon")
+    out(page, "close")
+    first = dialogs(page)
+    shut(page)
+    page.reload()
+    page.wait_for_selector("[data-tour='project-list']")
+    add()
+    there = fields(page), line(page)
+    top(page).locator("button:text-is('Cancel')").click()
+    gone(page)
+    add()
+    check("R101: the name of a new client is kept, also over a reload, and says so. Cancel clears it", (first, there, fields(page), line(page)) == (0, (["Harriet Boon"], True), [""], False), f"{first} {there} {fields(page)}")
+    shut(page)
+    # The account menu.
+    ME["phone"] = "+13105550100"
+    account("Change password")
+    top(page).locator("input").nth(1).fill("a new password")
+    out(page, "escape")
+    new = dialogs(page) and asks(page)
+    shut(page)
+    account("Change password")
+    page.wait_for_timeout(300)
+    check("R101: a new password that was typed is asked about, and never kept", new == WORDS and fields(page) == ["", ""], f"{new} {fields(page)}")
+    top(page).locator("input").first.fill("the current one")
+    out(page, "close")
+    alone = dialogs(page)
+    shut(page)
+    account("Your details")
+    out(page, "close")
+    untouched = dialogs(page)
+    if not untouched:
+        account("Your details")
+    top(page).locator("input[type=tel]").fill("310 555 0199")
+    out(page, "close")
+    asked = dialogs(page) and asks(page)
+    shut(page)
+    check("R101: Your details asks when the number was changed, and not when nothing was", (alone, untouched, asked) == (0, 0, WORDS), f"{alone} {untouched} {asked}")
+    ME.pop("phone", None)
+    ctx.close()
+    pages.clear()
+
+    # A contact typed in Edit client.
+    pages["getProject"] = lambda a: dict(handle("getProject", a), contacts=[])
+    ctx, page = opened(f"/agent?project={PID}", **PHONE)
+    pencil = lambda: begin(page, lambda: page.click("[aria-label='Edit client']"))
+    pencil()
+    new = line(page)
+    top(page).locator("[aria-label='Phone number']").fill("206 555 0144")
+    out(page, "back")
+    first = dialogs(page)
+    shut(page)
+    pencil()
+    check("R101: a number typed in Edit client is kept without a question, and it says so", (new, first, line(page)) == (False, 0, True) and "206 555 0144" in fields(page), f"{new} {first} {fields(page)}")
+    top(page).locator("input").first.fill("Dana Whitfeld")
+    out(page, "close")
+    asked = dialogs(page) and asks(page)
+    shut(page)
+    pencil()
+    check("R101: with another name for the client it asks, and Discard clears what was typed", asked == WORDS and fields(page)[0] == PROJECT["client_name"] and "206 555 0144" not in fields(page) and not line(page), f"{asked} {fields(page)}")
+    ctx.close()
+    pages.clear()
 
     check("No script errors on the way out of the dialogs", not errors, "; ".join(errors)[:300])
     ME.clear()

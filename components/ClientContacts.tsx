@@ -2,12 +2,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Mail, Pencil, Phone, Trash2 } from "lucide-react";
 import { rpc } from "@/lib/client/api";
+import { asksToLeave } from "@/lib/client/asksToLeave";
 import { phoneText } from "@/lib/client/format";
 import { missingInContact } from "@/lib/client/newContact";
 import { sameTry, type Try } from "@/lib/client/tries";
 import type { ClientContact, ContactKind } from "@/lib/types";
 import { AnswerRow, useAnswered } from "./InPlace";
-import { Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
+import { Button, Field, Fold, IconButton, Input, Modal, Restored, composing, cx, useToast } from "./ui";
 
 /** A removal goes to the server once the line with Undo has left. That line stays for 8 seconds, see InPlace. */
 const REMOVE_MS = 8050;
@@ -165,9 +166,16 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   // Done waits for this a moment, so the page behind does not still say there is no number.
   const shownBehind = useRef<Promise<unknown>>(Promise.resolve());
 
+  // Words typed about a contact at an earlier time stand here again.
+  const [restored, setRestored] = useState(false);
+  const typed = !!(draft.email.trim() || draft.phone.trim() || missing());
   // Before the window is seen, so it never shows the other title first.
   useLayoutEffect(() => {
-    if (open) setOnlyAdd(toAdd);
+    if (!open) return;
+    setOnlyAdd(toAdd);
+    setRestored(typed);
+    // Only as it opens. Later the words are those being typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
     // The choice goes back to the client as the window closes too, so the next one does not open with a name field that folds away.
@@ -192,13 +200,16 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, projectId]);
 
-  // What was typed belongs to one client. It is cleared for another, never by closing the dialog.
-  useEffect(() => {
+  function clearTyped() {
     setDraft(EMPTY);
     setOther(false);
     setPerson("");
     setSavedPerson(null);
-  }, [projectId]);
+    setLacks(null);
+    setProblem(NO_ERROR);
+  }
+  // What was typed belongs to one client. It is cleared for another, never by closing the dialog.
+  useEffect(clearTyped, [projectId]);
 
   function inOrder<T>(call: () => Promise<T>): Promise<T> {
     const result = queue.current.then(call, call);
@@ -344,15 +355,20 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     return !failed;
   }
 
-  // Closing the window loses nothing typed about a contact, leaving the page does. While it is being sent, Back still asks.
-  const kept = closing || adding.email || adding.phone ? undefined : "page";
   /** One of this kind is saved already, so another one may follow. */
   const more = (kind: ContactKind) => answered.list.some((c) => c.kind === kind);
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      // On its way, the new name of the client waits for the answer: refused, it stands here and says why.
+      onClose={closing ? () => {} : onClose}
+      // Closing the window loses nothing typed about a contact, leaving the page does. A new name of the client is kept nowhere.
+      losing={closing ? false : asksToLeave({ words: renamed })}
+      onDiscard={() => {
+        clearTyped();
+        onClose();
+      }}
       title={onlyAdd ? "Add contact" : onRename ? "Edit client" : "Client contacts"}
       footer={
         // With something typed, the one button saves it and closes. That is the whole of adding a contact.
@@ -366,6 +382,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
       }
     >
       <div className="space-y-5">
+        {restored && typed ? <Restored onClear={clearTyped} /> : null}
         {onRename && !onlyAdd ? (
           <Field label="Client name" error={nameProblem}>
             <Input
@@ -413,7 +430,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
             <div className="pt-3">
               <Field label="Name" error={lacks === "name" ? "Enter the name." : null}>
                 <Input
-                  data-kept={kept}
+                  data-kept="page"
                   ref={personInput}
                   autoFocus
                   value={person}
@@ -478,7 +495,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
               ) : null}
               <div className="flex gap-2">
                 <Input
-                  data-kept={kept}
+                  data-kept="page"
                   ref={valueInput[k.kind]}
                   className="min-w-0 flex-1"
                   aria-label={k.field}
