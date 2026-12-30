@@ -21,5 +21,5 @@ export function useUndoClocks(over: (id: string) => void): (id: string) => UndoC
 /** The line or the message that offers Undo. Its clock stands while the hand is on it. */
 export function UndoLine({ clock, as: Tag = "div", ...rest }: { clock: UndoClock; as?: "div" | "p" | "span" } & React.HTMLAttributes<HTMLElement>) {
   const line = useCallback((el: HTMLElement | null) => (el ? holdUnder(el, clock) : undefined), [clock]);
-  return <Tag ref={line} {...rest} />;
+  return <Tag ref={line} data-undo-line {...rest} />;
 }

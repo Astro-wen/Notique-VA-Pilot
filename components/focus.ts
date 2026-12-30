@@ -64,13 +64,38 @@ export function keepsPlace(el: HTMLElement | null) {
   };
 }
 
-/** For a row that folds away and stays on the page meanwhile. The line that opens in its place comes first, then what follows. */
+/** What a control is called. What was typed in a field is no name. */
+const nameOf = (el: HTMLElement) => `${el.tagName} ${el.getAttribute("aria-label") ?? (isField(el) ? "" : el.textContent?.trim())}`;
+const called = (root: HTMLElement, name: string) => Array.from(root.querySelectorAll<HTMLElement>(STOPS)).filter((x) => nameOf(x) === name);
+
+/** For each line with Undo that took the place of a row: that row, and what had the focus in it. */
+const answered = new WeakMap<HTMLElement, { row: HTMLElement; name: string; nth: number }>();
+
+/**
+ * For a row that folds away and stays on the page meanwhile. The line that opens in its place comes first, then what follows.
+ * When that line gives way to its row again, the focus goes back to what was pressed there. Without that, the row itself has
+ * it, so the next Enter presses nothing nobody chose.
+ */
 export function leaveFold(row: HTMLElement) {
-  if (!row.contains(document.activeElement)) return;
+  const at = document.activeElement as HTMLElement | null;
+  if (!at || !row.contains(at)) return;
   const back = placeOf(row);
+  const name = nameOf(at);
+  const pressed = { row, name, nth: called(row, name).indexOf(at) };
+  const isLine = !!row.querySelector(":scope > * > [data-undo-line]");
   queueMicrotask(() => {
-    if (!row.contains(document.activeElement) && document.activeElement !== document.body) return;
     const opens = [row.nextElementSibling, row.previousElementSibling].find((x): x is HTMLElement => x instanceof HTMLElement && ["from", "entering"].includes(x.dataset.fold ?? ""));
+    if (opens && !isLine) answered.set(opens, pressed);
+    if (!row.contains(document.activeElement) && document.activeElement !== document.body) return;
+    const was = isLine ? answered.get(row) : undefined;
+    // Undone while the row was still folding, it is the same row that turns round.
+    const again = opens ?? (was?.row.isConnected && !was.row.closest("[inert]") ? was.row : undefined);
+    if (isLine && again) {
+      const same = was && called(again, was.name)[was.nth];
+      return same && takes(same) ? go(same) : stand(again);
+    }
+    // A line inside a note that never left: the hand stays with that note.
+    if (isLine && !was && row.previousElementSibling?.matches(":not(.fold)")) return stand(row.parentElement!);
     const first = opens && Array.from(opens.querySelectorAll<HTMLElement>(STOPS)).find((x) => !isField(x) && takes(x));
     if (first) go(first);
     else back();
