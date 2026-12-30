@@ -95,7 +95,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
           />
         )}
         {many ? (
-          <div className="sm:max-w-sm lg:absolute lg:right-0 lg:top-0 lg:w-64">
+          <div className="sm:max-w-sm lg:absolute lg:right-0 lg:top-0 lg:w-64 lg:pointer-coarse:-top-1">
             <Input type="search" aria-label="Find a ticket" placeholder="Find a ticket" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => keep({ find: e.target.value })} />
           </div>
         ) : null}
