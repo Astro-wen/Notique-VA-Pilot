@@ -496,7 +496,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
               role="tab"
               aria-selected={active}
               tabIndex={t.key === stop ? 0 : -1}
-              data-count={"count" in t ? (t.count ?? 0) > 99 ? "long" : "" : undefined}
+              data-count={"count" in t ? ((t.count ?? 0) > 999 ? "longer" : (t.count ?? 0) > 99 ? "long" : "") : undefined}
               onFocus={() => setOn(t.key)}
               onClick={() => onChange(t.key)}
               className={cx("tab flex h-10 shrink-0 items-center text-note-lg focus-visible:-outline-offset-2 pointer-coarse:h-11", active ? "font-semibold text-ink" : "text-ink-3 hover:text-ink data-pressed:text-ink-2")}

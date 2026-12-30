@@ -478,6 +478,11 @@ button[aria-disabled="true"] {
   --tab-after: 28px;
 }
 
+/* Four digits are rare. Then the tab grows when its number comes, so the number stands clear of the next word. */
+.tabs[data-counts] > .tab[data-count="longer"] {
+  --tab-after: 37px;
+}
+
 @media (width < 40rem) {
   .tabs[data-counts] {
     --tab-before: 6px;
@@ -493,6 +498,10 @@ button[aria-disabled="true"] {
 
   .tabs[data-counts] > .tab[data-count="long"] {
     --tab-after: 26px;
+  }
+
+  .tabs[data-counts] > .tab[data-count="longer"] {
+    --tab-after: 34px;
   }
 }
 

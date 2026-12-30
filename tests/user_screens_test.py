@@ -3060,6 +3060,15 @@ def presses(browser, session):
     ctx, page = opened(f"/va?view=project&agent={UID}&id={PID}&tab=tickets", **PHONE)
     seen = page.locator("main [role=tablist]").evaluate("""e => { const r = document.createRange(); r.selectNodeContents(e.lastElementChild); const b = r.getBoundingClientRect(), s = e.getBoundingClientRect(); return [e.innerText.split('\\n').filter((t) => /^[0-9]+$/.test(t)), b.right <= s.right && b.right <= innerWidth - 4, e.scrollWidth - e.clientWidth, document.documentElement.scrollWidth - innerWidth]; }""")
     check("R122: on a phone the five tabs of a client with their numbers are whole on the screen", seen == [["12", "3"], True, 0, 0], str(seen))
+    clear = {}
+    for name, size in (("the desk", dict(viewport={"width": 1440, "height": 900})), ("a phone", PHONE)):
+        for n in (99, 1234):
+            pages["getProject"] = lambda: dict(handle("getProject", {}), tasks=tickets[:1] * n, contacts=[])
+            other, wide = opened(f"/va?view=project&agent={UID}&id={PID}&tab=documents", **size)
+            wide.locator("main [role=tab] .tab-count").first.wait_for()
+            clear[name, n] = wide.evaluate("() => { const [a, b] = document.querySelectorAll('main [role=tab]'); return Math.round(b.firstElementChild.getBoundingClientRect().left - a.querySelector('.tab-count').getBoundingClientRect().right); }")
+            other.close()
+    check("R122: a number of four digits stands clear of the next word", clear["the desk", 1234] >= 12 and clear["a phone", 1234] >= clear["a phone", 99], str(clear))
     finger = ctx.new_cdp_session(page)
     box = tab(page, "Files").bounding_box()
     finger.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}]})
