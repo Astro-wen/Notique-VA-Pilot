@@ -13,7 +13,7 @@ export function Finished({ projects, tz, onOpen }: { projects: ProjectListItem[]
   if (done.length === 0) return null;
   return (
     <Card className="mt-3 overflow-hidden">
-      <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button className="btn row-press flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="min-w-0 flex-1 text-read-up font-medium">
           Finished in the last 14 days<span className="ml-2 text-note font-normal tabular-nums text-ink-3">{done.length}</span>
         </span>
@@ -23,7 +23,7 @@ export function Finished({ projects, tz, onOpen }: { projects: ProjectListItem[]
         <ul className="divide-y divide-line border-t border-line">
           {done.map((t) => (
             <li key={t.id}>
-              <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={() => onOpen(t.project_id, t.id)}>
+              <button className="btn row-press flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => onOpen(t.project_id, t.id)}>
                 <span className="min-w-0 flex-1">
                   <span className="block text-read-up font-medium [overflow-wrap:anywhere]">
                     <RowTitle title={t.title} parts={t.title_parts} />

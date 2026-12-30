@@ -45,7 +45,7 @@ export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: 
   return (
     <li>
       {lines.map(({ key, words: [what, text], when, go }, i) => (
-        <button key={key} className={cx("btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page", i > 0 && "min-h-11 !pt-1.5", i < lines.length - 1 && "!pb-1.5")} onClick={go}>
+        <button key={key} className={cx("btn row-press flex w-full items-center gap-3 px-4 py-3 text-left", i > 0 && "min-h-11 !pt-1.5", i < lines.length - 1 && "!pb-1.5")} onClick={go}>
           <span className="min-w-0 flex-1">
             {i === 0 && !project.is_own ? <span className="mb-0.5 block [overflow-wrap:anywhere] text-read-lg font-semibold">{project.client_name}</span> : null}
             <span className="block text-read font-medium tabular-nums [overflow-wrap:anywhere]">{what}</span>

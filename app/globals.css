@@ -246,6 +246,7 @@ button:disabled {
   --motion-hover-in: 120ms;
   --motion-hover-out: 200ms;
   --motion-press: 80ms;
+  --motion-touch-rest: 80ms;
   --motion-release: 150ms;
   --motion-press-scale: 0.97;
   --motion-press-scale-icon: 0.95;
@@ -430,6 +431,36 @@ button:disabled {
       color: var(--color-ink-2);
     }
   }
+}
+
+/* A row or a card that opens something. The grey of a press is there at once and only its way out is soft.
+   components/press.ts says when, because a class alone does not work for a finger. The words of a row do not fade.
+   Outside every layer, so it also wins over the white or the blue a row stands on. */
+.row-press {
+  transition: background-color var(--motion-hover-out) var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .row-press:not([aria-current]):hover {
+    background-color: var(--color-page);
+    transition-duration: var(--motion-hover-in);
+  }
+
+  /* A white card stands on the page itself. With the grey of the page it would look like a hole in it. */
+  .row-press.bg-white:not([aria-current]):hover {
+    background-color: #fafafa;
+  }
+}
+
+.row-press.row-press.row-press[data-pressed] {
+  background-color: var(--color-line);
+  transition-duration: 0s;
+}
+
+/* Quiet words on the darker grey. */
+.row-press[data-pressed].text-ink-3,
+.row-press[data-pressed] .text-ink-3 {
+  color: var(--color-ink-2);
 }
 
 /* Grey means "you cannot". A busy button is working, so it keeps its colour and a plain cursor. */

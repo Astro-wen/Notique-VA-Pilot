@@ -1,6 +1,7 @@
 "use client";
 import { useEffect } from "react";
 import { ToastProvider } from "./ui";
+import { usePress } from "./press";
 import { SessionProvider } from "./Session";
 import { UpdateNotice } from "./UpdateNotice";
 
@@ -24,6 +25,7 @@ function useStrayFiles() {
 
 export function Providers({ children }: { children: React.ReactNode }) {
   useStrayFiles();
+  usePress();
   return (
     <ToastProvider>
       <SessionProvider>{children}</SessionProvider>

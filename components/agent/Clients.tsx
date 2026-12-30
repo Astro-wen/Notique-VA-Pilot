@@ -32,7 +32,7 @@ export function Offers({ clients, va, user, onOpen }: { clients: ProjectListItem
       <ul className="divide-y divide-line">
         {shown.map((p) => (
           <li key={p.id}>
-            <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={() => onOpen(p.id)}>
+            <button className="btn row-press flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => onOpen(p.id)}>
               <span className="min-w-0 flex-1">
                 <span className="mb-0.5 block [overflow-wrap:anywhere] text-read-lg font-semibold">{p.client_name}</span>
                 <span className="block [overflow-wrap:anywhere] text-read tabular-nums text-ink-2"><Offer client={p} va={va} user={user} /></span>
@@ -67,13 +67,15 @@ export function NotRead({ clients, shown, alone, va, className, onAll, onOpen }:
         const failed = p.not_read ?? [];
         const what = failed.length > 1 ? `${failed.length} conversations with ${p.client_name}` : alone ? `"${failed[0].title}"` : `a conversation with ${p.client_name}`;
         return (
-          <button key={p.id} className="btn flex w-full items-center gap-3 text-left text-read-sm-up text-ink-2 hover:text-ink" onClick={() => onOpen(p.id, failed[0].id)}>
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              {/* A second try is promised only where each of them gets one. */}
-              We could not read {what}.{failed.some((f) => f.unreadable) ? null : ` ${va ?? "We"} will try again.`}
-            </span>
-            <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
-          </button>
+          <div key={p.id} className="flex">
+            <button className="btn row-press -mx-2 -my-1 flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-1 text-left text-read-sm-up text-ink-2 hover:text-ink" onClick={() => onOpen(p.id, failed[0].id)}>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                {/* A second try is promised only where each of them gets one. */}
+                We could not read {what}.{failed.some((f) => f.unreadable) ? null : ` ${va ?? "We"} will try again.`}
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+            </button>
+          </div>
         );
       })}
       {shown.length < clients.length ? (
@@ -141,7 +143,7 @@ export function Clients({ clients, offered = [], notRead = [], va, user, tz, onO
             ) : null}
             {!words && past.length ? (
               <div className={cx(current.length > 0 && "border-t border-line")}>
-                <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
+                <button className="btn row-press flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
                   <span className="min-w-0 flex-1 text-read-up font-medium">
                     Past clients<span className="ml-2 text-note font-normal tabular-nums text-ink-3">{past.length}</span>
                   </span>
@@ -165,7 +167,7 @@ function Row({ client: p, offers, failTold, va, user, tz, marked, onOpen }: { cl
   const failed = (p.failed_events ?? 0) - (p.waiting ?? []).filter((r) => r.kind === "unread").length;
   return (
     <li>
-      <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
+      <button className="btn row-press flex w-full items-center gap-3 px-4 py-3 text-left" onClick={onOpen}>
         <span className="min-w-0 flex-1">
           <span className="block [overflow-wrap:anywhere] text-read-up font-medium">{p.client_name}</span>
           {marked ? <span className={small}>Past client</span> : null}

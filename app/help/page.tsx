@@ -119,7 +119,7 @@ function Question({ q, a }: { q: string; a: string }) {
   const id = useId();
   return (
     <li>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left font-medium hover:bg-page/60">
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="row-press flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left font-medium">
         <span className="min-w-0 flex-1">{q}</span>
         <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3", open && "rotate-180")} />
       </button>
@@ -171,7 +171,7 @@ function ForVAs({ topics }: { topics: Topic[] }) {
   return (
     <div className="mt-6">
       <Card className="overflow-hidden">
-        <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left font-medium hover:bg-page/60">
+        <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="row-press flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left font-medium">
           <span className="min-w-0 flex-1">For your VAs</span>
           <ChevronDown aria-hidden className={cx("h-4 w-4 shrink-0 text-ink-3", open && "rotate-180")} />
         </button>

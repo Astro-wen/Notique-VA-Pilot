@@ -52,7 +52,7 @@ function taskTime(task: Task, tz: string, vaName: string | null): { text: string
 function TaskRow({ task, tz, vaName, onOpen }: { task: Task; tz: string; vaName: string | null; onOpen: () => void }) {
   const time = taskTime(task, tz, vaName);
   return (
-    <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={onOpen}>
+    <button className="btn row-press flex w-full items-center gap-3 px-4 py-3 text-left" onClick={onOpen}>
       <span className="min-w-0 flex-1">
         <span className="block text-read-up font-medium [overflow-wrap:anywhere]"><RowTitle title={task.title} parts={task.title_parts} /></span>
         {task.wrote !== undefined ? <span className="mt-0.5 block text-note-up font-medium">{whoActed(task.wrote, vaName)} wrote</span> : null}
@@ -119,7 +119,7 @@ function KindLine({ project, line, onSaved, onPast }: { project: Project; line: 
   return (
     <>
       <div ref={row} className="text-note-up">
-        <button className={cx("btn inline-flex items-center gap-1 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "text-read-sm-up2 font-medium text-accent")} aria-expanded={open} onClick={toggle}>
+        <button className={cx("btn row-press -mx-1.5 inline-flex items-center gap-1 rounded-md px-1.5 text-left pointer-coarse:min-h-11", picked ? "text-ink-3" : "text-read-sm-up2 font-medium text-accent")} aria-expanded={open} onClick={toggle}>
           {known ? line : other ? "Other" : "Buyer or seller?"}
           <ChevronDown className={cx("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />
         </button>
@@ -332,7 +332,7 @@ function Requests({
       {/* The same folded row as Finished on home. */}
       {cancelled.length ? (
         <Card className="overflow-hidden">
-          <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showCancelled} onClick={() => setShowCancelled(!showCancelled)}>
+          <button className="btn row-press flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left" aria-expanded={showCancelled} onClick={() => setShowCancelled(!showCancelled)}>
             <span className="min-w-0 flex-1 text-read-up font-medium tabular-nums">
               {cancelled.length} cancelled {cancelled.length === 1 ? "request" : "requests"}
             </span>
@@ -528,7 +528,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title, status, maybe_dropped }) => ({ id, title, status, after: maybe_dropped })));
 
   const allClients = onBack ? (
-    <button className="btn relative z-[1] -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-read-sm-up font-medium text-accent hover:underline" onClick={onBack}>
+    <button className="btn row-press relative z-[1] -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-read-sm-up font-medium text-accent hover:underline" onClick={onBack}>
       <ChevronLeft className="h-4 w-4" aria-hidden />
       All clients
     </button>

@@ -25,7 +25,7 @@ import { ZoneCard } from "./ZoneCard";
 /** Requests shown before "Show all". */
 const WITH_SHOWN = 3;
 
-const row = "btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page";
+const row = "btn row-press flex w-full items-center gap-3 px-4 py-3 text-left";
 
 /** What home shows of these clients. The page holds it, so what was answered or opened there stays so after a look at a client. */
 export function useHome(projects: ProjectListItem[] | null, tz: string | undefined, /** Requests sent on this visit, newest first. */ sent: string[] = []) {

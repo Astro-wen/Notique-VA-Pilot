@@ -877,7 +877,7 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
       <ul className="-mx-2 -my-1">
         {KINDS.map((k) => (
           <li key={k.key}>
-            <button type="button" onClick={() => choose(k.key)} className="btn flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-page active:bg-page">
+            <button type="button" onClick={() => choose(k.key)} className="btn row-press flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-page text-ink-2">{k.icon}</span>
               <span className="min-w-0 flex-1 text-read-lg font-medium text-ink">{k.name}</span>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />

@@ -118,7 +118,7 @@ export function StillNeeded({ answered, vaName, className, preview, onOpen, onCh
           {() => (
             <div className={className}>
               <div className="py-3">
-                <button className="btn block w-full text-left" onClick={() => onOpen(d)}>
+                <button className="btn row-press -mx-2 -my-1 block w-[calc(100%+1rem)] rounded-md px-2 py-1 text-left" onClick={() => onOpen(d)}>
                   <Question doubt={d} />
                 </button>
                 <div className="mt-2 flex flex-wrap gap-2">

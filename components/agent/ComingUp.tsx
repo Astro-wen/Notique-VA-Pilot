@@ -24,7 +24,7 @@ export function ComingUp({ projects, tz, onOpen }: { projects: ProjectListItem[]
         <ul className="divide-y divide-line">
           {shown.map((n) => (
             <li key={n.id}>
-              <button className="btn flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-page" onClick={() => onOpen(n.project_id, n.id)}>
+              <button className="btn row-press flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => onOpen(n.project_id, n.id)}>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap gap-x-2 text-note-up tabular-nums text-ink-2">
                     <span className="font-semibold text-ink">{day(n.day)}</span>

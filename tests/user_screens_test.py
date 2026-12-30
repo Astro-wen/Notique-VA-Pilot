@@ -946,6 +946,7 @@ def main():
         one_client(browser, session)
         staff_look(browser, session)
         strip_fits(browser, session)
+        presses(browser, session)
         whose_sections(browser, session)
         soft_lines(browser, session)
         at_once(browser, session)
@@ -2779,6 +2780,161 @@ def strip_fits(browser, session):
     check("R86: a VA with one User has a name there and nothing to choose", whose.locator("select").count() == 0 and " ".join(whose.inner_text().split()).startswith("User Jarvis Lin"), whose.inner_text())
     ctx.close()
     check("No script errors where the strip slides", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+
+
+def presses(browser, session):
+    """What opens something answers a press: a row turns grey under the mouse, a key and a finger that rests or taps, and not when a scroll starts on it."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    errors = []
+    names = [f"{a} {b}" for a in ("Walt", "Nora", "Lena", "Hugo", "Emil", "Dora") for b in ("Jensen", "Beck", "Duarte", "Novak")]
+    people = [dict(PROJECT, id=f"c{i}", client_name=n, event_count=1, pending_events=0, open_tasks=0, waiting=[], failed_events=0, last_activity=NOW) for i, n in enumerate(names)]
+    pages = {"listProjects": lambda: [*handle("listProjects", {}), *people]}
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn = body.get("fn")
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": pages[fn]() if fn in pages else handle(fn, body.get("args") or {})}))
+
+    def opened(path, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **{"viewport": {"width": 1440, "height": 900}, **more})
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("main h1, main h2").first.wait_for()
+        page.wait_for_timeout(800)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    PHONE = dict(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    PLAIN, HOVER, PRESSED = "rgba(0, 0, 0, 0)", "rgb(243, 244, 246)", "rgb(229, 231, 235)"
+    ground = lambda e: e.evaluate("e => getComputedStyle(e).backgroundColor")
+    # Every time a grey comes or goes from now on, wherever it is.
+    WATCH = "() => { window.greys = []; window.seen?.disconnect(); window.seen = new MutationObserver((all) => all.forEach((m) => greys.push(m.target.hasAttribute('data-pressed') ? 'on' : 'off'))); seen.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-pressed'] }); }"
+
+    # A finger.
+    ctx, page = opened("/agent", **PHONE)
+    if page.locator("main button", has_text="Show all 25").count():
+        page.locator("main button", has_text="Show all 25").click()
+    finger = ctx.new_cdp_session(page)
+    touch = lambda kind, *at: finger.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y} for x, y in at]})
+    row = lambda name: page.locator("main li button", has_text=name)
+
+    def middle(name):
+        row(name).evaluate("e => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
+        page.wait_for_timeout(250)
+        box = row(name).bounding_box()
+        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    home = page.url
+    at = middle("Lena Beck")
+    touch("touchStart", at)
+    page.wait_for_timeout(200)
+    held = ground(row("Lena Beck")), row("Lena Beck").locator("svg").evaluate("e => getComputedStyle(e).color")
+    touch("touchCancel")
+    page.wait_for_timeout(400)
+    check("R119: a row turns grey under a finger that rests, its quiet words turn darker, and it is plain again when the finger is gone", held == (PRESSED, "rgb(64, 64, 64)") and ground(row("Lena Beck")) == PLAIN and page.url == home, f"{held} {ground(row('Lena Beck'))}")
+
+    x, y = middle("Lena Beck")
+    page.evaluate(WATCH)
+    touch("touchStart", (x, y))
+    for step in range(1, 9):
+        touch("touchMove", (x, y - 14 * step))
+        page.wait_for_timeout(12)
+    page.wait_for_timeout(150)
+    touch("touchEnd")
+    page.wait_for_timeout(400)
+    seen = page.evaluate("greys")
+    x, y = middle("Lena Beck")
+    top = page.evaluate("scrollY")
+    touch("touchStart", (x, y))
+    page.wait_for_timeout(200)
+    rested = ground(row("Lena Beck"))
+    for step in range(1, 9):
+        touch("touchMove", (x, y - 14 * step))
+        page.wait_for_timeout(16)
+    moving = ground(row("Lena Beck")), page.locator("main [data-pressed]").count(), page.evaluate("scrollY") > top
+    touch("touchEnd")
+    page.wait_for_timeout(400)
+    check("R119: a scroll that starts on a row leaves it plain, and one that starts after a rest takes the grey away", seen == [] and rested == PRESSED and moving[1:] == (0, True) and page.url == home, f"{seen} {rested} {moving} {page.url}")
+
+    at = middle("Lena Beck")
+    page.evaluate(WATCH)
+    touch("touchStart", at)
+    page.wait_for_timeout(200)
+    touch("touchStart", at, (at[0], at[1] + 160))
+    page.wait_for_timeout(200)
+    two = page.evaluate("greys")
+    touch("touchCancel")
+    page.wait_for_timeout(300)
+    at = middle("Emil Duarte")
+    page.evaluate(WATCH)
+    # Thrown up the page. It still runs when the finger lands again.
+    for step in range(9):
+        touch("touchMove" if step else "touchStart", (at[0], at[1] - 200 + 50 * step))
+        page.wait_for_timeout(8)
+    touch("touchEnd")
+    page.wait_for_timeout(80)
+    page.evaluate("greys.length = 0")
+    touch("touchStart", at)
+    page.wait_for_timeout(200)
+    stopped = page.evaluate("greys"), page.evaluate("(at) => !!document.elementFromPoint(...at)?.closest('main li button')", at)
+    touch("touchCancel")
+    page.wait_for_timeout(300)
+    check("R119: a second finger ends the grey, and a finger that stops a moving page brings none", two == ["on", "off"] and stopped == ([], True), f"{two} {stopped}")
+
+    # The short grey of a tap lives through the change of the focus that the tap brings.
+    at = middle("Lena Beck")
+    page.keyboard.press("Tab")
+    page.evaluate(WATCH)
+    page.evaluate("document.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true })")
+    touch("touchStart", at)
+    page.wait_for_timeout(15)
+    touch("touchEnd")
+    page.wait_for_timeout(500)
+    seen = page.evaluate("greys")
+    check("R119: a short tap turns the row grey once and leaves it plain", seen == ["on", "off"] and ground(row("Lena Beck")) == PLAIN, str(seen))
+    at = middle("Lena Beck")
+    touch("touchStart", at)
+    touch("touchEnd")
+    page.wait_for_url("**project=c9**")
+    check("R119: a tap opens the row as before", True)
+    ctx.close()
+
+    # The mouse and the keys.
+    ctx, page = opened("/agent")
+    row = lambda name: page.locator("main li button", has_text=name)
+    line = row("Walt Beck")
+    line.hover()
+    page.wait_for_timeout(400)
+    over = ground(line)
+    page.mouse.down(button="right")
+    other = ground(line)
+    page.mouse.up(button="right")
+    page.keyboard.press("Escape")
+    page.mouse.down()
+    down = ground(line)
+    page.mouse.move(5, 5)
+    page.wait_for_timeout(300)
+    left = ground(line)
+    page.mouse.up()
+    line.focus()
+    page.keyboard.down("Space")
+    key = ground(line)
+    page.keyboard.up("Space")
+    page.wait_for_url("**project=c1**")
+    check("R119: Space turns the row grey while it is down, and opens it", key == PRESSED, key)
+    check("R119: with a mouse a row has the hover grey, the darker one at once when it is pressed, and none for the other button or once the mouse has left", [over, other, down, left] == [HOVER, HOVER, PRESSED, PLAIN], f"{over} {other} {down} {left}")
+    ctx.close()
+
+    check("No script errors where rows are pressed", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
 

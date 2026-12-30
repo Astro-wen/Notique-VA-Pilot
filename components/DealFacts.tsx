@@ -96,7 +96,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
   const beside = !asUser && !!(label || changed || day || delivered || mark);
   const quote =
     !asUser && opens ? (
-      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className={cx("btn rounded text-read-sm font-normal text-accent hover:underline pointer-coarse:min-h-11 pointer-coarse:px-1", !beside && "ml-1")}>
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className={cx("btn row-press rounded px-1 text-read-sm font-normal text-accent hover:underline pointer-coarse:min-h-11", beside ? "-mx-1" : "-mr-1")}>
         {fact.evidence.length ? "Quote" : "Source"}
       </button>
     ) : null;
@@ -154,7 +154,7 @@ export function FactRow({ fact, tz, action, asUser, userName, sourced, mixed = t
           <div className={cx("flex flex-wrap items-center gap-x-3", confirm ? "mt-2.5" : "mt-1 gap-y-1.5")}>
             {confirm?.buttons}
             {opens ? (
-              <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 tabular-nums pointer-coarse:h-11", sourced || !when ? "text-read-sm-up text-accent hover:underline" : "text-note-up text-ink-3 hover:text-ink", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
+              <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={sourced || !when ? undefined : `${when}, source`} className={cx("btn row-press -mx-1 inline-flex h-7 items-center gap-1 rounded-md px-1 tabular-nums pointer-coarse:h-11", sourced || !when ? "text-read-sm-up text-accent hover:underline" : "text-note-up text-ink-3 hover:text-ink", confirm ? "pointer-coarse:-my-1" : "pointer-coarse:-my-2")}>
                 {!sourced && when ? when : fact.evidence.length ? (open ? "Hide what was said" : "Show what was said") : "Source"}
                 {chevron}
               </button>
@@ -604,7 +604,7 @@ export function DoneNotes({ facts, answers, tz, userName, onResolved }: { facts:
 function SectionRow({ label, count, mark, open, onToggle }: { label: string; count: number; mark?: React.ReactNode; open: boolean; onToggle: () => void }) {
   return (
     <h3>
-      <button className="btn flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left" aria-expanded={open} onClick={onToggle}>
+      <button className="btn row-press flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left" aria-expanded={open} onClick={onToggle}>
         <span className="min-w-0 flex-1 text-read font-semibold">
           {label}
           <span className="ml-2 text-note font-normal tabular-nums text-ink-3">{count}</span>
