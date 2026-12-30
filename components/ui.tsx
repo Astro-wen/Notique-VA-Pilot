@@ -819,7 +819,11 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
   const keepEditing = () => {
     setAsked(null);
     const field = lastField.current;
-    (field?.isConnected ? field : ref.current)?.focus({ preventScroll: true });
+    if (!field?.isConnected) return ref.current?.focus({ preventScroll: true });
+    // The caret goes back too. A field that marks its words when it takes the focus would lose them to the next letter.
+    const { selectionStart, selectionEnd } = field as HTMLInputElement;
+    field.focus({ preventScroll: true });
+    if (typeof selectionStart === "number") (field as HTMLInputElement).setSelectionRange(selectionStart, selectionEnd);
   };
   const keepEditingRef = useRef(keepEditing);
   keepEditingRef.current = keepEditing;
@@ -946,7 +950,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
     >
       {/* The browser walks through the dialog itself, also inside a day field. Only past an end it lands on an edge, which hands on. */}
       {closing ? null : <span data-edge tabIndex={0} aria-hidden onFocus={() => goTo("last")} />}
-      <div ref={ref} tabIndex={-1} onInput={markDirty} onFocus={(e) => isTyping(e.target) && e.target.closest("[role=dialog]") === ref.current && (lastField.current = e.target)} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
+      <div ref={ref} tabIndex={-1} onInput={markDirty} onFocus={(e) => isTyping(e.target) && e.target.closest("[role=dialog]") === e.currentTarget && (lastField.current = e.target)} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 id={titleId} className="text-title-xs font-semibold">
             {shown.title}

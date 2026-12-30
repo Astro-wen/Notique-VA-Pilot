@@ -6185,6 +6185,15 @@ def leaving(browser, session):
     check("R117: Close account opened from Edit gives the focus back to the button of that person", page.evaluate("document.activeElement.ariaLabel") == "Edit Jarvis Lin", page.evaluate("document.activeElement.tagName"))
     turn = lambda: begin(page, lambda: page.click("[aria-label='Reset password for Jarvis Lin']"))
     turn()
+    # This field has the focus from the start and marks its words whenever it gets it.
+    page.keyboard.type("Zed")
+    out(page, "close")
+    if asks(page):
+        answer_it(page, "Keep editing")
+    page.keyboard.type("Q")
+    check("R100: Keep editing leads back into the field of Reset password, and the next letter comes after the others", fields(page) == ["ZedQ"], str(fields(page)))
+    shut(page)
+    turn()
     out(page, "close")
     untouched = dialogs(page)
     if not untouched:
