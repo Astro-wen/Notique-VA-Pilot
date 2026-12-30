@@ -17,9 +17,6 @@ export interface Doubt {
   project_id?: string;
 }
 
-/** A little shorter than the line with Undo stays. */
-const SEND_MS = 7000;
-
 function Question({ doubt }: { doubt: Doubt }) {
   return (
     <>
@@ -40,16 +37,13 @@ export function StillNeeded({ answered, vaName, className, preview, onOpen, onCh
   const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
   const [cancelling, setCancelling] = useState<Doubt | null>(null);
 
-  // "Still need it" cannot be taken back once the assistant has it, so it leaves when Undo is about to go. Leaving the
+  // "Still need it" cannot be taken back once the assistant has it, so it leaves when Undo goes. Leaving the
   // page sends it at once.
-  const waiting = useRef(new Map<string, number>());
+  const waiting = useRef(new Set<string>());
   useEffect(() => {
     const kept = waiting.current;
     const sendNow = () => {
-      for (const [id, timer] of kept) {
-        window.clearTimeout(timer);
-        void rpc("keepTask", { task_id: id }, { keepalive: true }).catch(() => {});
-      }
+      for (const id of kept) void rpc("keepTask", { task_id: id }, { keepalive: true }).catch(() => {});
       kept.clear();
     };
     const hidden = () => document.visibilityState === "hidden" && sendNow();
@@ -66,21 +60,21 @@ export function StillNeeded({ answered, vaName, className, preview, onOpen, onCh
     if (busy) return;
     setFailed(null);
     answered.hold(doubt);
-    const timer = window.setTimeout(() => {
-      waiting.current.delete(doubt.id);
-      rpc("keepTask", { task_id: doubt.id }).then(onChanged, (err: Error) => {
+    waiting.current.add(doubt.id);
+    const send = () => {
+      // Sent already, while the page was in the back.
+      if (!waiting.current.delete(doubt.id)) return;
+      return rpc("keepTask", { task_id: doubt.id }).then(onChanged, (err: Error) => {
         // The question stands again, with the reason under it.
         answered.release(doubt.id);
         setFailed({ id: doubt.id, message: err.message });
         if (err instanceof ApiError && err.status === 409) void onChanged();
       });
-    }, SEND_MS);
-    waiting.current.set(doubt.id, timer);
-    answered.settle(doubt.id, vaName ? `Still with ${vaName}.` : "You still need this.", async () => {
-      if (!waiting.current.has(doubt.id)) throw new Error("This can no longer be undone.");
-      window.clearTimeout(timer);
-      waiting.current.delete(doubt.id);
-    });
+    };
+    const undo = async () => {
+      if (!waiting.current.delete(doubt.id)) throw new Error("This can no longer be undone.");
+    };
+    answered.settle(doubt.id, vaName ? `Still with ${vaName}.` : "You still need this.", undo, { over: send });
   }
 
   async function answer(doubt: Doubt, key: string, call: () => Promise<unknown>, done: string): Promise<boolean> {

@@ -10,8 +10,6 @@ import type { ClientContact, ContactKind } from "@/lib/types";
 import { AnswerRow, useAnswered } from "./InPlace";
 import { Button, Field, Fold, IconButton, Input, Modal, Restored, composing, cx, useToast } from "./ui";
 
-/** A removal goes to the server once the line with Undo has left. That line stays for 8 seconds, see InPlace. */
-const REMOVE_MS = 8050;
 /** How long a window that has saved waits for the page behind it. A page that does not answer holds nobody. */
 const BEHIND_MS = 3000;
 
@@ -128,7 +126,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
   const [gone, setGone] = useState<string[]>([]);
   const answered = useAnswered(list.filter((c) => !gone.includes(c.id)));
   // Removals that still wait for Undo.
-  const waiting = useRef(new Map<string, { timer: number; contact: ClientContact }>());
+  const waiting = useRef(new Map<string, ClientContact>());
   const isOpen = useRef(open);
   isOpen.current = open;
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -276,16 +274,13 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
     }
     setProblem((e) => (e[c.kind] ? { ...e, [c.kind]: null } : e));
     answered.hold(c);
-    answered.settle(c.id, `Removed ${shown(c)}.`, async () => {
-      window.clearTimeout(waiting.current.get(c.id)?.timer);
-      waiting.current.delete(c.id);
-    });
-    waiting.current.set(c.id, { contact: c, timer: window.setTimeout(() => void sendRemoval(c), REMOVE_MS) });
+    waiting.current.set(c.id, c);
+    answered.settle(c.id, `Removed ${shown(c)}.`, async () => void waiting.current.delete(c.id), { over: () => void sendRemoval(c) });
   }
 
   async function sendRemoval(c: ClientContact) {
-    window.clearTimeout(waiting.current.get(c.id)?.timer);
-    waiting.current.delete(c.id);
+    // It goes once, whoever comes first: the end of its line, the window that closes or the page that is left.
+    if (!waiting.current.delete(c.id)) return;
     setGone((ids) => [...ids, c.id]);
     try {
       took(await inOrder(() => rpc<ClientContact[]>("removeClientContact", { project_id: c.project_id, contact_id: c.id }, { keepalive: true })));
@@ -299,7 +294,7 @@ export function ContactsDialog({ open, onClose, projectId, client, contacts, onC
 
   /** Sends every removal that still waits. Its line stays a moment longer, without Undo. */
   function sendRemovals() {
-    for (const { contact } of Array.from(waiting.current.values())) {
+    for (const contact of Array.from(waiting.current.values())) {
       answered.settle(contact.id, `Removed ${shown(contact)}.`);
       void sendRemoval(contact);
     }
