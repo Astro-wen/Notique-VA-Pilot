@@ -1013,7 +1013,7 @@ def notices(browser, session):
 
     def window(page):
         page.click("[aria-label='Account menu']")
-        page.click("[role=menuitem]:has-text('Notices')")
+        page.click("[role=menuitem]:text-is('Notice settings')")
         page.wait_for_selector("[data-modal] [role=status]")
         return " ".join(page.inner_text("[data-modal] [role=status]").split())
 
@@ -1025,7 +1025,7 @@ def notices(browser, session):
     page.goto(f"{BASE}/agent")
     page.wait_for_selector("[data-tour='project-list']")
     page.click("[aria-label='Account menu']")
-    check("Where the site sends no notices there is no card and no window", page.locator(CARD).count() == 0 and page.locator("[role=menuitem]:has-text('Notices')").count() == 0)
+    check("Where the site sends no notices there is no card and no window", page.locator(CARD).count() == 0 and page.locator("[role=menuitem]:text-is('Notice settings')").count() == 0)
     ctx.close()
 
     # "Not now", then off in the phone's own settings
@@ -1142,6 +1142,7 @@ def notices(browser, session):
     page.wait_for_selector("[data-tour='project-list']")
     check("On, the card does not come back", page.locator(CARD).count() == 0)
     check("The window says they are on", window(page) == "Notices are on for this phone.")
+    check("R93: the menu names what it opens", page.inner_text("[data-modal] h2") == "Notice settings", page.inner_text("[data-modal] h2"))
     page.click("[data-modal] button:text-is('Turn off')")
     page.wait_for_selector("[data-modal] >> text=Notices are off for this phone.")
     check("Turn off takes this phone off the list", last_call("removePushDevice") == {"endpoint": "https://push.example.test/1"})

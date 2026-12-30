@@ -108,7 +108,7 @@ export function NoticesCard() {
   return me?.push_key && assistant && me.profile.onboarded_at ? <Offer me={me} assistant={assistant} /> : null;
 }
 
-/** Behind Notices in the account menu: whether they are on for this phone, and the one button that changes it. */
+/** Behind Notice settings in the account menu: whether they are on for this phone, and the one button that changes it. */
 export function NoticesWindow({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { me, refresh } = useSession();
   const here = useNotices(me);
@@ -122,7 +122,7 @@ export function NoticesWindow({ open, onClose }: { open: boolean; onClose: () =>
   if (!me || !here) return null;
   // Outside the header, which keeps everything inside it under the rest of the page.
   return createPortal(
-    <Modal open={open} onClose={onClose} title="Notices">
+    <Modal open={open} onClose={onClose} title="Notice settings">
       <p className="text-sm pointer-coarse:text-[15px]" role="status">
         {here === "blocked" ? `Notices are turned off in this ${deviceWord()}'s settings.` : `Notices are ${here === "on" ? "on" : "off"} for this ${deviceWord()}.`}
       </p>

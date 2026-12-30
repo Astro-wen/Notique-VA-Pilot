@@ -104,7 +104,7 @@ export function UserMenu() {
                   setNotices(true);
                 }}
               >
-                <Bell className={icon} aria-hidden /> Notices
+                <Bell className={icon} aria-hidden /> Notice settings
               </button>
             ) : null}
             {tips ? (
