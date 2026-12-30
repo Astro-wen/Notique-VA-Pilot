@@ -2934,6 +2934,47 @@ def presses(browser, session):
     check("R119: with a mouse a row has the hover grey, the darker one at once when it is pressed, and none for the other button or once the mouse has left", [over, other, down, left] == [HOVER, HOVER, PRESSED, PLAIN], f"{over} {other} {down} {left}")
     ctx.close()
 
+    # The VA's tickets, an open ticket and the clients.
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    tickets = [dict(S["tasks"][1], id=f"t{i}", number=701 + i, title=f"Order yard sign {i + 1}", status="received", origin_fact_id=None) for i in range(6)]
+    whole = lambda t: dict(t, promised=None, corrected=None, new_message=None, changed_since=[], agent_name="Jarvis Lin", eta_older=False, maybe_dropped=None)
+    pages.update(vaTasks=lambda: tickets, vaCounts=lambda: {"queue": 1, "tasks": 6, "checkin": 0, "mail": 0}, vaMessages=lambda: {"waiting": 0}, clientQuestions=lambda: {"questions": []},
+                 getProject=lambda: dict(handle("getProject", {}), tasks=tickets, contacts=[]), getTask=lambda: {"task": whole(tickets[0]), "project": PROJECT, "messages": [], "files": [], "contextEvents": [], "draft": None},
+                 vaQueue=lambda: {"events": [dict(event(EV2, "Texts: add Irvine to the list", "ready"), project_name="Dana Whitfield", fact_count=2, resolved_count=0, verify_by=None, back_from=None)], "processing": [], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []})
+
+    def under_mouse(e):
+        """The ground at rest, under the mouse and pressed, and whether the row and its words stand still."""
+        place = lambda: e.evaluate("e => [e, ...e.children].map((x) => { const b = x.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })")
+        page.mouse.move(5, 5)
+        page.wait_for_timeout(400)
+        seen, stood = [ground(e)], place()
+        e.hover()
+        page.wait_for_timeout(400)
+        seen.append(ground(e))
+        page.mouse.down()
+        seen.append(ground(e))
+        still = place() == stood
+        page.mouse.move(5, 5)
+        page.mouse.up()
+        return seen, still
+
+    ctx, page = opened(f"/va?view=tasks&agent={UID}")
+    seen = under_mouse(page.locator("main .divide-y > button").nth(1))
+    check("R120: a ticket has the same two greys as every row, and does not move", seen == ([PLAIN, HOVER, PRESSED], True), str(seen))
+    ctx.close()
+    ctx, page = opened(f"/va?view=project&agent={UID}&id={PID}&tab=tickets&task=t0")
+    seen = under_mouse(page.locator("main button[aria-current=true]"))
+    check("R120: the open ticket stays blue under the mouse and answers the press", seen == (["rgb(237, 241, 254)"] * 2 + [PRESSED], True), str(seen))
+    ctx.close()
+    ctx, page = opened(f"/va?view=projects&agent={UID}")
+    seen = under_mouse(page.locator("main .grid > button").first)
+    check("R120: the white card of a client does not take the grey of the page, and answers the press", seen == (["rgb(255, 255, 255)", "rgb(250, 250, 250)", PRESSED], True), str(seen))
+    ctx.close()
+    ctx, page = opened(f"/va?view=queue&agent={UID}")
+    seen = under_mouse(page.locator(f"main [id$='{EV2}']"))
+    check("R120: the line of a conversation does not look as if it opened, only its title does", seen == ([PLAIN] * 3, True), str(seen))
+    ctx.close()
+
     check("No script errors where rows are pressed", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)

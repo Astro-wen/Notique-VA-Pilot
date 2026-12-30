@@ -350,7 +350,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
           <AnsweredNote key={a.id} className="px-4 py-3" note={a.title} answer={a.answer} tz={tz} client={a.project_name} onClient={() => nav.go("project", { id: a.project_id, tab: "profile", from: "checkin", note: a.id })} />
         ))}
         {data.answers.length > NEWS && !whole.includes("answers") ? (
-          <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, "answers"])}>
+          <button className="btn row-press w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, "answers"])}>
             Show {data.answers.length - NEWS} more
           </button>
         ) : null}
@@ -492,7 +492,7 @@ export function Checkin({ nav }: { nav: VaNav }) {
                       );
                     })}
                     {all ? null : (
-                      <button className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa] pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, id])}>
+                      <button className="btn row-press w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 pointer-coarse:min-h-11" onClick={() => setWhole((ids) => [...ids, id])}>
                         Show {rows.length - FIRST} more
                       </button>
                     )}

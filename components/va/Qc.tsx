@@ -33,13 +33,13 @@ function Bar({ label, value, total, open, onToggle }: { label: string; value: nu
         <span className={cx("font-semibold", value === 0 && "text-ink-3")}>{value}</span>
         <span className="w-10 text-right text-ink-3">{pct}%</span>
       </div>
-      <div className="mt-1 h-1.5 rounded-full bg-page">
+      <div className="mt-1 h-1.5 rounded-full bg-black/5">
         <div className="h-1.5 rounded-full bg-ink" style={{ width: `${pct}%` }} />
       </div>
     </>
   );
   return onToggle ? (
-    <button className="btn block w-full rounded-sm text-left" aria-expanded={!!open} onClick={onToggle}>
+    <button className="btn row-press -mx-2 -my-1 block w-[calc(100%+1rem)] rounded-md px-2 py-1 text-left" aria-expanded={!!open} onClick={onToggle}>
       {line}
     </button>
   ) : (

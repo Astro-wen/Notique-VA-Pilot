@@ -21,18 +21,15 @@ const CONTROLS: Record<string, number> = {
 };
 /** The menu of the account gets the class with its keys. */
 const MENU = "components/UserMenu.tsx";
-/** Still to come: the rows of the VA and the admin. */
-const LATER = ["CorrectedList", "Done", "OpenQuestions", "Queue", "Today", "Verify", "Projects", "Checkin"].map((f) => `components/va/${f}.tsx`);
-
 test("The hover of a row stands in one place, and only controls have one of their own", () => {
-  const own = lines.filter(({ text }) => words(text).some((w) => w.some((c) => /^hover:bg-(page(\/\d+)?|\[#fafafa\])$/.test(c)))).filter(({ file }) => file !== MENU && !LATER.includes(file));
+  const own = lines.filter(({ text }) => words(text).some((w) => w.some((c) => /^hover:bg-(page(\/\d+)?|\[#fafafa\])$/.test(c)))).filter(({ file }) => file !== MENU);
   const found: Record<string, number> = {};
   for (const { file } of own) found[file] = (found[file] ?? 0) + 1;
-  assert.deepEqual(found, Object.fromEntries(Object.entries(CONTROLS).filter(([file]) => !LATER.includes(file))));
+  assert.deepEqual(found, CONTROLS);
 });
 
 test("What fills its line and starts at the left is a row, and answers a press", () => {
   const rows = lines.filter(({ text }) => !text.includes("<table") && words(text).some((w) => w.includes("text-left") && w.some((c) => c === "w-full" || c.startsWith("w-[calc(100%"))));
   assert.ok(rows.length > 10);
-  for (const { file, text } of rows.filter((r) => r.file !== MENU && !LATER.includes(r.file) && r.file !== "components/va/Qc.tsx")) assert.ok(words(text).some((w) => w.includes("row-press")), `${file}: ${text.trim()}`);
+  for (const { file, text } of rows.filter((r) => r.file !== MENU)) assert.ok(words(text).some((w) => w.includes("row-press")), `${file}: ${text.trim()}`);
 });

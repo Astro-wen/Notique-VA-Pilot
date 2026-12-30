@@ -200,7 +200,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
       {list.map((p) => {
         const talks = p.event_count + p.pending_events;
         return (
-          <button key={p.id} onClick={() => nav.go("project", { id: p.id, tab: "profile" })} className="btn rounded-xl border border-line bg-white p-4 text-left hover:bg-[#fafafa]">
+          <button key={p.id} onClick={() => nav.go("project", { id: p.id, tab: "profile" })} className="btn row-press rounded-xl border border-line bg-white p-4 text-left">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 truncate text-[15px] font-semibold">{p.client_name}</div>
               {p.pending_events ? <Badge tone="warn">{p.pending_events} to verify</Badge> : null}
@@ -245,7 +245,7 @@ export function ProjectList({ nav }: { nav: VaNav }) {
           {words ? (found.length ? grid(found) : null) : clients.length ? grid(clients) : null}
           {!words && past.length ? (
             <div className="mt-6">
-              <button className="btn flex items-center gap-1 rounded py-0.5 text-[15px] font-semibold hover:text-accent" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
+              <button className="btn row-press -mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[15px] font-semibold hover:text-accent" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
                 <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", showPast && "rotate-90")} aria-hidden />
                 <span>
                   Past clients
@@ -340,7 +340,7 @@ export function TicketRow({ task, active, onClick, tz, userFirst, showProject, p
   const early = afterPromise(task, tz);
   // `plain` is for a row under a heading that already says where it stands ("Needs an ETA", "Waiting on Jarvis").
   return (
-    <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn flex w-full items-start gap-2.5 px-4 py-2.5 text-left", active ? "bg-accent-soft" : "hover:bg-[#fafafa]")}>
+    <button onClick={onClick} aria-current={active ? "true" : undefined} className={cx("btn row-press flex w-full items-start gap-2.5 px-4 py-2.5 text-left", active && "bg-accent-soft")}>
       <span className="mt-0.5 w-12 shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-ink-3">{taskNo(task.number)}</span>
       <span className="min-w-0 flex-1">
         <span className="flex items-start gap-2">
@@ -643,7 +643,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
               const isOpen = shown[g.key] ?? g.rows.some((t) => t.id === taskId || !!t.new_message);
               return (
                 <div key={g.key}>
-                  <button className={"btn flex items-center gap-1 rounded py-0.5 text-[15px] font-semibold hover:text-accent"} aria-expanded={isOpen} onClick={() => setShown((v) => ({ ...v, [g.key]: !isOpen }))}>
+                  <button className={"btn row-press -mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[15px] font-semibold hover:text-accent"} aria-expanded={isOpen} onClick={() => setShown((v) => ({ ...v, [g.key]: !isOpen }))}>
                     <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3", isOpen && "rotate-90")} aria-hidden />
                     <span>
                       {g.label}
@@ -658,7 +658,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
           <div className={cx("min-w-0", !selected && "hidden lg:block")}>
             {selected ? (
               <Card className="px-4 pt-4">
-                <button className="mb-3 text-[13px] text-accent lg:hidden" onClick={() => setTab("tickets")}>
+                <button className="row-press -mx-1.5 mb-3 rounded-md px-1.5 text-[13px] text-accent lg:hidden" onClick={() => setTab("tickets")}>
                   Back to all tickets
                 </button>
                 <Ticket key={selected.id} nav={nav} taskId={selected.id} onChanged={() => reload(true)} />
@@ -681,7 +681,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
               <Card className="px-4 py-3">
                 {/* A newer one that nobody has verified yet is among the conversations beside this. */}
                 <SectionTitle>{data.events[0].id === lastTalk.id ? "Last conversation" : "Last verified conversation"}</SectionTitle>
-                <button className="btn mt-1 block text-left text-sm font-medium [overflow-wrap:anywhere] hover:text-accent" onClick={() => nav.go("event", { id: lastTalk.id })}>
+                <button className="btn row-press -mx-1.5 -mb-0.5 mt-0.5 block rounded-md px-1.5 py-0.5 text-left text-sm font-medium [overflow-wrap:anywhere] hover:text-accent" onClick={() => nav.go("event", { id: lastTalk.id })}>
                   {lastTalk.title}
                   <span className="ml-2 font-normal tabular-nums text-ink-3">{dateOnly(lastTalk.occurred_at, tz)}</span>
                 </button>
@@ -779,12 +779,12 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
             </FindNotes>
           </div>
           {data.events.length ? (
-            <Card className="self-start">
+            <Card className="self-start overflow-hidden">
               <h3 className="border-b border-line px-4 py-3 text-[15px] font-semibold">Conversations</h3>
               <ul className="divide-y divide-line">
                 {data.events.map((e) => (
                   <li key={e.id}>
-                    <button className="btn flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#fafafa]" onClick={() => (["processing", "extracting", "failed"].includes(e.status) ? nav.go("queue") : nav.go("event", { id: e.id }))}>
+                    <button className="btn row-press flex w-full items-center gap-2 px-4 py-2.5 text-left" onClick={() => (["processing", "extracting", "failed"].includes(e.status) ? nav.go("queue") : nav.go("event", { id: e.id }))}>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">{e.title}</span>
                         <span className="block truncate text-xs tabular-nums text-ink-3">
@@ -826,7 +826,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
             <div key={t.id} className="p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="whitespace-nowrap font-mono text-xs tabular-nums text-ink-3">{taskNo(t.number)}</span>
-                <button className="text-left font-medium hover:text-accent" onClick={() => setTab("tickets", { task: t.id })}>
+                <button className="row-press -mx-1.5 rounded-md px-1.5 text-left font-medium hover:text-accent" onClick={() => setTab("tickets", { task: t.id })}>
                   <RowTitle title={t.title} parts={t.title_parts} />
                 </button>
                 <Badge tone={t.agent_feedback === "used_as_is" ? "ok" : t.agent_feedback === "not_used" ? "warn" : "neutral"}>{t.agent_feedback ? FEEDBACK_LABEL[t.agent_feedback] : "No answer yet"}</Badge>

@@ -287,9 +287,9 @@ function AddDialog({ open, onClose, people, firstRole, onCreated }: { open: bool
           {role === "va" && agents.length > 0 ? (
             <fieldset>
               <legend className="mb-1 text-[13px] font-medium text-ink-2">Serves</legend>
-              <div className="divide-y divide-line rounded-md border border-control">
+              <div className="divide-y divide-line overflow-hidden rounded-md border border-control">
                 {agents.map((a) => (
-                  <label key={a.id} className="flex h-10 cursor-pointer items-center gap-2.5 px-3 text-sm pointer-coarse:h-11">
+                  <label key={a.id} className="row-press flex h-10 cursor-pointer items-center gap-2.5 px-3 text-sm pointer-coarse:h-11">
                     <input type="checkbox" className="h-4 w-4 accent-[#0d0d0d]" checked={serves.includes(a.id)} onChange={(e) => setServes(e.target.checked ? [...serves, a.id] : serves.filter((id) => id !== a.id))} />
                     {a.name}
                   </label>

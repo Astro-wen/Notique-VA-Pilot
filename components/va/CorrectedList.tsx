@@ -37,7 +37,7 @@ export function CorrectedList({ agentId, tz, range, verdict, onOpen }: { agentId
         <ul className="divide-y divide-line">
           {data.notes.map((n) => (
             <li key={n.id}>
-              <button className="btn -mx-2 block w-[calc(100%+1rem)] rounded-md px-2 py-2.5 text-left text-sm [overflow-wrap:anywhere] hover:bg-[#fafafa]" onClick={() => onOpen(n.event_id)}>
+              <button className="btn row-press -mx-2 block w-[calc(100%+1rem)] rounded-md px-2 py-2.5 text-left text-sm [overflow-wrap:anywhere]" onClick={() => onOpen(n.event_id)}>
                 {verdict === "edited" ? (
                   <>
                     <span className="block text-ink-2">Was: {n.was}</span>

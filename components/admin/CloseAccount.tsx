@@ -246,7 +246,7 @@ export function ClosedAccounts({ people, leaving, onOpened, onDelete, onGone }: 
   return (
     <section className="mt-8">
       <h2>
-        <button type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)} className="btn -ml-1 flex items-center gap-1.5 rounded px-1 text-[15px] font-semibold pointer-coarse:min-h-11">
+        <button type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)} className="btn row-press -ml-1 flex items-center gap-1.5 rounded px-1 text-[15px] font-semibold pointer-coarse:min-h-11">
           Closed accounts
           <span className="font-normal tabular-nums text-ink-3">{people.length}</span>
           <ChevronDown className={cx("h-4 w-4 text-ink-3 transition-transform", shown && "rotate-180")} aria-hidden />

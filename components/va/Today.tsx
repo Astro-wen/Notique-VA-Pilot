@@ -94,7 +94,7 @@ function WorkRow({ item, who, admin, names, onOpen }: { item: WorkItem; who: str
   // A ticket whose ETA comes after the day the User gave. The ETA is not late yet, so that day carries the colour, as in Tickets.
   const missed = item.kind === "ticket" && item.tone === "late" && !/^(Overdue|Waiting since)/.test(item.reason);
   return (
-    <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
+    <button type="button" onClick={() => onOpen(item)} className="btn row-press flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 sm:flex-row sm:items-baseline">
       {who ? <Whose who={who} admin={admin} names={names} /> : null}
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink">
@@ -128,7 +128,7 @@ function WorkRow({ item, who, admin, names, onOpen }: { item: WorkItem; who: str
 function MessageRow({ item, who, admin, names, onOpen }: { item: WorkItem; who: string; admin: boolean; names: string[]; onOpen: (item: WorkItem) => void }) {
   const several = (item.new_message?.count ?? 1) > 1;
   return (
-    <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
+    <button type="button" onClick={() => onOpen(item)} className="btn row-press flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 sm:flex-row sm:items-baseline">
       <Whose who={who} admin={admin} names={names} />
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text ?? item.title}</span>
@@ -259,12 +259,12 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
               </Fold>
             ))}
             {held > 0 ? (
-              <button type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => showAll(g.key)}>
+              <button type="button" className="btn row-press w-full px-4 py-2.5 text-left text-[13px] font-medium text-accent !-outline-offset-2" onClick={() => showAll(g.key)}>
                 Show {held} more
               </button>
             ) : (
               g.more?.users.map((u) => (
-                <button key={u.user_id} type="button" className="btn w-full px-4 py-2.5 text-left text-[13px] font-medium tabular-nums text-accent !-outline-offset-2 hover:bg-[#fafafa]" onClick={() => g.more && openList(g.more.view, u.user_id)}>
+                <button key={u.user_id} type="button" className="btn row-press w-full px-4 py-2.5 text-left text-[13px] font-medium tabular-nums text-accent !-outline-offset-2" onClick={() => g.more && openList(g.more.view, u.user_id)}>
                   {openListLabel(g.more?.view ?? "tasks", short(u.user_name))}
                 </button>
               ))

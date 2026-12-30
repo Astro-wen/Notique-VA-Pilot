@@ -11,7 +11,7 @@ import { Button, Card, ErrorNote, Fold, Spinner, cx } from "../ui";
 export function FoldedLine({ title, count, open, onToggle, children }: { title: string; count?: number; open: boolean; onToggle: () => void; children: React.ReactNode }) {
   return (
     <section aria-label={title} className="pt-5">
-      <button type="button" className="btn flex items-center gap-1 rounded py-0.5 text-[15px] font-semibold hover:text-accent pointer-coarse:min-h-11" aria-expanded={open} onClick={onToggle}>
+      <button type="button" className="btn row-press -mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[15px] font-semibold hover:text-accent pointer-coarse:min-h-11" aria-expanded={open} onClick={onToggle}>
         <ChevronRight className={cx("h-3.5 w-3.5 text-ink-3 transition-transform", open && "rotate-90")} aria-hidden />
         <span>
           {title}
@@ -78,7 +78,7 @@ export function DoneToday({ viewerId, label, names, onOpen }: { viewerId: string
     const who = label(item.user_name);
     const about = [item.client, item.by ? `by ${item.by}` : null].filter(Boolean).join(", ");
     return (
-      <button key={item.key} type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
+      <button key={item.key} type="button" onClick={() => onOpen(item)} className="btn row-press flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 sm:flex-row sm:items-baseline">
         {who ? <RowUser who={who} all={names} /> : null}
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-medium text-ink">

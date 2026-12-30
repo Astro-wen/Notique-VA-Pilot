@@ -170,7 +170,7 @@ function QuoteLine({ ev, note, context, speaker, onJump }: { ev: Evidence; note:
   const shown = useMemo(() => shownOf(ev.quote, note, context), [ev.quote, note, context]);
   return (
     <div className="-mx-2.5 text-[13px] text-ink-2">
-      <button onClick={onJump} className="flex w-full gap-2 rounded-lg px-2.5 py-1 text-left hover:bg-accent-soft" title="Show in transcript">
+      <button onClick={onJump} className="row-press flex w-full gap-2 rounded-lg px-2.5 py-1 text-left" title="Show in transcript">
         <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3" />
         <span className="min-w-0">
           {speaker ? <span className="font-medium text-ink">{speaker}</span> : null}
@@ -220,7 +220,7 @@ function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange
   const sorted = [...items].sort((a, b) => (order.indexOf(a.id) + 1 || 999) - (order.indexOf(b.id) + 1 || 999));
   return (
     <section className="mt-5 rounded-xl border border-line bg-white">
-      <button className="flex w-full items-center gap-2 px-4 py-3 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <button className={cx("row-press flex w-full items-center gap-2 px-4 py-3 text-left", open || problem ? "rounded-t-xl" : "rounded-xl")} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="flex-1 text-[13px] font-semibold">
           Did this settle or change anything earlier?
           {picked.size ? <span className="ml-1.5 font-normal tabular-nums text-ink-3">{picked.size} ticked</span> : null}
@@ -233,10 +233,10 @@ function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange
         </p>
       ) : null}
       {open ? (
-        <ul className="divide-y divide-line border-t border-line">
+        <ul className="divide-y divide-line overflow-hidden rounded-b-xl border-t border-line">
           {sorted.map((it) => (
             <li key={it.id}>
-              <label className={cx("flex items-start gap-3 px-4 py-2.5 text-[13px]", readOnly ? "" : "cursor-pointer hover:bg-page")}>
+              <label className={cx("flex items-start gap-3 px-4 py-2.5 text-[13px]", !readOnly && "row-press cursor-pointer")}>
                 <input
                   type="checkbox"
                   className="mt-0.5 h-4 w-4 shrink-0 accent-[#177245]"

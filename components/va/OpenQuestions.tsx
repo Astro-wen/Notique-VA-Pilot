@@ -19,7 +19,7 @@ export function OpenQuestions({ taskId, tz, userFirst, onOpen }: { taskId: strin
   return (
     <Fold open={rows.length > 0} enter>
       <div>
-        <button className="btn -ml-1 inline-flex min-h-7 items-center gap-1 rounded-md px-1 text-[13px] font-medium tabular-nums text-ink hover:bg-page" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((v) => !v)}>
+        <button className="btn row-press -ml-1 inline-flex min-h-7 items-center gap-1 rounded-md px-1 text-[13px] font-medium tabular-nums text-ink" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((v) => !v)}>
           {waiting ? `${count(waiting, "open question")}${answered ? `, ${answered} answered` : ""}` : `${count(answered, "question")} answered`}
           <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", open && "rotate-180")} aria-hidden />
         </button>
@@ -35,7 +35,7 @@ export function OpenQuestions({ taskId, tz, userFirst, onOpen }: { taskId: strin
                     </p>
                   ) : null}
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-                    <button className="min-w-0 max-w-full truncate text-accent hover:underline" onClick={() => onOpen(q.event_id)}>
+                    <button className="row-press -mx-1 min-w-0 max-w-[calc(100%+0.5rem)] truncate rounded px-1 text-accent hover:underline" onClick={() => onOpen(q.event_id)}>
                       {q.event_title}
                     </button>
                     {q.event_occurred_at ? <span className="tabular-nums text-ink-3">{dateOnly(q.event_occurred_at, tz)}</span> : null}

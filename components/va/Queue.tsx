@@ -252,7 +252,7 @@ function ToVerify({ rows, nav, tz }: { rows: QueueEvent[]; nav: VaNav; tz: strin
     const started = e.status === "in_review" && e.resolved_count > 0;
     return (
       <Fold as="li" key={e.id} open={!leaving} enter={entering} onGone={() => gone(e.id)}>
-        <div id={rowId(e.id)} className={cx(ROW, "scroll-mb-20 scroll-mt-20 py-3 hover:bg-[#fafafa]")}>
+        <div id={rowId(e.id)} className={cx(ROW, "scroll-mb-20 scroll-mt-20 py-3")}>
           <div className="min-w-0">
             <button className="block max-w-full text-left font-medium text-ink hover:text-accent" onClick={() => nav.go("event", { id: e.id })}>
               {e.title}
