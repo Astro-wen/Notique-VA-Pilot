@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import { compose } from "@/components/va/checkinWords";
-import { NO_CLIENT, OWN_CARD, clientOf, clientSaid, clientsOnly } from "@/lib/ownCard";
+import { NO_CLIENT, OWN_CARD, bySpoken, clientOf, clientSaid, clientsOnly } from "@/lib/ownCard";
 import type { CheckinRows } from "@/lib/server/checkin";
 import type { WorklistInput } from "@/lib/server/worklist";
 
@@ -90,6 +90,12 @@ test("no list and no sentence takes the card for a client", () => {
   assert.deepEqual(cards.map(clientOf), ["Nora Blake", NO_CLIENT, "Old card"]);
   assert.deepEqual(cards.map(clientSaid), ["Nora Blake", "", "Old card"]);
   assert.equal(clientOf(undefined), "");
+});
+
+test("R90: the client spoken to last stands first, one without a conversation at the day it was added", () => {
+  const card = (client_name: string, last_activity: string | null, created_at: string) => ({ client_name, last_activity, created_at });
+  const cards = [card("Old talk", "2026-12-01T10:00:00Z", "2026-11-01T00:00:00Z"), card("New, no talk", null, "2026-12-20T00:00:00Z"), card("Last talk", "2026-12-22T10:00:00Z", "2026-10-01T00:00:00Z"), card("Old, no talk", null, "2026-10-01T00:00:00Z")];
+  assert.deepEqual(cards.sort(bySpoken).map((c) => c.client_name), ["Last talk", "New, no talk", "Old talk", "Old, no talk"]);
 });
 
 const NOW = new Date("2026-12-23T20:00:00Z");

@@ -17,6 +17,11 @@ export const clientsOnly = <T extends { is_own?: boolean }>(cards: T[]): T[] => 
 /** The clients somebody is offered or reminded of: not the past ones. */
 export const currentClients = <T extends { is_own?: boolean; archived_at?: string | null }>(cards: T[]): T[] => clientsOnly(cards).filter((c) => !c.archived_at);
 
+/** The client spoken to last first. One without a conversation stands at the day it was added. */
+export const bySpoken = (a: Spoken, b: Spoken): number => spokenAt(b) - spokenAt(a);
+type Spoken = { last_activity: string | null; created_at: string };
+const spokenAt = (c: Spoken) => Date.parse(c.last_activity ?? c.created_at);
+
 /** The client of a card as the VA reads it. */
 export const clientOf = (card: Pick<Project, "client_name" | "is_own"> | null | undefined): string => (card?.is_own ? NO_CLIENT : (card?.client_name ?? ""));
 

@@ -1,12 +1,9 @@
 "use client";
 import { useState } from "react";
-import { hasWords } from "@/lib/client/words";
+import { MANY, hasWords } from "@/lib/client/words";
 import { PROFILE_GROUPS, type Fact } from "@/lib/types";
 import { FactRow, stillIn } from "./DealFacts";
 import { Card, Input } from "./ui";
-
-/** A search is offered from this many notes on. */
-const MANY = 10;
 
 /** What a note says without its quotes being open. */
 const said = (f: Fact) => [f.statement, f.subject, f.answer?.text].filter(Boolean).join(" ");

@@ -1,16 +1,13 @@
 "use client";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { agoWords } from "@/lib/client/format";
-import { currentClients } from "@/lib/ownCard";
+import { bySpoken, currentClients } from "@/lib/ownCard";
 import { offerLine } from "@/lib/client/offer";
-import { hasWords } from "@/lib/client/words";
+import { MANY, hasWords } from "@/lib/client/words";
 import type { ProjectListItem } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { Button, Card, Fold, Input, cx } from "../ui";
-
-/** From this many clients on they can be searched, and this many stand before "Show all". */
-const MANY = 10;
 
 /** Offers shown before "Show all". */
 const OFFERS = 3;
@@ -93,8 +90,13 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [showPast, setShowPast] = useState(false);
-  const spoken = (p: ProjectListItem) => Date.parse(p.last_activity ?? p.created_at);
-  const current = [...currentClients(clients)].sort((a, b) => spoken(b) - spoken(a));
+  // On a phone the keyboard covers the lower half, where the results would be. So a touch brings the field up under the header.
+  const field = useRef<HTMLInputElement>(null);
+  const [touched, setTouched] = useState(0);
+  useLayoutEffect(() => {
+    if (touched) field.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [touched]);
+  const current = [...currentClients(clients)].sort(bySpoken);
   const past = clients.filter((p) => p.archived_at);
   const many = clients.length >= MANY;
   const words = many ? find.trim() : "";
@@ -105,36 +107,54 @@ export function Clients({ clients, offered = [], notRead = [], va, tz, onOpen }:
   const rows = (list: ProjectListItem[]) => list.map((p) => <Row key={p.id} client={p} offers={names(p)} failTold={notRead.includes(p)} va={va} tz={tz} marked={!!words && !!p.archived_at} onOpen={() => (names(p) ? onOpen(p.id, { show: "offers" }) : onOpen(p.id))} />);
   return (
     <>
-      {many ? <Input type="search" className="mt-2" aria-label="Find a client" placeholder="Find a client" autoComplete="off" enterKeyHint="search" value={find} onChange={(e) => setFind(e.target.value)} /> : null}
-      {words && found.length === 0 ? (
-        <p className="mt-3 text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">
-          No client named &quot;{words}&quot;.
-        </p>
-      ) : (
-        <Card className="mt-2 overflow-hidden" data-tour="project-list">
-          {found.length ? <ul className="divide-y divide-line">{rows(found)}</ul> : null}
-          {!words && found.length < current.length ? (
-            <div className="border-t border-line px-4 py-1.5">
-              <Button variant="link" size="sm" onClick={() => setAll(true)}>
-                Show all {current.length}
-              </Button>
-            </div>
-          ) : null}
-          {!words && past.length ? (
-            <div className={cx(current.length > 0 && "border-t border-line")}>
-              <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
-                <span className="min-w-0 flex-1 text-sm font-medium pointer-coarse:text-[15px]">
-                  Past clients<span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{past.length}</span>
-                </span>
-                <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showPast && "rotate-180")} aria-hidden />
-              </button>
-              <Fold open={showPast} enter>
-                <ul className="divide-y divide-line border-t border-line">{rows(past)}</ul>
-              </Fold>
-            </div>
-          ) : null}
-        </Card>
-      )}
+      {many ? (
+        <Input
+          ref={field}
+          type="search"
+          className="mt-2 scroll-mt-16"
+          aria-label="Find a client"
+          placeholder="Find a client"
+          autoComplete="off"
+          enterKeyHint="search"
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          onFocus={() => window.matchMedia("(pointer: coarse)").matches && setTouched((n) => n + 1)}
+          // Left empty, the page gets its own height back. A moment later, so the row under the finger is still there for the tap.
+          onBlur={() => window.setTimeout(() => document.activeElement !== field.current && !field.current?.value.trim() && setTouched(0), 300)}
+        />
+      ) : null}
+      {/* It stays up there when one client is left: the header and its gap, the field and the foot of the page take 172px. */}
+      <div className={touched ? "min-h-[calc(100lvh-172px)]" : undefined}>
+        {words && found.length === 0 ? (
+          <p className="mt-3 text-sm text-ink-2 [overflow-wrap:anywhere]" role="status">
+            No client named &quot;{words}&quot;.
+          </p>
+        ) : (
+          <Card className="mt-2 overflow-hidden" data-tour="project-list">
+            {found.length ? <ul className="divide-y divide-line">{rows(found)}</ul> : null}
+            {!words && found.length < current.length ? (
+              <div className="border-t border-line px-4 py-1.5">
+                <Button variant="link" size="sm" onClick={() => setAll(true)}>
+                  Show all {current.length}
+                </Button>
+              </div>
+            ) : null}
+            {!words && past.length ? (
+              <div className={cx(current.length > 0 && "border-t border-line")}>
+                <button className="btn flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-page" aria-expanded={showPast} onClick={() => setShowPast(!showPast)}>
+                  <span className="min-w-0 flex-1 text-sm font-medium pointer-coarse:text-[15px]">
+                    Past clients<span className="ml-2 text-[13px] font-normal tabular-nums text-ink-3">{past.length}</span>
+                  </span>
+                  <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition-transform", showPast && "rotate-180")} aria-hidden />
+                </button>
+                <Fold open={showPast} enter>
+                  <ul className="divide-y divide-line border-t border-line">{rows(past)}</ul>
+                </Fold>
+              </div>
+            ) : null}
+          </Card>
+        )}
+      </div>
     </>
   );
 }

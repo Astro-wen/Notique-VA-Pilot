@@ -2,6 +2,9 @@ import type { AmountPart } from "./amounts";
 
 const plain = (text: string) => text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
 
+/** A list can be searched from this many rows on. */
+export const MANY = 10;
+
 /** Whether every word that was typed is somewhere in this text. Capitals do not count. */
 export function hasWords(text: string, typed: string): boolean {
   const all = plain(text);
