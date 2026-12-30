@@ -4667,6 +4667,12 @@ def one_clock(browser, session):
     keys.page.keyboard.press("Tab")
     delete(keys).focus()
     keys.page.keyboard.press("Enter")
+    keys_line = until(keys.at_line, 2000)
+    # The key pressed twice, and then Tab goes to Undo.
+    keys.page.keyboard.press("Enter")
+    keys.page.wait_for_timeout(300)
+    keys_line = keys_line and keys.at_line()
+    keys.page.keyboard.press("Tab")
     left = at_queue()
     left.press(delete(left))
     left.line(ROOF).wait_for()
@@ -4706,9 +4712,10 @@ def one_clock(browser, session):
     # All of these have stood longer than eight seconds by now.
     hand.page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began_still) * 1000)))
     check("R108: the delete waits for as long as the mouse is on its line", hand.line(ROOF).is_visible() and hand.sent("deleteEvent") == [], str(hand.sent("deleteEvent")))
-    check("R108: and for as long as the keyboard is on Undo, which is where it stands after the delete", keys.line(ROOF).is_visible() and keys.on() == "Undo" and keys.sent("deleteEvent") == [], f"{keys.on()} {keys.sent('deleteEvent')}")
+    check("R108: and for as long as the keyboard is on Undo, one Tab after the delete", keys.line(ROOF).is_visible() and keys.on() == "Undo" and keys.sent("deleteEvent") == [], f"{keys.on()} {keys.sent('deleteEvent')}")
     check("R109: so does Still need it", home.line("Still with VA1.").is_visible() and home.sent("keepTask") == [], str(home.sent("keepTask")))
     tap(undo(home, "Still with VA1."))
+    check("R112: after the delete by key the focus is on the line, so a second Enter does not take it back", keys_line, str(keys_line))
     if keys.on() == "Undo":
         keys.page.keyboard.press("Enter")
     came = until(lambda: home.page.locator("button:has-text('Still need it')").count() and delete(keys).count(), 2000)
@@ -4767,7 +4774,8 @@ def one_clock(browser, session):
     yes.page.keyboard.press("Tab")
     yes.page.locator("button:text-is('That is right')").focus()
     yes.page.keyboard.press("Enter")
-    until(lambda: yes.on() == "Undo", 2000)
+    until(yes.at_line, 2000)
+    yes.page.keyboard.press("Tab")
     at_undo = yes.on()
 
     fixed = at_client()
@@ -4808,7 +4816,7 @@ def one_clock(browser, session):
     check("R107: answered with the mouse the line goes by itself, also when a key was used before", until(lambda: not mouse.line("Sent to VA1.").count()), mouse.on())
     check("R109: with the mouse away it goes once, when its line goes", quick.sent("removeClientContact") == [{"project_id": PID, "contact_id": "k1"}] and quick.line("Removed dana@example.test.").count() == 0, str(quick.sent("removeClientContact")))
     check("R108: a file removed with a finger goes once, when its line goes", until(lambda: files.sent("deleteFile") == [{"file_id": "f1"}] and files.line("Removed Survey.pdf.").count() == 0), str(files.sent("deleteFile")))
-    check("R107: answered with a key, the keyboard stands on Undo and the line stays", at_undo == "Undo" and yes.line("Added.").count() == 1 and yes.on() == "Undo", f"{at_undo} {yes.on()}")
+    check("R107: with the keyboard on Undo the line stays", at_undo == "Undo" and yes.line("Added.").count() == 1 and yes.on() == "Undo", f"{at_undo} {yes.on()}")
     if yes.on() == "Undo":
         yes.page.keyboard.press("Enter")
     check("R112: after Undo by key the focus is back in the row, on its answer", until(lambda: yes.on() == "That is right", 2000), yes.on())
@@ -4849,6 +4857,17 @@ def one_clock(browser, session):
     bulk.press(bulk.page.locator("[data-modal] button:text-is('Approve 2 notes')"))
     bulk.onto(bulk.line("2 notes approved"))
     began_bulk = time.monotonic()
+    for key in ("Enter", "Space"):
+        bulk.page.keyboard.press(key)
+        bulk.page.wait_for_timeout(200)
+    check("R112: after a bulk approval by mouse neither Enter nor Space takes it back", [a.get("verdict") for a in verdicts(bulk)] == ["approved"] * 2 and undo(bulk, "2 notes approved").count() == 1, str([a.get("verdict") for a in verdicts(bulk)]))
+    # Nobody pressed anything here. When the line goes, the focus is on no button either: the next one is Submit.
+    done = at_notes([ai(1, 0.97), ai(2, 0.97)])
+    done.press(done.page.locator("button:text-is('Approve 2 clear notes')"))
+    done.page.clock.set_fixed_time("2026-12-14T17:10:40+00:00")
+    done.press(done.page.locator("[data-modal] button:text-is('Approve 2 notes')"))
+    done.line("2 notes approved").wait_for()
+    done.away()
     removed = at_notes([ai(1, None, origin="va", verdict="approved"), ai(2, 0.5)])
     removed.press(removed.page.locator("[id^='fact-'] button:text-is('Remove')"))
     removed.page.wait_for_timeout(300)
@@ -5067,6 +5086,9 @@ def one_clock(browser, session):
     many.page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - max(began_bulk, began_toast)) * 1000)))
     check("R110: Undo of a bulk approval stays while the mouse is on its line", undo(bulk, "2 notes approved").count() == 1)
     tap(undo(bulk, "2 notes approved"))
+    until(lambda: not done.line("2 notes approved").count())
+    done.page.wait_for_timeout(200)
+    check("R112: when the line of a bulk approval goes by itself, the focus is on no button", done.page.evaluate("[document.activeElement === document.body, document.activeElement.matches('button')]") == [False, False], done.on())
     check("R110: and takes both back", until(lambda: [a.get("verdict") for a in verdicts(bulk)] == ["approved"] * 2 + ["pending"] * 2, 3000), str([a.get("verdict") for a in verdicts(bulk)]))
     check("R108: a removed note goes once, when its line goes", until(lambda: len(removed.sent("deleteFact")) == 1 and not removed.line("Removed").count()), str(removed.sent("deleteFact")))
     check("R108: a sender goes once, when its line goes", until(lambda: len(senders.sent("resolveMailSender")) == 1), str(senders.sent("resolveMailSender")))
@@ -5082,7 +5104,8 @@ def one_clock(browser, session):
     back.page.keyboard.press("Tab")
     delete(back).focus()
     back.page.keyboard.press("Enter")
-    until(lambda: back.on() == "Undo", 2000)
+    until(back.at_line, 2000)
+    back.page.keyboard.press("Tab")
     back.page.keyboard.press("Enter")
     check("R112: after Undo by key the focus is on what was pressed, not on the first button of the row", until(lambda: back.on() == "Delete Note about a roof", 2000) and back.sent("retryEvent") == [], back.on())
     bare = at_queue()
@@ -5102,11 +5125,12 @@ def one_clock(browser, session):
     need.page.keyboard.press("Tab")
     need.page.locator("button:has-text('Still need it')").focus()
     need.page.keyboard.press("Enter")
-    until(lambda: need.on() == "Undo", 2000)
+    until(need.at_line, 2000)
+    need.page.keyboard.press("Tab")
     need.page.keyboard.press("Enter")
     check("R112: also on a request that may not be needed any more", until(lambda: need.on() == "Still need it", 2000), need.on())
 
-    # Enter in a field sends, and puts the focus on Undo. The hand is in no line by that.
+    # Enter in a field sends, and puts the focus on the line. The hand is in no line by that, and a second Enter takes nothing back.
     asked = dict(answerFact=lambda a: {"ok": True})
     typed = [Seat(f"/agent?project={PID}", asked, wait="h1:has-text('Dana Whitfield')", **more) for more in ({}, PHONE)]
     for s in typed:
@@ -5118,8 +5142,13 @@ def one_clock(browser, session):
     began = time.monotonic()
     where = []
     for s in typed:
-        until(lambda: s.on() == "Undo", 2000)
-        where.append(s.on())
+        until(s.at_line, 2000)
+        for gap in (0, 300, 400):
+            s.page.wait_for_timeout(gap)
+            s.page.keyboard.press("Enter")
+        s.page.wait_for_timeout(300)
+        where.append((s.at_line(), [a["answer"] for a in s.sent("answerFact")]))
+    check("R112: Enter pressed again after an answer does not take it back, at the desk and on a phone", where == [(True, ["answer"])] * 2, str(where))
 
     # A dialog whose opener has gone, or has another name now, by the time it closes.
     people_here = []
@@ -5251,7 +5280,7 @@ def one_clock(browser, session):
     check("R118: so they do when a dialog was closed before the next page", was and "project=" in ahead.page.url, f"{was} {ahead.page.url}")
 
     typed[0].page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began) * 1000)))
-    check("R106: an answer sent with Enter in a field goes by itself after eight seconds, at the desk and on a phone", where == ["Undo", "Undo"] and all(s.line("Sent to VA1.").count() == 0 for s in typed) and "BODY" not in [s.on() for s in typed], f"{where} {[s.line('Sent to VA1.').count() for s in typed]} {[s.on() for s in typed]}")
+    check("R106: an answer sent with Enter in a field goes by itself after eight seconds, at the desk and on a phone", all(s.line("Sent to VA1.").count() == 0 for s in typed) and not any(s.page.evaluate("document.activeElement === document.body") for s in typed), f"{[s.line('Sent to VA1.').count() for s in typed]} {[s.on() for s in typed]}")
     for s in seats:
         s.ctx.close()
     seats.clear()

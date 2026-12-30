@@ -28,8 +28,10 @@ export function stand(el: HTMLElement) {
 /**
  * Remembers where `el` stands. The answer puts the focus there: on `el` itself, or, when that is gone, on what now comes
  * after the control that stood before it. So after "Show all" it is the first new row, and after a row that left the next one.
+ * Never on an Undo: a second press of the same key would take back what the first one did. Its line has the focus then, and
+ * Tab goes to Undo. `unseen`: the focus stood on no control, so it is put on none.
  */
-export function placeOf(el: HTMLElement): () => void {
+export function placeOf(el: HTMLElement, unseen = "stood" in el.dataset): () => void {
   // The page itself is no place: nobody was anywhere.
   if (el === document.body) return () => {};
   const region = el.closest<HTMLElement>("[role=dialog], main");
@@ -48,8 +50,10 @@ export function placeOf(el: HTMLElement): () => void {
     if (!near && before.length) return stand(home);
     const now = Array.from(home.querySelectorAll<HTMLElement>(STOPS));
     const next = now.slice(near ? now.indexOf(near) + 1 : 0).find((x) => !near?.contains(x) && !isField(x) && takes(x)) ?? near;
-    if (next) go(next);
-    else stand(home);
+    if (!next) return stand(home);
+    const line = next.closest<HTMLElement>("[data-undo-line]");
+    if (line || unseen) stand(line ?? next.parentElement!);
+    else go(next);
   };
 }
 
@@ -73,13 +77,14 @@ const answered = new WeakMap<HTMLElement, { row: HTMLElement; name: string; nth:
 
 /**
  * For a row that folds away and stays on the page meanwhile. The line that opens in its place comes first, then what follows.
+ * The line itself has the focus, not its Undo (placeOf).
  * When that line gives way to its row again, the focus goes back to what was pressed there. Without that, the row itself has
  * it, so the next Enter presses nothing nobody chose.
  */
 export function leaveFold(row: HTMLElement) {
   const at = document.activeElement as HTMLElement | null;
   if (!at || !row.contains(at)) return;
-  const back = placeOf(row);
+  const back = placeOf(row, "stood" in at.dataset);
   const name = nameOf(at);
   const pressed = { row, name, nth: called(row, name).indexOf(at) };
   const isLine = !!row.querySelector(":scope > * > [data-undo-line]");
@@ -96,6 +101,8 @@ export function leaveFold(row: HTMLElement) {
     }
     // A line inside a note that never left: the hand stays with that note.
     if (isLine && !was && row.previousElementSibling?.matches(":not(.fold)")) return stand(row.parentElement!);
+    const line = opens?.querySelector<HTMLElement>("[data-undo-line]");
+    if (line) return stand(line);
     const first = opens && Array.from(opens.querySelectorAll<HTMLElement>(STOPS)).find((x) => !isField(x) && takes(x));
     if (first) go(first);
     else back();
