@@ -725,7 +725,8 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
           <div className="flex items-start gap-1">
             <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{data.project.client_name}</h1>
             {own || preview || !data.contacts ? null : (
-              <IconButton label="Edit client" className="-my-0.5 shrink-0 pointer-coarse:-my-2 pointer-coarse:h-11 pointer-coarse:w-11" onClick={() => setContactsOpen(true)}>
+              // For a finger it reaches up from the line of the name, not down, where the kind and the contacts begin.
+              <IconButton label="Edit client" className="-my-0.5 shrink-0 pointer-coarse:-mt-4 pointer-coarse:mb-0 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:pt-4" onClick={() => setContactsOpen(true)}>
                 <Pencil className="h-3.5 w-3.5" />
               </IconButton>
             )}

@@ -4716,6 +4716,28 @@ def repairs(pw, session):
     ctx.close()
     as_user()
 
+    # A thumb has 44 by 44 for "Text", for "call" beside it, and for the pencil beside a client's name.
+    AREA = """([one, others]) => {
+      const mine = (e, x, y) => { const at = document.elementFromPoint(x, y); return !!at && (at === e || e.contains(at)); };
+      const square = (e) => [...e.getClientRects()].some((r) => { for (let x = r.left - 44; x < r.right; x += 0.5) for (let y = r.top - 44; y < r.bottom; y += 0.5) if ([1, 22, 43].every((i) => [1, 22, 43].every((j) => mine(e, x + i, y + j)))) return true; return false; });
+      return [one, ...others].map((s) => square(document.querySelector(s)));
+    }"""
+    S["contact"] = {"name": "Aaron", "phone": "+13105550123", "email": None}
+    pages["getProject"] = lambda a: dict(handle("getProject", a), contacts=[])
+    areas = {}
+    for wide in (390, 320):
+        ctx, page = opened("/help", **dict(PHONE, viewport={"width": wide, "height": 844}))
+        page.locator("a[href^=sms]").scroll_into_view_if_needed()
+        areas[f"help {wide}"] = page.evaluate(AREA, ["a[href^=sms]", ["a[href^=tel]"]])
+        ctx.close()
+    ctx, page = opened(f"/agent?project={PID}", **PHONE)
+    page.wait_for_selector("button[aria-label='Edit client']")
+    areas["pencil"] = page.evaluate(AREA, ["button[aria-label='Edit client']", []])
+    check("R93: Text, call and the pencil each take a tap on 44 by 44", all(all(a) for a in areas.values()), str(areas))
+    ctx.close()
+    S.pop("contact")
+    pages.pop("getProject")
+
     check("No script errors with the repairs", not errors, "; ".join(errors)[:300])
     browser.close()
     ME.clear()

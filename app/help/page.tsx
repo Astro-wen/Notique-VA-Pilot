@@ -209,7 +209,8 @@ function Ask({ assistant }: { assistant: string }) {
 /** The way past the assistant, once the admin has named somebody. */
 function Unhappy({ contact }: { contact: NotiqueContact | null | undefined }) {
   return contact ? (
-    <p className="mt-2 px-1 text-sm text-ink-2">
+    // On a phone the row above ends 24 px higher, so its tap area and the one of "Text" do not meet.
+    <p className="mt-2 px-1 text-sm text-ink-2 pointer-coarse:mt-6">
       Not happy with something? <AskContact contact={contact} />
     </p>
   ) : null;
