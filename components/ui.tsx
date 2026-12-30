@@ -3,6 +3,9 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { AlertCircle, Loader2, X } from "lucide-react";
 import { ApiError } from "@/lib/client/api";
 import { WORDS_LOST } from "@/lib/client/asksToLeave";
+import { UNDO_MS } from "@/lib/client/undoClock";
+import { UndoLine, useUndoClocks } from "./UndoLine";
+import { placeOf, tabStops } from "./focus";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -659,13 +662,6 @@ export function useBackGuard(active: boolean, onBlocked: () => void) {
   }, [active]);
 }
 
-/** What Tab stops at inside a dialog, in order. */
-function tabStops(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, summary, audio[controls], video[controls], [tabindex]")).filter(
-    (el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert], [data-edge]") && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden",
-  );
-}
-
 let held = 0;
 /** The page behind stands still while a dialog is open. Where the scrollbar takes room, that room stays (app/globals.css), so nothing moves sideways. */
 function holdPage(): () => void {
@@ -941,12 +937,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const counter = useRef(0);
   // The toasts still standing, oldest first, known at once and not only after the next render.
   const standing = useRef<Toast[]>([]);
-  // A toast plays its exit, then goes.
+  // Where the focus was before it came into a toast.
+  const from = useRef<(() => void) | null>(null);
+  // A toast plays its exit, then goes. With the focus in it, the focus goes back to where it was.
   const dismiss = useCallback((id: number) => {
+    if (document.activeElement?.closest(`[data-toast="${id}"]`)) from.current?.();
     standing.current = standing.current.filter((t) => t.id !== id);
     setToasts((list) => list.map((t) => (t.id === id ? { ...t, closing: true } : t)));
     window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), motionMs("--motion-toast-exit"));
   }, []);
+  const clock = useUndoClocks((id) => dismiss(Number(id)));
   const push = useCallback(
     (message: string, options?: { tone?: "info" | "error"; action?: Toast["action"]; also?: Toast["action"] }) => {
       // The same message twice in a row (a double tap) shows once. With an Undo in either, each stands for
@@ -961,16 +961,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       }
       standing.current = [...standing.current, toast];
       setToasts((list) => [...list, toast]);
-      window.setTimeout(() => dismiss(id), options?.action ? 8000 : options?.tone === "error" ? 7000 : 3500);
+      clock(String(id)).start(options?.action ? UNDO_MS : options?.tone === "error" ? 7000 : 3500);
     },
-    [dismiss],
+    [dismiss, clock],
   );
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed left-0 right-(--bar-room) top-3 z-[60] flex flex-col items-center gap-2 px-4 sm:top-auto sm:bottom-4" aria-live="polite">
+      <div className="pointer-events-none fixed left-0 right-(--bar-room) top-3 z-[60] flex flex-col items-center gap-2 px-4 sm:top-auto sm:bottom-4" aria-live="polite" onFocus={(e) => !e.currentTarget.contains(e.relatedTarget) && (from.current = e.relatedTarget instanceof HTMLElement ? placeOf(e.relatedTarget) : null)}>
         {toasts.map((t) => (
-          <div key={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-read-sm text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
+          <UndoLine key={t.id} clock={clock(String(t.id))} data-toast={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-read-sm text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
             <span>{t.message}</span>
             {[t.also, t.action].map((a) =>
               a ? (
@@ -988,7 +988,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 </button>
               ) : null,
             )}
-          </div>
+          </UndoLine>
         ))}
       </div>
     </ToastContext.Provider>
