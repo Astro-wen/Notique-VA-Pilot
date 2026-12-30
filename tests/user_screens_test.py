@@ -4756,7 +4756,10 @@ def repairs(pw, session):
     page.get_by_label("Search transcript").fill("KITCHEN")
     page.wait_for_selector("[id^=line-] mark")
     look = page.evaluate("[...document.querySelectorAll('[id^=line-]')].map((e) => [getComputedStyle(e).opacity, [...e.querySelectorAll('mark')].map((m) => m.innerText)])")
-    check("R93: a search in a transcript marks the words and leaves the other lines as they are", look == [["1", []], ["1", ["kitchen", "kitchen"]], ["1", []]] and page.get_by_text("1 match").count() == 1, str(look))
+    check("R93: a search in a transcript marks the words and leaves the other lines as they are", look == [["1", []], ["1", ["kitchen", "kitchen"]], ["1", []]] and page.get_by_text("1 line", exact=True).count() == 1, str(look))
+    page.get_by_label("Search transcript").fill("the")
+    page.wait_for_function("document.querySelectorAll('[id^=line-] mark').length === 3")
+    check("R97: the number beside the search counts the lines Enter goes through, and says so", page.get_by_text("3 lines", exact=True).count() == 1)
     ctx.close()
     as_user()
 

@@ -1665,7 +1665,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                     }}
                   />
                 </div>
-                {needle ? <span className="text-xs tabular-nums text-ink-3">{plural(hits.length, "match", "matches")}</span> : null}
+                {needle ? <span className="text-xs tabular-nums text-ink-3">{plural(hits.length, "line")}</span> : null}
               </div>
               {speakers.length ? (
                 <div className="flex flex-wrap items-center gap-1.5">
