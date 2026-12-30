@@ -62,8 +62,8 @@ export function readsOn(title: string): boolean {
   return COUNTED.test(said) || (!!who && NAME.test(who) && !NO_NAME.test(who) && !NOBODY.test(who));
 }
 
-/** Only the words, each between two blanks, so a name is found whole: "Al" is not in "call". */
-const spaced = (text: string) => ` ${text.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean).join(" ")} `;
+/** Only the words, each between two blanks, so a name is found whole: "Al" is not in "call". Accents do not count: "José" is also "Jose". */
+const spaced = (text: string) => ` ${text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean).join(" ")} `;
 
 /** The line of a client: the first offer by its title, struck as on the client's page, and how many more there are. Several whose first does not read on are counted. */
 export function offerLine(assistant: string | null, offer: { title: string; title_parts?: AmountPart[] }, count: number, user?: string): AmountPart[] {

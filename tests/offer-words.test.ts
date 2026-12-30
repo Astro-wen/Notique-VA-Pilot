@@ -227,6 +227,8 @@ test("offer: a title that names the User whose home it is keeps its own words", 
   assert.equal(line("Remind Everett to call the lender", 1, "Rosalind", "Everett"), "Rosalind can do this for you: Remind Everett to call the lender");
   assert.equal(line("Send Everett's list to Dana", 3, "Rosalind", "Everett"), "Rosalind can do 3 things for you");
   assert.equal(line("Ask Mary-Ann about the key", 1, "Rosalind", "Mary-Ann"), "Rosalind can do this for you: Ask Mary-Ann about the key");
+  assert.equal(line("Remind Jose to call the lender", 1, "Rosalind", "José"), "Rosalind can do this for you: Remind Jose to call the lender");
+  assert.equal(line("Remind Jose\u0301 to call the lender", 1, "Rosalind", "José"), "Rosalind can do this for you: Remind Jose\u0301 to call the lender");
   assert.equal(line("Remind Everett to call the lender", 1, "Rosalind", "Naomi"), "Rosalind can remind Everett to call the lender");
   assert.equal(line("Call the bank", 1, "Rosalind", "Al"), "Rosalind can call the bank");
 });
