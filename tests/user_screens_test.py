@@ -4569,7 +4569,8 @@ def repairs(pw, session):
             page.wait_for_timeout(300)
         return ctx, page
 
-    has_focus = lambda page: page.evaluate("[...document.querySelectorAll('[data-modal]')].pop().contains(document.activeElement)")
+    # The two unseen edges of a dialog hand the focus on. One that keeps it is not a place inside.
+    has_focus = lambda page: page.evaluate("[...document.querySelectorAll('[data-modal]')].pop().contains(document.activeElement) && !document.activeElement.hasAttribute('data-edge')")
     on = lambda page: page.evaluate("document.activeElement.ariaLabel || document.activeElement.innerText || document.activeElement.tagName")
 
     def walk(page, key, times):

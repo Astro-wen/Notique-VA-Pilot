@@ -25,6 +25,15 @@ test("On touch a User reads and answers at 16, and what stands beside it is 14",
   assert.equal(px(user["title-sm"]), 20);
 });
 
+// What a mouse gets, and what the VA and the admin get with a finger. Only the sizes of the User's screens above may differ.
+const MOUSE = { page: "14px", "read-row": "1.25rem", "read-drop": "2px", title: "1.25rem", "title-sm": "1.125rem", "title-sm-line": "calc(1.75 / 1.125)", "title-xs": "1rem", "read-lg": "15px", read: "0.875rem", "read-line": "calc(1.25 / 0.875)", "read-up": "0.875rem", "read-up-line": "calc(1.25 / 0.875)", "read-up2": "0.875rem", "read-up2-line": "calc(1.25 / 0.875)", "read-sm": "13px", "read-sm-up": "13px", "read-sm-up2": "13px", "read-xs-up": "0.75rem", "read-xs-up-line": "calc(1 / 0.75)", "read-xs-up2": "0.75rem", "read-xs-up2-line": "calc(1 / 0.75)", "note-lg": "0.875rem", "note-lg-line": "calc(1.25 / 0.875)", note: "13px", "note-up": "13px", "note-sm": "0.75rem", "note-sm-line": "calc(1 / 0.75)", "note-sm-up": "0.75rem", "note-sm-up-line": "calc(1 / 0.75)", "note-sm-up2": "0.75rem", "note-sm-up2-line": "calc(1 / 0.75)" };
+const CONSOLE_TOUCH = { "read-up": "15px", "read-up2": "1rem", "read-up2-line": "1.5", "read-sm-up": "0.875rem", "read-sm-up-line": "calc(1.25 / 0.875)", "read-sm-up2": "15px", "read-xs-up": "13px", "read-xs-up2": "0.875rem", "read-xs-up2-line": "calc(1.25 / 0.875)", "note-up": "0.875rem", "note-up-line": "calc(1.25 / 0.875)", "note-sm-up": "13px", "note-sm-up2": "0.875rem", "note-sm-up2-line": "calc(1.25 / 0.875)" };
+
+test("With a mouse, and on touch in the console and for the admin, every size is the released one", () => {
+  assert.deepEqual(values(":root {"), MOUSE);
+  assert.deepEqual(values("@media (pointer: coarse) {\n  :root {"), CONSOLE_TOUCH);
+});
+
 test("The sizes of the User hold on the User's screens, and not in the console or for the admin", () => {
   const marked = ["app/page.tsx", "app/not-found.tsx", "app/agent/page.tsx", "app/help/page.tsx", "app/login/page.tsx", "app/p/page.tsx"];
   for (const f of marked) assert.match(readFileSync(join(root, f), "utf8"), /data-user-screen/, f);
