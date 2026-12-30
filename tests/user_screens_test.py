@@ -4683,6 +4683,29 @@ def repairs(pw, session):
     ctx.close()
     as_user()
 
+    # A file let go beside the place that takes it, and on that place.
+    as_va()
+    pages["vaQueue"] = lambda a: {"events": [], "processing": [], "sources": {"email": {"count_week": 0, "last_at": None}}, "projects": []}
+    ctx, page = opened(f"/va?view=queue&agent={UID}")
+    DROP = """(at) => {
+      const data = new DataTransfer(); data.items.add(new File(['hello'], 'call.txt', { type: 'text/plain' }));
+      return ['dragover', 'drop'].map((type) => { const e = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }); (at ? document.querySelector(at) : [...document.querySelectorAll('[data-modal] button')].find((b) => b.innerText.includes('or drop here'))).dispatchEvent(e); return e.defaultPrevented; });
+    }"""
+    plain = page.evaluate("() => { const data = new DataTransfer(); data.setData('text/plain', 'words'); const e = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }); document.body.dispatchEvent(e); return e.defaultPrevented; }")
+    on_page = page.evaluate(DROP, "main")
+    page.locator("button:has-text('Add conversation')").first.click()
+    page.wait_for_selector("[data-modal]")
+    page.locator("[data-modal]").get_by_text("Email or transcript").first.click()
+    page.wait_for_selector("[data-modal] button:has-text('or drop here')")
+    beside_it = page.evaluate(DROP, "[data-modal] h2")
+    nothing = "call.txt" not in page.inner_text("[data-modal]")
+    page.evaluate(DROP, None)
+    page.wait_for_timeout(200)
+    check("R93: a file dropped beside the place that takes it does nothing, and words can still be dragged", on_page == beside_it == [True, True] and nothing and not plain, f"{on_page} {beside_it} {nothing} {plain}")
+    check("R93: a file dropped on that place is taken", "call.txt" in page.inner_text("[data-modal]"), page.inner_text("[data-modal]"))
+    ctx.close()
+    as_user()
+
     check("No script errors with the repairs", not errors, "; ".join(errors)[:300])
     browser.close()
     ME.clear()
