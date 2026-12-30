@@ -4669,6 +4669,20 @@ def repairs(pw, session):
     ctx.close()
     as_user()
 
+    # Today of a VA with a User whose first name is long.
+    as_va()
+    ME["agents"] = [dict(ME["agents"][0], id=f"user{i}", name=name) for i, name in enumerate(["Jarvis Lin", "Bartholomew Featherstone-Lindqvist"])]
+    work = lambda i, who, title: {"key": f"ticket:{i}", "kind": "ticket", "user_id": f"user{i}", "user_name": who, "client": "Dana Whitfield", "title": title, "mark": None, "open": {"to": "ticket", "project_id": PID, "task_id": f"t{i}"}, "reason": "Due today", "tone": "today", "when": None}
+    rows = [work(0, "Jarvis Lin", "Order yard signs"), work(1, "Bartholomew Featherstone-Lindqvist", "Call the inspector")]
+    pages["vaWorklist"] = lambda a: {"groups": [{"key": "tickets", "items": rows, "total": 2, "more": None}]}
+    ctx, page = opened("/va")
+    page.get_by_text("Call the inspector").wait_for()
+    seen = page.evaluate("""() => [...document.querySelectorAll('main section button.w-full')].map((b) => { const [who, title] = b.children, name = who.firstElementChild; const r = document.createRange(); r.selectNodeContents(name);
+        return { name: who.innerText.trim(), whole: r.getBoundingClientRect().right <= who.getBoundingClientRect().right + 0.5 && r.getClientRects().length === 1 && getComputedStyle(name).textOverflow === 'clip', at: title.getBoundingClientRect().x }; })""")
+    check("R93: on Today a long first name of a User is whole, and the titles stay in one line", [s["name"] for s in seen] == ["Jarvis", "Bartholomew"] and all(s["whole"] for s in seen) and seen[0]["at"] == seen[1]["at"], str(seen))
+    ctx.close()
+    as_user()
+
     check("No script errors with the repairs", not errors, "; ".join(errors)[:300])
     browser.close()
     ME.clear()

@@ -25,6 +25,18 @@ export function FoldedLine({ title, count, open, onToggle, children }: { title: 
   );
 }
 
+/** Whose work a row is, for a VA. The column is as wide as the longest name on `all`, so each is whole and the titles stand in one line. */
+export const RowUser = ({ who, all }: { who: string; all: string[] }) => (
+  <span className="hidden min-w-20 max-w-40 shrink-0 text-[13px] text-ink-2 [overflow-wrap:anywhere] sm:grid">
+    <span className="[grid-area:1/1]">{who}</span>
+    {all.map((name) => (
+      <span key={name} aria-hidden className="invisible h-0 overflow-hidden [grid-area:1/1]">
+        {name}
+      </span>
+    ))}
+  </span>
+);
+
 // What this person had open here, for the way back from a row.
 let kept: { who: string; week: boolean; items: DoneItem[] | null } | null = null;
 
@@ -35,7 +47,7 @@ function dayStart(back: number): string {
 }
 
 /** What was delivered and verified, by whoever did it. It loads when it is opened. */
-export function DoneToday({ viewerId, label, onOpen }: { viewerId: string; /** The User's name on a row, or null with one User. */ label: (name: string) => string | null; onOpen: (item: DoneItem) => void }) {
+export function DoneToday({ viewerId, label, names, onOpen }: { viewerId: string; /** As RowUser asks. */ names: string[]; /** The User's name on a row, or null with one User. */ label: (name: string) => string | null; onOpen: (item: DoneItem) => void }) {
   const mine = kept?.who === viewerId ? kept : null;
   const [open, setOpen] = useState(!!mine);
   const [week, setWeek] = useState(mine?.week ?? false);
@@ -67,7 +79,7 @@ export function DoneToday({ viewerId, label, onOpen }: { viewerId: string; /** T
     const about = [item.client, item.by ? `by ${item.by}` : null].filter(Boolean).join(", ");
     return (
       <button key={item.key} type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
-        {who ? <span className="hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block">{who}</span> : null}
+        {who ? <RowUser who={who} all={names} /> : null}
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-medium text-ink">
             <RowTitle title={item.title} parts={item.title_parts} />

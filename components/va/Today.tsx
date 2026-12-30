@@ -8,7 +8,7 @@ import { NO_CLIENT } from "@/lib/ownCard";
 import type { AgentSummary, WorkGroup, WorkGroupKey, WorkItem, Worklist } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { Button, Card, Empty, ErrorNote, Fold, PageHeader, SectionTitle, Spinner, cx } from "../ui";
-import { DoneToday, FoldedLine } from "./Done";
+import { DoneToday, FoldedLine, RowUser } from "./Done";
 import { NewMark } from "./ticketBits";
 import { FROM_VAS, openListLabel } from "./words";
 
@@ -77,9 +77,17 @@ function merge(before: Shown | null, list: Worklist, limit: (key: WorkGroupKey) 
 }
 
 /** Whose work it is. For an admin that is the first thing to read, as it was typed. For a VA it helps to find the row. */
-const Whose = ({ who, admin }: { who: string; admin: boolean }) => <span className={admin ? "block w-40 shrink-0 text-sm font-semibold text-ink [overflow-wrap:anywhere]" : "hidden w-20 shrink-0 truncate text-[13px] text-ink-2 sm:block"}>{admin ? <span className="font-normal text-ink-3">User </span> : null}{who}</span>;
+const Whose = ({ who, admin, names }: { who: string; admin: boolean; /** As RowUser asks. */ names: string[] }) =>
+  admin ? (
+    <span className="block w-40 shrink-0 text-sm font-semibold text-ink [overflow-wrap:anywhere]">
+      <span className="font-normal text-ink-3">User </span>
+      {who}
+    </span>
+  ) : (
+    <RowUser who={who} all={names} />
+  );
 
-function WorkRow({ item, who, admin, onOpen }: { item: WorkItem; who: string | null; admin: boolean; onOpen: (item: WorkItem) => void }) {
+function WorkRow({ item, who, admin, names, onOpen }: { item: WorkItem; who: string | null; admin: boolean; names: string[]; onOpen: (item: WorkItem) => void }) {
   const card = item.client && item.client !== item.title ? item.client : null;
   // An admin reads three names in a row, so each says who it is.
   const client = admin ? [card && (card === NO_CLIENT ? card : `Client ${card}`), item.va && `VA ${item.va}`].filter(Boolean).join(", ") : card;
@@ -87,7 +95,7 @@ function WorkRow({ item, who, admin, onOpen }: { item: WorkItem; who: string | n
   const missed = item.kind === "ticket" && item.tone === "late" && !/^(Overdue|Waiting since)/.test(item.reason);
   return (
     <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
-      {who ? <Whose who={who} admin={admin} /> : null}
+      {who ? <Whose who={who} admin={admin} names={names} /> : null}
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink">
           {/* The gap belongs to the title, so a mark on a line of its own starts where the title starts. */}
@@ -117,11 +125,11 @@ function WorkRow({ item, who, admin, onOpen }: { item: WorkItem; who: string | n
  * What a User wrote on a ticket or answered on a note: her words are the row, and what they are about stands under them.
  * A request she cancelled and a file she added are rows here too, with the client under them.
  */
-function MessageRow({ item, who, admin, onOpen }: { item: WorkItem; who: string; admin: boolean; onOpen: (item: WorkItem) => void }) {
+function MessageRow({ item, who, admin, names, onOpen }: { item: WorkItem; who: string; admin: boolean; names: string[]; onOpen: (item: WorkItem) => void }) {
   const several = (item.new_message?.count ?? 1) > 1;
   return (
     <button type="button" onClick={() => onOpen(item)} className="btn flex w-full flex-col gap-x-4 gap-y-1 px-4 py-3 text-left !-outline-offset-2 hover:bg-[#fafafa] sm:flex-row sm:items-baseline">
-      <Whose who={who} admin={admin} />
+      <Whose who={who} admin={admin} names={names} />
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.new_message?.text ?? item.title}</span>
         {item.said ? <span className="block text-[13px] text-ink-2 [overflow-wrap:anywhere]">{item.said}</span> : null}
@@ -221,6 +229,7 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
   const first = (name: string) => name.split(" ")[0];
   const short = (name: string) => (users.filter((u) => first(u.name) === first(name)).length > 1 ? name : first(name));
   const label = (item: WorkItem) => (item.kind === "checkin" || item.kind === "user" ? null : admin ? item.user_name : users.length < 2 ? null : short(item.user_name));
+  const names = admin ? [] : [...new Set(users.map((u) => short(u.name)))];
   const heading = (key: WorkGroupKey) => (admin && key === "escalated" ? FROM_VAS : HEADING[key]);
 
   const left = (g: Shown[number]) => g.rows.filter((r) => !r.gone).length;
@@ -246,7 +255,7 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
           <Card data-tour={g === work.find((x) => left(x) > 0) ? "today" : undefined} className="mt-2 divide-y divide-line overflow-hidden">
             {rows.map((r) => (
               <Fold key={r.item.key} open={!r.gone} enter={r.fresh} onGone={() => drop(g.key, r.item.key)}>
-                {g.key === "messages" ? <MessageRow item={r.item} who={admin ? r.item.user_name : short(r.item.user_name)} admin={admin} onOpen={openRow} /> : <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} admin={admin} onOpen={openRow} />}
+                {g.key === "messages" ? <MessageRow item={r.item} who={admin ? r.item.user_name : short(r.item.user_name)} admin={admin} names={names} onOpen={openRow} /> : <WorkRow item={g.key === "failed" && r.item.when ? { ...r.item, reason: r.item.when, when: null } : r.item} who={label(r.item)} admin={admin} names={names} onOpen={openRow} />}
               </Fold>
             ))}
             {held > 0 ? (
@@ -310,11 +319,11 @@ export function Today({ viewerId, admin, users, onOpen, onList }: { viewerId: st
         {finished && left(finished) > 0 ? (
           <FoldedLine title={HEADING.finished} count={finished.total} open={open.includes("finished")} onToggle={toggleFinished}>
             <Card className="divide-y divide-line overflow-hidden">
-              {finished.rows.map((r) => (r.gone ? null : <WorkRow key={r.item.key} item={r.item} who={label(r.item)} admin={admin} onOpen={openRow} />))}
+              {finished.rows.map((r) => (r.gone ? null : <WorkRow key={r.item.key} item={r.item} who={label(r.item)} admin={admin} names={names} onOpen={openRow} />))}
             </Card>
           </FoldedLine>
         ) : null}
-        {shown && !admin ? <DoneToday viewerId={viewerId} label={(name) => (users.length < 2 ? null : short(name))} onOpen={openRow} /> : null}
+        {shown && !admin ? <DoneToday viewerId={viewerId} names={names} label={(name) => (users.length < 2 ? null : short(name))} onOpen={openRow} /> : null}
       </div>
     </div>
   );
