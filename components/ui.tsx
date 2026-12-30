@@ -1031,7 +1031,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div className="pointer-events-none fixed left-0 right-(--bar-room) top-3 z-[60] flex flex-col items-center gap-2 px-4 sm:top-auto sm:bottom-4" aria-live="polite" onFocus={(e) => !e.currentTarget.contains(e.relatedTarget) && (from.current = e.relatedTarget instanceof HTMLElement ? placeOf(e.relatedTarget) : null)}>
         {toasts.map((t) => (
-          <UndoLine key={t.id} clock={clock(String(t.id))} data-toast={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-read-sm text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
+          // Beside its buttons a press does nothing, so over a dialog the hand stays in the field it is in.
+          <UndoLine key={t.id} clock={clock(String(t.id))} onMouseDown={(e) => document.querySelector("[data-modal]") && !(e.target as Element).closest("button") && e.preventDefault()} data-toast={t.id} data-closing={t.closing || undefined} inert={t.closing} className={cx("toast pointer-events-auto flex max-w-md items-center gap-3 rounded-lg px-4 py-2.5 text-read-sm text-white shadow-lg", t.tone === "error" ? "bg-bad" : "bg-ink")}>
             <span>{t.message}</span>
             {[t.also, t.action].map((a) =>
               a ? (

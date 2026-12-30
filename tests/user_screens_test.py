@@ -5137,6 +5137,33 @@ def one_clock(browser, session):
     held_by = drop.page.evaluate("document.activeElement === document.body")
     check("R117: and one whose row was answered in it gives the focus to what follows", not held_by and drop.sent("cancelTask") != [], drop.on())
 
+    # A message over a dialog.
+    over = Seat(f"/agent?project={PID}", dict(own), wait="button:text-is('New request')", **PHONE)
+    over.late["createTask"] = held = []
+    over.page.locator("button:text-is('New request')").first.tap()
+    over.page.locator("[data-modal] textarea").first.fill("Find a roofer")
+    over.page.locator("[data-modal] button:has-text('Send to VA1')").tap()
+    over.page.wait_for_timeout(300)
+    over.page.locator("[data-modal] button[aria-label='Close']").tap()
+    over.page.wait_for_selector("[data-modal]", state="detached")
+    over.page.get_by_role("button", name="Account menu").tap()
+    over.page.get_by_role("menuitem", name="Your details").tap()
+    name = over.page.locator("[data-modal] input").first
+    name.tap()
+    name.fill("Jarvis Lind")
+    held.pop()("down")
+    message = over.page.locator(".toast", has_text="Not sent")
+    message.wait_for()
+    over.page.wait_for_timeout(400)
+    in_name = lambda: name.evaluate("(e) => e === document.activeElement && e.value === 'Jarvis Lind'")
+    box = message.bounding_box()
+    over.page.touchscreen.tap(box["x"] + 8, box["y"] + 8)
+    over.page.wait_for_timeout(300)
+    beside = in_name(), over.page.locator("[data-modal]").count()
+    del over.late["createTask"]
+    message.get_by_role("button", name="Try again").tap()
+    check("R111: a message over a dialog leaves the hand in its field, also when it is pressed", beside == (True, 1) and until(lambda: in_name() and len(over.sent("createTask")) == 2, 2000) and over.page.locator("text=Leave without saving?").count() == 0, f"{beside} {over.on()} {len(over.sent('createTask'))}")
+
     # The phone's Back and the menu.
     menu = Seat("/help", wait="header", **PHONE)
     menu.page.goto(f"{BASE}/agent")
