@@ -491,8 +491,9 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
   const minutesText = typedMinutes ?? shownMinutes;
   /** The window of Deliver or Cancel ticket is left, and what was typed in it goes. */
   const throwAway = () => {
+    // Minutes typed in the ticket itself stay behind the window of Cancel ticket.
+    if (confirm === "deliver") setTypedMinutes(null);
     setConfirm(null);
-    setTypedMinutes(null);
     setReason("");
   };
   const minutesChanged = typedMinutes !== null && typedMinutes !== "" && typedMinutes !== shownMinutes;
