@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { FileText, ImagePlus, Link2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
+import { FileText, ImagePlus, Link2, Loader2, Pause, Pencil, Play, Send, Trash2 } from "lucide-react";
 import { SEND_MS, rpc, uploadFile } from "@/lib/client/api";
 import { asksToLeave } from "@/lib/client/asksToLeave";
 import { CHANNEL_LABEL, FEEDBACK_LABEL, clock, dateOnly, dateTime, fromLocalInput, inSentence, minutes, remaining, taskNo, taskState, toLocalInput, tzAbbr, withoutHour } from "@/lib/client/format";
@@ -17,7 +17,8 @@ import { Amounts } from "../Amounts";
 import { ChangedAfter } from "../ChangedAfter";
 import { useSession } from "../Session";
 import { TaskThread, Linked } from "../TaskThread";
-import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Restored, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
+import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Restored, Select, Spinner, Textarea, cx, useDelayedBusy, useLoad, useNow, useToast } from "../ui";
+import { keepsPlace } from "../focus";
 import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
@@ -61,6 +62,53 @@ function keepRequest(scope: string, value: KeptRequest | null) {
   } catch {
     /* Storage is off. The form works without it. */
   }
+}
+
+/** Saves one choice at a time. A choice made meanwhile waits, and only the last one goes. `shown` is a choice that is not saved yet. */
+function useSaveLast<T>(save: (value: T) => Promise<unknown>): { shown: T | null; choose: (value: T) => void } {
+  const [shown, setShown] = useState<{ value: T } | null>(null);
+  const latest = useRef(save);
+  latest.current = save;
+  const next = useRef<{ value: T } | null>(null);
+  const out = useRef(false);
+  async function choose(value: T) {
+    setShown({ value });
+    next.current = { value };
+    if (out.current) return;
+    out.current = true;
+    while (next.current) {
+      const now: { value: T } = next.current;
+      next.current = null;
+      await latest.current(now.value);
+    }
+    out.current = false;
+    // The ticket has the saved one by now. After a failure that is the one before.
+    setShown(null);
+  }
+  return { shown: shown ? shown.value : null, choose: (value) => void choose(value) };
+}
+
+/** The category of a ticket. It stands as chosen from the first moment and can be chosen again while it saves. */
+function Category({ value, save }: { value: string; save: (value: string) => Promise<unknown> }) {
+  const { shown, choose } = useSaveLast(save);
+  const spin = useDelayedBusy(shown !== null);
+  return (
+    <span className="relative inline-flex">
+      <select
+        aria-label="Category"
+        aria-busy={shown !== null || undefined}
+        className={cx("btn select h-7 cursor-pointer rounded-md bg-transparent bg-[position:right_4px_center] pl-1 pr-6 text-[13px] text-ink-2 [field-sizing:content] hover:bg-page pointer-coarse:h-11 pointer-coarse:text-base", spin && "!bg-none")}
+        value={shown ?? value}
+        onChange={(e) => choose(e.target.value)}
+      >
+        {[...new Set([...TASK_CATEGORIES, value])].map((c) => (
+          <option key={c}>{c}</option>
+        ))}
+      </select>
+      {/* In the place of the arrow. */}
+      {spin ? <Loader2 className="pointer-events-none absolute inset-y-0 right-1 my-auto h-4 w-4 animate-spin text-ink-3" aria-hidden /> : null}
+    </span>
+  );
 }
 
 /** suggest: an idea of the VA instead of a request. The User sends it or dismisses it. */
@@ -743,17 +791,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
         {data.va_opened && ["in_app", "several"].includes(task.requested_via ?? "") ? <p className="mt-0.5 text-[13px] tabular-nums text-ink-3">{data.va_opened.name} opened it {when(data.va_opened.at)}.</p> : null}
         <div className="-ml-1 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 empty:hidden">
           {open ? (
-            <select
-              aria-label="Category"
-              className="btn select h-7 cursor-pointer rounded-md bg-transparent bg-[position:right_4px_center] pl-1 pr-6 text-[13px] text-ink-2 [field-sizing:content] hover:bg-page pointer-coarse:h-11 pointer-coarse:text-base"
-              value={task.category}
-              disabled={busy === "cat"}
-              onChange={(e) => void run("cat", "updateTask", { category: e.target.value })}
-            >
-              {[...new Set([...TASK_CATEGORIES, task.category])].map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
+            <Category value={task.category} save={(category) => run("cat", "updateTask", { category })} />
           ) : null}
           {/* In a tab of its own, so what is being written here stays. */}
           {!closed && !own ? (
@@ -849,7 +887,7 @@ export function Ticket({ nav, taskId, onChanged }: { nav: VaNav; taskId: string;
                 ) : task.eta_older ? (
                   <>
                     This ETA is older than the new day, so {first} does not see it.{" "}
-                    <button className="font-medium text-accent hover:underline" disabled={etaOut} onClick={() => void saveEta(task.eta)}>
+                    <button ref={keepsPlace} className="font-medium text-accent hover:underline aria-disabled:!cursor-default" aria-disabled={etaOut || undefined} onClick={() => !etaOut && void saveEta(task.eta)}>
                       Keep this ETA
                     </button>
                   </>
