@@ -224,7 +224,7 @@ function MailSenders({ mail, nav, projects, inView }: { mail: MailState; nav: Va
   const agentId = nav.agent.id;
   const toast = useToast();
   // Neither answer can be taken back on the server, so both wait while Undo is on offer.
-  const { hidden, hold, undo, waiting: canUndo, forget } = useHeld();
+  const { hidden, hold, clock, undo, waiting: canUndo, forget } = useHeld();
   const all = mail.status?.available ? mail.status.senders : NO_SENDERS;
   const keyOf = (email: string) => `sender:${agentId}:${email}`;
   const held = (s: MailSender) => canUndo(keyOf(s.email));
@@ -315,7 +315,7 @@ function MailSenders({ mail, nav, projects, inView }: { mail: MailState; nav: Va
     const at = senders.findIndex((x) => x.email === s.email);
     const neighbour = senders[at + 1] ?? senders[at - 1];
     handOff.current = neighbour ? { gone: s.email, to: neighbour.email } : null;
-    hold(keyOf(s.email), null, async (how) => {
+    hold(keyOf(s.email), async (how) => {
       if (await call(how)) return;
       // The row is back and says why. The VA may be further down the list by now.
       toast(failed, { tone: "error" });
@@ -354,7 +354,7 @@ function MailSenders({ mail, nav, projects, inView }: { mail: MailState; nav: Va
             const next = senders[0]?.email === s.email;
             const problem = mail.problem?.key === `add:${s.email}` || mail.problem?.key === `dismiss:${s.email}` ? mail.problem.message : unpicked === s.email && !chosen(s) ? "Choose a client first." : null;
             return (
-              <HeldRow key={s.email} open={!leaving} held={held(s)} text={said.get(keyOf(s.email)) ?? ""} onUndo={() => undo(keyOf(s.email))} enter={entering} onGone={() => gone(s.email)}>
+              <HeldRow key={s.email} open={!leaving} held={held(s)} text={said.get(keyOf(s.email)) ?? ""} clock={clock(keyOf(s.email))} onUndo={() => undo(keyOf(s.email))} enter={entering} onGone={() => gone(s.email)}>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
                   {/* Below the widest layout the text takes its own line, so the address is never squeezed by the controls. */}
                   <div className="w-full min-w-0 xl:w-auto xl:flex-1">

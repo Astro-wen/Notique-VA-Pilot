@@ -12,6 +12,7 @@ import { fileMark } from "@/lib/client/requestFiles";
 import { Dropped, sendFileOnce } from "@/lib/client/upload";
 import { firstName, tooBigFor } from "@/lib/client/who";
 import type { FileRow } from "@/lib/types";
+import { UndoLine } from "./UndoLine";
 import { Badge, Button, Field, Fold, IconButton, Input, Modal, composing, cx, useToast } from "./ui";
 import { CHANGED_AFTER, ChangedAfter } from "./ChangedAfter";
 import { useSession } from "./Session";
@@ -40,7 +41,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
   const zone = useZone(tz);
   const name = fileTitle(file);
   // The removal waits outside this list, so leaving the tab neither hurries it nor loses it.
-  const { hidden, hold, undo, waiting } = useHeld();
+  const { hidden, hold, clock, undo, waiting } = useHeld();
   const key = heldKey(file.id);
   const gone = hidden.includes(key);
   const [back, setBack] = useState(false);
@@ -65,7 +66,7 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
   }
   function remove() {
     setBack(true);
-    hold(key, null, async (how) => {
+    hold(key, async (how) => {
       try {
         await rpc("deleteFile", { file_id: file.id }, how);
       } catch (err) {
@@ -108,13 +109,13 @@ export function FileItem({ file, canDelete, onDeleted, tz, plain, listed, unname
         </div>
       </Fold>
       <Fold open={gone && waiting(key)} enter>
-        <div className={cx("flex items-start gap-2 text-read-sm text-ink-2", box, plain ? "py-1" : "py-3")} role="status">
+        <UndoLine clock={clock(key)} className={cx("flex items-start gap-2 text-read-sm text-ink-2", box, plain ? "py-1" : "py-3")} role="status">
           <Check className="mt-(--type-read-drop) h-4 w-4 shrink-0 text-ok" aria-hidden />
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">Removed {name}.</span>
           <Button variant="link" size="sm" className="shrink-0" onClick={() => { setBack(true); undo(key); }}>
             Undo
           </Button>
-        </div>
+        </UndoLine>
       </Fold>
       <Modal open={reading} onClose={() => setReading(false)} title={<span className="block pr-3 [overflow-wrap:anywhere]">{name}</span>} wide>
         {file.changed_after?.length ? <div className="mb-3"><ChangedAfter changes={file.changed_after} /></div> : null}

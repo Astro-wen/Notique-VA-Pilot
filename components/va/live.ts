@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { motionMs, useToast } from "../ui";
+import { undoClock, type UndoClock } from "@/lib/client/undoClock";
 
 /* ---------- Lists that change while they are on screen ---------- */
 
@@ -43,17 +43,21 @@ export function useLiveRows<T>(rows: T[], keyOf: (row: T) => string): { list: Li
 
 /* ---------- Undo for what the server cannot take back ---------- */
 
-/** How long Undo stays on offer. A toast with an action lasts this long. */
-const UNDO_MS = 8000;
-
 /** How a held call goes out. `keepalive` lets it finish after the page has closed: pass it on to rpc. */
 export interface SendOptions {
   keepalive?: boolean;
 }
 
-/* The call is held back instead: the row hides at once, a toast offers Undo, and the call goes out when the
-   offer ends. What is held is kept outside the screen, so leaving a page and coming back shows the same list. */
-const held = new Map<string, { timer: number; commit: (how?: SendOptions) => Promise<void> }>();
+/* The call is held back instead: the row hides at once, a line in its place offers Undo, and the call
+   goes out when the offer ends. What is held is kept outside the screen, so leaving a page and coming back shows the same list. */
+const held = new Map<string, (how?: SendOptions) => Promise<void>>();
+/** The clock of each key, one for every screen that draws its line. */
+const clocks = new Map<string, UndoClock>();
+function clockOf(key: string): UndoClock {
+  const clock = clocks.get(key) ?? undoClock(() => void held.get(key)?.().catch(() => {}));
+  clocks.set(key, clock);
+  return clock;
+}
 /** Calls that went out and have not come back. Each one rejects when its call failed. */
 const running = new Map<string, Promise<void>>();
 let heldKeys: string[] = [];
@@ -72,17 +76,12 @@ function watchHeld(listener: () => void) {
   };
 }
 
-function send(entry: { timer: number; commit: (how?: SendOptions) => Promise<void> }, how?: SendOptions): Promise<void> {
-  window.clearTimeout(entry.timer);
-  return entry.commit(how);
-}
-
 /**
  * Sends what is held under keys that start with `prefix` now, and waits for it and for what was already on its way.
  * Rejects when one of them failed. For a step that must not run ahead of them.
  */
 export async function commitHeld(prefix: string): Promise<void> {
-  for (const [key, entry] of Array.from(held.entries())) if (key.startsWith(prefix)) void send(entry).catch(() => {});
+  for (const [key, commit] of Array.from(held.entries())) if (key.startsWith(prefix)) void commit().catch(() => {});
   const calls = Array.from(running.entries()).filter(([key]) => key.startsWith(prefix));
   const failed = (await Promise.allSettled(calls.map(([, call]) => call))).find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
@@ -91,27 +90,26 @@ export async function commitHeld(prefix: string): Promise<void> {
 // Closing the page while Undo is still on offer: the calls go out now, whichever screen is up.
 if (typeof window !== "undefined")
   window.addEventListener("pagehide", () => {
-    for (const entry of Array.from(held.values())) void send(entry, { keepalive: true }).catch(() => {});
+    for (const commit of Array.from(held.values())) void commit({ keepalive: true }).catch(() => {});
   });
 
 /**
- * `hidden` lists the keys whose rows are hidden. `hold(key, message, commit)` hides one, says `message`
- * with Undo beside it, and runs `commit` when Undo is no longer on offer. A row whose call went through
- * stays hidden: it is gone, whichever screen still has it in an older list. A row whose call failed is
- * shown again, and the failure is said.
+ * `hidden` lists the keys whose rows are hidden. `hold(key, commit)` hides one and runs `commit` when Undo is no longer on
+ * offer. A row whose call went through stays hidden: it is gone, whichever screen still has it in an older list. A row whose
+ * call failed is shown again.
  *
- * A screen that offers Undo in the row's own place passes no message: nothing is said here, the screen
- * calls `undo(key)` from its own button, and `waiting(key)` tells it whether Undo is still on offer.
+ * The screen offers Undo in the row's own place, in an `UndoLine` with `clock(key)`, and says its own failures.
+ * `waiting(key)` tells it whether Undo is still on offer.
  */
 export function useHeld(): {
   hidden: string[];
-  hold: (key: string, message: string | null, commit: (how?: SendOptions) => Promise<unknown>) => void;
+  hold: (key: string, commit: (how?: SendOptions) => Promise<unknown>) => void;
+  clock: (key: string) => UndoClock;
   undo: (key: string) => void;
   waiting: (key: string) => boolean;
   /** The list no longer holds this row, so its key need not hide anything. */
   forget: (key: string) => void;
 } {
-  const toast = useToast();
   const hidden = useSyncExternalStore(
     watchHeld,
     () => heldKeys,
@@ -119,10 +117,8 @@ export function useHeld(): {
   );
 
   const undo = useCallback((key: string) => {
-    const entry = held.get(key);
-    if (!entry) return;
-    window.clearTimeout(entry.timer);
-    held.delete(key);
+    if (!held.delete(key)) return;
+    clockOf(key).stop();
     setHeldKeys(heldKeys.filter((k) => k !== key));
   }, []);
 
@@ -132,41 +128,34 @@ export function useHeld(): {
     if (!held.has(key) && !running.has(key) && heldKeys.includes(key)) setHeldKeys(heldKeys.filter((k) => k !== key));
   }, []);
 
-  const hold = useCallback(
-    (key: string, message: string | null, commit: (how?: SendOptions) => Promise<unknown>) => {
-      if (held.has(key) || running.has(key)) return;
-      const show = () => setHeldKeys(heldKeys.filter((k) => k !== key));
-      const run = (how?: SendOptions): Promise<void> => {
-        if (!held.delete(key)) return running.get(key) ?? Promise.resolve();
-        const call = commit(how).then(
-          // The list is told again, so a screen that draws its own Undo sees that the offer has ended.
-          () => {
-            running.delete(key);
-            setHeldKeys([...heldKeys]);
-          },
-          (err: Error) => {
-            running.delete(key);
-            // A screen with its own Undo says its own failures too.
-            if (message !== null) toast(err.message, { tone: "error" });
-            show();
-            throw err;
-          },
-        );
-        running.set(key, call);
-        // The row's place is given up as soon as Undo is over, not when the answer is back.
-        setHeldKeys([...heldKeys]);
-        return call;
-      };
-      // A press on Undo in the toast's last moment still counts.
-      const timer = window.setTimeout(() => void run().catch(() => {}), UNDO_MS + motionMs("--motion-toast-exit") + 100);
-      held.set(key, { timer, commit: run });
-      setHeldKeys([...heldKeys, key]);
-      if (message !== null) toast(message, { action: { label: "Undo", run: () => undo(key) } });
-    },
-    [toast, undo],
-  );
+  const hold = useCallback((key: string, commit: (how?: SendOptions) => Promise<unknown>) => {
+    if (held.has(key) || running.has(key)) return;
+    const run = (how?: SendOptions): Promise<void> => {
+      if (!held.delete(key)) return running.get(key) ?? Promise.resolve();
+      clockOf(key).stop();
+      const call = commit(how).then(
+        // The list is told again, so a screen that draws its own Undo sees that the offer has ended.
+        () => {
+          running.delete(key);
+          setHeldKeys([...heldKeys]);
+        },
+        (err: Error) => {
+          running.delete(key);
+          setHeldKeys(heldKeys.filter((k) => k !== key));
+          throw err;
+        },
+      );
+      running.set(key, call);
+      // The row's place is given up as soon as Undo is over, not when the answer is back.
+      setHeldKeys([...heldKeys]);
+      return call;
+    };
+    held.set(key, run);
+    clockOf(key).start();
+    setHeldKeys([...heldKeys, key]);
+  }, []);
 
-  return { hidden, hold, undo, waiting, forget };
+  return { hidden, hold, clock: clockOf, undo, waiting, forget };
 }
 
 /* ---------- Something typed that is not saved ---------- */

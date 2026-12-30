@@ -56,11 +56,11 @@ export function conversationHandled(next: HandledConversation) {
 
 function useDeletes(nav: VaNav, reload: () => Promise<void>) {
   const toast = useToast();
-  const { hidden, hold, undo, waiting } = useHeld();
+  const { hidden, hold, clock, undo, waiting } = useHeld();
   const { refreshCounts } = nav;
   const remove = useCallback(
     (row: QueueEvent) =>
-      hold(`event:${row.id}`, null, async (how) => {
+      hold(`event:${row.id}`, async (how) => {
         try {
           await rpc("deleteEvent", { event_id: row.id }, how);
         } catch (err) {
@@ -75,7 +75,7 @@ function useDeletes(nav: VaNav, reload: () => Promise<void>) {
   );
   const held = (row: QueueEvent) => waiting(`event:${row.id}`);
   const deleted = (row: QueueEvent) => hidden.includes(`event:${row.id}`);
-  return { remove, held, deleted, putBack: (row: QueueEvent) => undo(`event:${row.id}`) };
+  return { remove, held, deleted, clock: (row: QueueEvent) => clock(`event:${row.id}`), putBack: (row: QueueEvent) => undo(`event:${row.id}`) };
 }
 type Deletes = ReturnType<typeof useDeletes>;
 
@@ -162,7 +162,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
       <Card className="mt-2">
         <ul className="divide-y divide-line">
           {list.map(({ row: e, leaving, entering }) => (
-            <HeldRow key={e.id} open={!leaving} held={deletes.held(e)} text={`Deleted "${e.title}".`} onUndo={() => deletes.putBack(e)} enter={entering} onGone={() => gone(e.id)} takeFocus>
+            <HeldRow key={e.id} open={!leaving} held={deletes.held(e)} text={`Deleted "${e.title}".`} clock={deletes.clock(e)} onUndo={() => deletes.putBack(e)} enter={entering} onGone={() => gone(e.id)} takeFocus>
               <div id={rowId(e.id)} className="flex scroll-mb-20 scroll-mt-20 flex-wrap items-center gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1 basis-64">
                   <div className="truncate font-medium">{e.title}</div>

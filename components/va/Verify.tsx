@@ -21,6 +21,7 @@ import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
 import { WrongClientDialog } from "../WrongClient";
 import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
+import { UndoLine } from "../UndoLine";
 import { conversationHandled } from "./Queue";
 import { dayMissing, daysNamed, guessedInSummary, guessedOnNote, isCarried, movedDay, otherDays, passingIn, quotesFor, settlesAfter, shownOf, submittedLine, summaryIsOlder, tickedRows, titleFrom, whyClosely, writeTheDay, type NoteContext } from "./words";
 
@@ -263,7 +264,7 @@ function SettlesPanel({ items, settles, first: name, readOnly, problem, onChange
 
 export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   // A note the VA removed leaves one line with Undo in its place. It is deleted when the offer ends.
-  const { hidden, hold, undo, waiting } = useHeld();
+  const { hidden, hold, clock: undoClockOf, undo, waiting } = useHeld();
   const toast = useToast();
   const me = useSession().me?.profile;
   const myId = me?.id;
@@ -1133,7 +1134,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
     // The click on Remove also reaches the note it sits in. That must not take the hand back.
     movedOn.current = true;
     window.setTimeout(() => (movedOn.current = false), 0);
-    hold(`fact:${fact.id}`, null, async (how) => {
+    hold(`fact:${fact.id}`, async (how) => {
       try {
         await rpc("deleteFact", { fact_id: fact.id }, how);
         setDetail((d) => (d ? { ...d, facts: d.facts.filter((f) => f.id !== fact.id) } : d));
@@ -1904,13 +1905,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                     {rows.map((f) => {
                       if (gone(f))
                         return (
-                          <div key={f.id} role="status" className="flex min-h-11 items-center gap-2 rounded-xl border border-dashed border-line-strong px-3.5 text-[13px] text-ink-3">
+                          <UndoLine key={f.id} clock={undoClockOf(`fact:${f.id}`)} role="status" className="flex min-h-11 items-center gap-2 rounded-xl border border-dashed border-line-strong px-3.5 text-[13px] text-ink-3">
                             <span className="font-medium text-ink-2">Removed</span>
                             <span className="min-w-0 flex-1 truncate">{f.statement}</span>
                             <Button size="sm" variant="ghost" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => putBack(f)}>
                               Undo
                             </Button>
-                          </div>
+                          </UndoLine>
                         );
                       const focused = f.id === focusId;
                       const editing = editId === f.id && draft;
