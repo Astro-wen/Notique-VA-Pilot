@@ -280,8 +280,8 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
     write({ ...bodies, [sentMode]: "", tried: sent });
     setError(null);
     if (flow) window.requestAnimationFrame(() => composerRef.current?.scrollIntoView({ block: "nearest" }));
-    // The hand stays in the field, and the ticket keeps that where it is.
-    else rootRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
+    // The hand stays in the field, and the ticket keeps that where it is. A User who was not in here gets no keyboard by it.
+    if (!flow || rootRef.current?.contains(document.activeElement)) rootRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
     // The newest message on the screen. One that came since is not answered by this.
     const seen = messages[messages.length - 1]?.id ?? null;
     const args = { id: sent.id, task_id: taskId, body: text, ask, ...(viewer === "va" ? { seen } : {}), ...(log ? { as_agent: true, channel } : {}) };
@@ -312,8 +312,9 @@ function Thread({ unsentKey, taskId, messages, viewer, otherName = "User", disab
   // A cancelled request already ends on the line that says so.
   const last = shown[shown.length - 1];
   const said = !!disabled && last?.sender_role === "system" && /cancelled/i.test(last.body);
+  // The User's field keeps the focus under the press, so the keyboard of a phone stays up.
   const sendButton = (
-    <Button size={flow ? "md" : "sm"} variant={viewer === "agent" ? "primary" : "outline"} className={flow ? "pointer-coarse:h-11" : undefined} icon={<Send className="h-3.5 w-3.5" />} onClick={() => send(false)} disabled={!body.trim()}>
+    <Button size={flow ? "md" : "sm"} variant={viewer === "agent" ? "primary" : "outline"} className={flow ? "pointer-coarse:h-11" : undefined} icon={<Send className="h-3.5 w-3.5" />} onMouseDown={flow ? (e) => e.preventDefault() : undefined} onClick={() => send(false)} disabled={!body.trim()}>
       {viewer === "va" && mode === "log" ? "Log reply" : "Send"}
     </Button>
   );
