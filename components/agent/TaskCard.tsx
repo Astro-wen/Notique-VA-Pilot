@@ -55,10 +55,13 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   const timed = !task || (task.day_kind ?? "by") === "by";
   const [hour, setHour] = useState("");
   const dayMoved = needed !== was || (!!needed && hour !== wasHour);
-  /** With the hour as it is when Send is pressed. A day that stays may have passed. */
-  const gone = () => (dayMoved ? dayGone(needed === was && needed < today ? "" : needed, hour, toLocalInput(null, me?.profile.timezone)) : null) ?? undefined;
+  /** With the hour as it is when Send is pressed. A day that stays may have passed. A field left open and empty is no answer. */
+  const gone = () => (dated && !needed ? "Choose a day or remove it." : dayMoved ? dayGone(needed === was && needed < today ? "" : needed, hour, toLocalInput(null, me?.profile.timezone)) : null) ?? undefined;
   // The field has just been asked for, so the hand goes there.
   const [byHand, setByHand] = useState(false);
+  // The field was taken out again, so the hand goes back to what opened it.
+  const [undated, setUndated] = useState(false);
+  const dayRow = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState<string | null>(null);
   const clients = currentClients(projects ?? []).sort((a, b) => a.client_name.localeCompare(b.client_name));
@@ -116,6 +119,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
     setHour(at);
     setDated(!!day);
     setByHand(false);
+    setUndated(false);
     setLocked(null);
     setMissing({});
     setFailed(null);
@@ -158,6 +162,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
   function dropDraft() {
     if (!task) writeRequestDraft(scope, null);
   }
+  // Nothing was sent because of the day, and it may be scrolled out of sight.
+  useEffect(() => {
+    if (missing.day) dayRow.current?.scrollIntoView({ block: "nearest" });
+  }, [missing.day]);
   const titleBox = useRef<HTMLDivElement>(null);
   useGrow(titleBox, title, 168, open);
   // The text of a request or a suggestion that a conversation opened is written for the assistant. She changes its name and its day here.
@@ -455,10 +463,10 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
               setFileProblem(p);
             }} />}
         {dated ? (
-          <div>
+          <div ref={dayRow}>
             <div className="flex flex-wrap items-end gap-3">
               <Field label={task?.day_kind === "for" ? "Day" : task && was && !task.is_request ? (task.day_kind === "before" ? "Promised before" : "Promised for") : task?.day_kind === "before" ? "Needed before" : "Needed by"}>
-                <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} min={was && needed === was ? undefined : today} max="2099-12-31" value={needed} onChange={(e) => {
+                <Input type="date" className="!w-44 tabular-nums" autoFocus={byHand} aria-invalid={missing.day ? true : undefined} min={was && needed === was ? undefined : today} max="2099-12-31" value={needed} onChange={(e) => {
                     setNeeded(e.target.value);
                     setMissing((m) => ({ ...m, day: undefined }));
                   }} />
@@ -478,19 +486,19 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
                 {missing.day}
               </p>
             ) : null}
-            {needed ? (
-              <Button
-                variant="link"
-                size="sm"
-                onClick={() => {
-                  setNeeded("");
-                  setHour("");
-                  setMissing((m) => ({ ...m, day: undefined }));
-                }}
-              >
-                Clear
-              </Button>
-            ) : null}
+            <Button
+              variant="link"
+              size="sm"
+              onClick={() => {
+                setNeeded("");
+                setHour("");
+                setDated(false);
+                setUndated(true);
+                setMissing((m) => ({ ...m, day: undefined }));
+              }}
+            >
+              Remove day
+            </Button>
             <p role="status" className={away ? "mt-1.5 text-[13px] text-ink-2" : undefined}>
               {away}
             </p>
@@ -499,6 +507,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
           <Button
             variant="link"
             size="sm"
+            autoFocus={undated}
             onClick={() => {
               setByHand(true);
               setDated(true);

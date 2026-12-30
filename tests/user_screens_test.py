@@ -4621,6 +4621,24 @@ def repairs(pw, session):
     check("R92: a finger on the sheet or beside it leaves the page behind where it is, and moves it once the sheet is closed", still == (0, 0) and drag(600, 300) > 0, str(still))
     ctx.close()
 
+    # A day field that was opened and left empty.
+    ctx, page = opened(f"/agent?project={PID}", **PHONE)
+    S["calls"].clear()
+    page.click("button:text-is('New request')")
+    page.wait_for_selector("[data-modal] textarea")
+    page.locator("[data-modal] textarea").first.fill("Order a yard sign")
+    page.click("[data-modal] button:text-is('Add a day you need it by')")
+    page.click("[data-modal] button:text-is('Send to VA1')")
+    page.wait_for_timeout(300)
+    said = page.locator("[data-modal] [role=alert]").all_inner_texts()
+    check("R93: a request with an open and empty day field is not sent, and the field says why", last_call("createTask") is None and said == ["Choose a day or remove it."], f"{last_call('createTask')} {said}")
+    page.click("[data-modal] button:text-is('Remove day')")
+    check("R93: Remove day takes the field and its line away, and leads back to the button", page.locator("[data-modal] input[type=date], [data-modal] [role=alert]").count() == 0 and on(page) == "Add a day you need it by", on(page))
+    page.click("[data-modal] button:text-is('Send to VA1')")
+    page.wait_for_function("!document.querySelector('[data-modal] textarea') || document.querySelector('[data-modal] h2').innerText.includes('yard sign')")
+    check("R93: then it goes, without a day", (last_call("createTask") or {}).get("title") == "Order a yard sign" and "needed_by" not in last_call("createTask"), str(last_call("createTask")))
+    ctx.close()
+
     # Buttons that take something away stand apart.
     ctx, page = opened(f"/agent?project={PID}&request={base['id']}", **PHONE)
     button = lambda name: page.locator(f"button:text-is('{name}')").first.bounding_box()
