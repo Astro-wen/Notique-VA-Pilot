@@ -70,7 +70,7 @@ export function UserMenu() {
     .slice(0, 2)
     .join("")
     .toUpperCase();
-  const item = "flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-read text-ink-2 row-press hover:text-ink pointer-coarse:min-h-11";
+  const item = "row-press flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-read text-ink-2 hover:text-ink pointer-coarse:min-h-11";
   // Only the console has tips to come back to. They speak about the person someone works with, so without one there are none to show.
   const tips = profile.role === "admin" || (profile.role === "va" && !!me?.agents?.length);
   const icon = "h-4 w-4 shrink-0 text-ink-3";
