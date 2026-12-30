@@ -4552,6 +4552,7 @@ def one_clock(browser, session):
             self.state = fresh_state()
             self.state["tasks"][0]["maybe_dropped"] = "Dana called"
             self.me = copy.deepcopy(before)
+            self.me.pop("assistant_phone", None)
             if va:
                 self.me.update(profile=dict(self.me["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None, mail=True)
             self.ctx = browser.new_context(timezone_id="America/Los_Angeles", **{"viewport": {"width": 1280, "height": 900}, **more})
