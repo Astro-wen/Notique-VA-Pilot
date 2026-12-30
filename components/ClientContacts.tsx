@@ -56,7 +56,7 @@ function ContactText({ contact, client, dimPerson }: { contact: ClientContact; c
 }
 
 /** The email addresses and phone numbers of a client, on one line under the name. */
-export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { contacts: ClientContact[] | null | undefined; client: string; canEdit: boolean; onEdit: () => void; /** On the User's own page a number calls and an address writes. */ user?: boolean }) {
+export function ContactsLine({ contacts, client, canEdit, onEdit, user, flow }: { contacts: ClientContact[] | null | undefined; client: string; canEdit: boolean; onEdit: () => void; /** On the User's own page a number calls and an address writes. */ user?: boolean; /** At a desk each contact flows on in the line it stands in, and wraps by itself. */ flow?: boolean }) {
   // Null before the contacts table exists, and missing in an older payload.
   if (!contacts) return null;
   const last = contacts.at(-1);
@@ -86,7 +86,7 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
     </>
   );
   return (
-    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3 pointer-coarse:mt-0 pointer-coarse:text-sm pointer-coarse:gap-y-0">
+    <div className={cx("mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-3 pointer-coarse:mt-0 pointer-coarse:text-sm pointer-coarse:gap-y-0", flow && "lg:contents")}>
       {contacts.slice(0, -1).map((c) => (
         <span key={c.id} className={item}>
           {content(c)}
@@ -97,8 +97,14 @@ export function ContactsLine({ contacts, client, canEdit, onEdit, user }: { cont
         {content(last)}
         {canEdit && !user ? (
           // It looks like an IconButton, pulled in so the line stays as tall as its text.
-          <Button variant="ghost" size="sm" aria-label="Edit contacts" title="Edit contacts" className="-my-1.5 w-8 shrink-0 pointer-coarse:my-0 pointer-coarse:w-11 !px-0 !text-ink-3 hover:!text-ink" onClick={onEdit}>
+          <Button variant="ghost" size="sm" aria-label="Edit contacts" title="Edit contacts" className={cx("-my-1.5 w-8 shrink-0 pointer-coarse:my-0 pointer-coarse:w-11 !px-0 !text-ink-3 hover:!text-ink", flow && "lg:hidden")} onClick={onEdit}>
             <Pencil className="h-3.5 w-3.5" />
+          </Button>
+        ) : null}
+        {canEdit && !user && flow ? (
+          // In the line of the name it would stand beside or under the pencil of the client. So it says what it is, as "Add contact" does there.
+          <Button variant="link" size="sm" className="ml-2 shrink-0 pointer-coarse:!h-11 max-lg:hidden" onClick={onEdit}>
+            Edit contacts
           </Button>
         ) : null}
       </span>

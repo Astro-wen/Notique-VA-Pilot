@@ -537,21 +537,30 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
     }
   }
 
+  const ticketActions = (
+    <>
+      <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("ticket")}>
+        Log a request from {first}
+      </Button>
+      {own ? null : <Button size="sm" onClick={() => setDialog("suggest")}>Suggest to {first}</Button>}
+    </>
+  );
+
   return (
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-start gap-3">
         <IconButton label={back.label} onClick={() => nav.go(back.to, back.to === "tasks" || back.to === "projects" ? { find: at.get("find") ?? undefined, list: at.get("list") ?? undefined } : undefined)}>
           <ArrowLeft className="h-4 w-4" />
         </IconButton>
-        <div className="min-w-0 grow basis-60">
-          <div className="flex items-center gap-2">
+        <div className="min-w-0 grow basis-60 lg:flex lg:flex-wrap lg:items-center lg:gap-x-3 lg:gap-y-0.5 lg:pointer-coarse:gap-y-0">
+          <div className="flex min-w-0 items-center gap-2">
             <h1 className="truncate text-xl font-semibold">{clientOf(project)}</h1>
             {own ? null : <IconButton label="Edit client" onClick={() => setDialog("edit")}>
               <Pencil className="h-3.5 w-3.5" />
             </IconButton>}
           </div>
           {own ? null : <p className="text-[13px] text-ink-3">{projectLine(data.facts.some((f) => f.section === "budget") ? { ...project, budget: null } : project)}</p>}
-          {own ? null : <ContactsLine contacts={data.contacts} client={project.client_name} canEdit onEdit={() => setDialog("contacts")} />}
+          {own ? null : <ContactsLine contacts={data.contacts} client={project.client_name} canEdit flow onEdit={() => setDialog("contacts")} />}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => nav.go("preview", { id: projectId, tab: current, task: taskId ?? undefined, from })}>
@@ -565,18 +574,22 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
 
       <PastLine client={project} onChanged={() => reload(true)} />
 
-      <Tabs
-        className="mt-4"
-        value={current}
-        onChange={(key) => setTab(key)}
-        tabs={[
-          { key: "tickets", label: "Tickets", count: openTasks.length },
-          { key: "profile", label: "Deal status", count: data.needsInput.length },
-          { key: "documents", label: "Files" },
-          { key: "watches", label: "Watches", count: (data.watches ?? []).filter((w) => w.status === "active").length },
-          { key: "completed", label: "Delivered" },
-        ].filter((t) => !own || (t.key !== "profile" && t.key !== "watches"))}
-      />
+      <div className="mt-4 flex">
+        <Tabs
+          className="min-w-0 grow"
+          value={current}
+          onChange={(key) => setTab(key)}
+          tabs={[
+            { key: "tickets", label: "Tickets", count: openTasks.length },
+            { key: "profile", label: "Deal status", count: data.needsInput.length },
+            { key: "documents", label: "Files" },
+            { key: "watches", label: "Watches", count: (data.watches ?? []).filter((w) => w.status === "active").length },
+            { key: "completed", label: "Delivered" },
+          ].filter((t) => !own || (t.key !== "profile" && t.key !== "watches"))}
+        />
+        {/* With room beside the tabs they stand here, with and without an open ticket, so the list never moves. A narrower window has them above the list. */}
+        {current === "tickets" && data.tasks.length > 0 ? <div className="hidden shrink-0 items-center gap-2 border-b border-line pl-5 xl:flex">{ticketActions}</div> : null}
+      </div>
 
       {current === "watches" ? <Watches projectId={projectId} watches={data.watches} tz={tz} userFirst={first} onChanged={() => reload(true)} onOpenTicket={(id) => setTab("tickets", { task: id })} /> : null}
 
@@ -598,12 +611,7 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
       {current === "tickets" && data.tasks.length > 0 ? (
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
           {/* Over both columns: the two do not fit side by side above the list. */}
-          <div className={cx("flex flex-wrap gap-2 lg:col-span-2", selected && "hidden lg:flex")}>
-            <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setDialog("ticket")}>
-              Log a request from {first}
-            </Button>
-            {own ? null : <Button size="sm" onClick={() => setDialog("suggest")}>Suggest to {first}</Button>}
-          </div>
+          <div className={cx("flex flex-wrap gap-2 lg:col-span-2", selected ? "hidden lg:flex xl:hidden" : "xl:hidden")}>{ticketActions}</div>
           <div className={cx("min-w-0 space-y-4", selected && "hidden lg:block")}>
             {groups.map((g) => {
               if (g.rows.length === 0) return null;
