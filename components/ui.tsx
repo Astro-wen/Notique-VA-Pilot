@@ -647,20 +647,28 @@ function dialogExitMs(): number {
   return motionMs(window.matchMedia("(min-width: 40rem)").matches ? "--motion-overlay-exit" : "--motion-sheet-exit");
 }
 
+/** How a person asked to leave a dialog: the X, Escape, the grey beside it, or the browser's Back. */
+export type Leaving = "close" | "escape" | "beside" | "back";
+
 /**
  * `losing` is what Back asks when something other than typed words would be lost. `atAddress` is a dialog that the address of
  * the page opened: Back goes to where the person came from, and that closes it.
  */
-export function Modal({ open, onClose, title, children, footer, wide, losing, atAddress }: { open: boolean; onClose: () => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean; losing?: string; atAddress?: boolean }) {
+export function Modal({ open, onClose, title, children, footer, wide, losing, atAddress }: { open: boolean; onClose: (how: Leaving) => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean; losing?: string; atAddress?: boolean }) {
   // The dialog stays on screen while it leaves. For everything else it is closed from the moment `open` turns false.
   const { mounted, closing } = usePresence(open, dialogExitMs);
   const shown = useKept(open, { title, children, footer, wide });
   // Every opening starts with fresh content, also one that comes before the last has finished leaving.
   const [opening, setOpening] = useState(0);
   const [wasOpen, setWasOpen] = useState(open);
+  // What had the focus before a field in here takes it. It has it again once the dialog is closed.
+  const opener = useRef(open && typeof document !== "undefined" ? document.activeElement : null);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setOpening((n) => n + 1);
+    if (open) {
+      setOpening((n) => n + 1);
+      opener.current = document.activeElement;
+    }
   }
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -670,8 +678,10 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
   about.current = { losing, atAddress };
   const dirty = useRef(false);
   const guardId = useRef(0);
-  // The second click of a double click on the button that opened this dialog lands on the backdrop.
+  // The second click of a double click on the button that opened this dialog lands on the grey beside it.
   const openedAt = useRef(0);
+  // Beside the dialog it closes only where a press began and ended there: marking words can end there, and a hand can change its mind.
+  const pressed = useRef(false);
   const [askDiscard, setAskDiscard] = useState(false);
   const [backed, setBacked] = useState(0);
   const loses = (byClosing = false) => !!about.current.losing || (dirty.current && hasTypedText(ref.current, byClosing));
@@ -684,7 +694,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       hasText: loses,
       onBack: () => {
         if (!loses(true)) {
-          closeRef.current();
+          closeRef.current("back");
           setBacked((n) => n + 1);
           return;
         }
@@ -727,7 +737,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
   useLayoutEffect(() => (open ? holdPage() : undefined), [open]);
   useEffect(() => {
     if (!open) return;
-    openedAt.current = Date.now();
+    openedAt.current = performance.now();
     dirty.current = false;
     setAskDiscard(false);
     if (!about.current.atAddress || loadedAt === window.location.href) guardRef.current();
@@ -744,17 +754,17 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       if (composing(e)) return;
       if (!onTop()) return;
       e.stopPropagation();
-      closeRef.current();
+      closeRef.current("escape");
     };
     window.addEventListener("keydown", onKey, true);
-    const previous = document.activeElement as HTMLElement | null;
     // Focus once when the dialog opens. Never again while the user is typing.
     const first = ref.current?.querySelector<HTMLElement>("input,textarea,select,button[data-autofocus]");
     // A dialog without fields still takes the focus, so the keyboard cannot act on the page behind it.
     (first ?? ref.current)?.focus();
     return () => {
       window.removeEventListener("keydown", onKey, true);
-      previous?.focus?.();
+      const back = opener.current as HTMLElement | null;
+      if (back?.isConnected && back !== document.body) back.focus?.({ preventScroll: true });
       const id = guardId.current;
       if (id) {
         guardId.current = 0;
@@ -772,7 +782,20 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       data-modal={closing ? undefined : true}
       data-closing={closing || undefined}
       inert={closing}
-      onMouseDown={(e) => e.target === e.currentTarget && Date.now() - openedAt.current > 400 && !loses() && onClose()}
+      onMouseDown={(e) => {
+        const beside = e.target === e.currentTarget;
+        pressed.current = beside && e.button === 0 && performance.now() - openedAt.current > 400;
+        // The focus stays in the dialog.
+        if (beside) e.preventDefault();
+      }}
+      onMouseUp={(e) => {
+        if (e.target !== e.currentTarget) pressed.current = false;
+      }}
+      onClick={(e) => {
+        if (e.target !== e.currentTarget || !pressed.current) return;
+        pressed.current = false;
+        if (!loses()) onClose("beside");
+      }}
     >
       {/* The browser walks through the dialog itself, also inside a day field. Only past an end it lands on an edge, which hands on. */}
       {closing ? null : <span data-edge tabIndex={0} aria-hidden onFocus={() => goTo("last")} />}
@@ -781,7 +804,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
           <h2 id={titleId} className="text-title-xs font-semibold">
             {shown.title}
           </h2>
-          <IconButton label="Close" onClick={onClose}>
+          <IconButton label="Close" onClick={() => onClose("close")}>
             <X className="h-4 w-4" />
           </IconButton>
         </div>
@@ -796,7 +819,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
               className="btn ml-2 rounded-sm font-semibold underline underline-offset-2"
               onClick={() => {
                 setAskDiscard(false);
-                onClose();
+                onClose("close");
               }}
             >
               Discard

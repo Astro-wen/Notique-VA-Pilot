@@ -326,7 +326,7 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       <Modal
         open={open}
         // The window is lower than the form was, so on a computer the second click of a double click lands beside it.
-        onClose={() => (busy && window.event?.type === "mousedown" ? undefined : leave())}
+        onClose={(how) => (busy && how === "beside" ? undefined : leave())}
         title="New request"
         footer={
           <>

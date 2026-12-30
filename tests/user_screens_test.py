@@ -4624,6 +4624,52 @@ def leaving(browser, session):
     ctx.close()
     pages.clear()
 
+    # Beside a dialog, at the desk.
+    ctx, page = opened(f"/agent?project={PID}", viewport={"width": 1440, "height": 900})
+
+    def fresh_window():
+        page.locator("main button:text-is('New request')").click()
+        top(page).wait_for()
+        page.wait_for_timeout(500)
+
+    def press(down, up, button="left"):
+        page.mouse.move(*down)
+        page.mouse.down(button=button)
+        page.mouse.move(*up)
+        page.mouse.up(button=button)
+        page.wait_for_timeout(300)
+        return dialogs(page)
+
+    INSIDE, BESIDE = (720, 450), (40, 450)
+    fresh_window()
+    kept = {"right button": press(BESIDE, BESIDE, "right"), "began in the dialog": press(INSIDE, BESIDE), "ended in the dialog": press(BESIDE, INSIDE)}
+    check("R99: a press beside a dialog that is not one whole press with the main button leaves it open", all(kept.values()), str(kept))
+    if not dialogs(page):
+        fresh_window()
+    press(BESIDE, BESIDE)
+    check("R99: a whole press beside it closes it, and the focus is on the button that opened it", dialogs(page) == 0 and page.evaluate("document.activeElement.innerText") == "New request", f"{dialogs(page)} {page.evaluate('document.activeElement.tagName')}")
+    # A double click on Send. The window is lower once the request is sent, so the second press lands beside it.
+    held = []
+    pages["createUpload"] = lambda a: {"path": "a/b/leak.png", "token": "made-up"}
+    page.route("**/storage/v1/**", lambda r: held.append(r))
+    fresh_window()
+    top(page).locator("textarea").first.fill("Look at the leak")
+    top(page).locator("input[type=file]").set_input_files({"name": "leak.png", "mimeType": "image/png", "buffer": b"photo"})
+    page.wait_for_timeout(300)
+    spot = top(page).locator("button:text-is('Send to VA1')").bounding_box()
+    at = spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2
+    page.mouse.click(*at)
+    page.wait_for_selector("[data-modal] >> text=Sending leak.png")
+    beside = page.evaluate("([x, y]) => document.elementFromPoint(x, y).hasAttribute('data-modal')", at)
+    page.mouse.click(*at, click_count=2)
+    page.wait_for_timeout(300)
+    check("R99: the second click on Send lands beside the lower window and does not stop the photo", beside and dialogs(page) == 1 and "Sending leak.png" in top(page).inner_text(), f"{beside} {dialogs(page)}")
+    for r in held:
+        r.fulfill(status=200, content_type="application/json", body="{}")
+    ctx.close()
+    pages.clear()
+    S.update(fresh_state())
+
     check("No script errors on the way out of the dialogs", not errors, "; ".join(errors)[:300])
     ME.clear()
     ME.update(before)
