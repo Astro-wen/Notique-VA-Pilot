@@ -665,6 +665,8 @@ export interface ProjectListItem extends Project {
   waiting?: WaitingRow[];
   /** Suggested follow-ups the user has not sent or dismissed. */
   suggested?: number;
+  /** The first of them, as it stands on the client's page. Only she gets it. */
+  offer?: { title: string; /** As on a Task. */ title_parts?: AmountPart[] };
   /** Requests the assistant has, for the list across clients on the home screen. */
   with_assistant?: { id: string; title: string; eta: string | null; status: string; /** The promised day, YYYY-MM-DD, which stands in for a missing eta. */ promised?: string | null; /** The kind of that day, and its time, as on a Task. */ day_kind?: DayWord | null; day_time?: string | null; day_moved?: boolean; day_met?: boolean; eta_older?: boolean; /** Something the user asked the assistant for, and not a promise to a client. */ is_request?: boolean; /** The line of its text that says what changed, or nothing. */ description?: string; /** The title of a later conversation after which this may no longer be needed. */ maybe_dropped?: string | null; /** As on a Task. */ title_parts?: AmountPart[]; seen_by?: string; }[];
   /** Uploads that could not be read. */

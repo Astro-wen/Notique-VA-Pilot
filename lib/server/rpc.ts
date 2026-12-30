@@ -2327,10 +2327,19 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   ]);
   const tasks = forHer ? await asWaiting(stored, unread) : stored;
   const going = tasks.filter((t) => ["received", "in_progress"].includes(t.status));
+  // What the assistant offers first, by client: the one at the top of the client's page, which has the newest first.
+  const offer = new Map<string, Task>();
+  if (forHer) {
+    for (const t of tasks.filter((x) => x.status === "suggested")) {
+      const first = offer.get(t.project_id);
+      // As text, for the last digits of a second. The rows come by id, so of two from the same moment the first stays.
+      if (!first || t.created_at > first.created_at) offer.set(t.project_id, t);
+    }
+  }
   const settled = new Map<string, string[]>();
   for (const e of events.filter((x) => ["ready", "in_review"].includes(x.status))) for (const id of e.settles ?? []) settled.set(id, [...(settled.get(id) ?? []), e.id]);
   const [promised, doubts, hers, after, coming, passed] = await Promise.all([
-    ticketDays(tasks.filter((t) => OPEN_WORK.includes(t.status))),
+    ticketDays([...tasks.filter((t) => OPEN_WORK.includes(t.status)), ...offer.values()]),
     doubtsOn(going.map((t) => t.id), forHer),
     forHer ? waitingOnHer(agentId, projects, tasks, events.filter((e) => e.status === "submitted").map((e) => e.id)) : null,
     forHer ? changesOn(tasks.filter(unused), changedAfterForUser) : null,
@@ -2349,7 +2358,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
   const finished = hers ? await finishedFor(tasks, new Set([...hers.waiting.values()].flat().map((r) => r.id))) : new Map<string, NonNullable<ProjectListItem["finished"]>>();
   const [kinds, moved, older, seen, met] = await Promise.all([dayKinds(tasks, promised, unread), movedFrom(tasks, promised), etasOlder(tasks, promised), forHer ? seenBy(going) : new Map<string, string>(), metDays(tasks, promised, unread)]);
   // The rows she reads the title of.
-  const read = new Set([...going.map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled", "taken_back"].includes(r.kind) ? [r.id] : [])), ...[...finished.values()].flat().map((t) => t.id)]);
+  const read = new Set([...going.map((t) => t.id), ...[...offer.values()].map((t) => t.id), ...[...(hers?.waiting.values() ?? [])].flat().flatMap((r) => (["ready", "cancelled", "taken_back"].includes(r.kind) ? [r.id] : [])), ...[...finished.values()].flat().map((t) => t.id)]);
   const struck = hers ? await struckTitles(tasks.filter((t) => read.has(t.id)).map((t) => ({ ...t, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_first: moved.get(t.id) ?? null })), true) : new Map<string, AmountPart[]>();
   const row = (t: Task) => ({ id: t.id, title: t.title, eta: t.eta ?? null, status: t.status, promised: promised.get(t.id)?.day ?? null, day_kind: kinds.get(t.id)?.day_kind ?? null, day_time: kinds.get(t.id)?.day_time ?? null, day_moved: moved.has(t.id), day_met: met.has(t.id), eta_older: older.has(t.id), is_request: promised.get(t.id)?.request ?? false, description: String(t.description ?? "").split("\n")[0], maybe_dropped: doubts.get(t.id) ?? null, title_parts: struck.get(t.id), ...(seen.has(t.id) ? { seen_by: seen.get(t.id) } : {}) });
   return projects.map((p) => {
@@ -2362,6 +2371,7 @@ async function projectList(agentId: string, forHer: boolean): Promise<ProjectLis
       open_tasks: tasks.filter((t) => t.project_id === p.id && OPEN_WORK.includes(t.status)).length,
       needs_answer: tasks.filter((t) => t.project_id === p.id && t.status === "waiting").length,
       suggested: tasks.filter((t) => t.project_id === p.id && t.status === "suggested").length,
+      ...(offer.has(p.id) ? { offer: { title: offer.get(p.id)!.title, title_parts: struck.get(offer.get(p.id)!.id) } } : {}),
       with_assistant: going.filter((t) => t.project_id === p.id).map(row),
       // A failed email is left out: nobody uploaded it, and the VA still sees it in the queue.
       failed_events: stillUnread(ev).filter((e) => e.source !== "email").length,

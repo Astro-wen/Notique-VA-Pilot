@@ -1338,6 +1338,11 @@ async function main() {
       await call(user, "getTask", { task_id: sales.id });
       const read = await page(user);
       check("once she opened it, nobody wrote", () => assert.deepEqual(said(read), [[["Pull recent sales", undefined]], ["Find a stager"]]));
+      const idea = (title, seconds) => ({ project_id: client.id, agent_id: user.id, title, status: "suggested", created_at: new Date(Date.now() - seconds * 1000).toISOString() });
+      await wrote(admin.from("tasks").insert([idea("Find two movers", 20), idea("Compare two lenders", 10), idea("Ask about the fence", 30)]));
+      const [home2, open2, staff2, list2] = [await of(), await page(user), await call(va, "previewHome", { agent_id: user.id }), await call(va, "listProjects", { agent_id: user.id })];
+      const atTop = open2.tasks.find((t) => t.status === "suggested").title;
+      check("her row names the offer at the top of her page, and so does the preview, and the list of the VA does not", () => assert.deepEqual([home2.suggested, home2.offer?.title, staff2.projects.find((p) => p.id === client.id)?.offer?.title, list2.find((p) => p.id === client.id)?.offer], [3, atTop, "Compare two lenders", undefined]));
       await call(user, "updateProject", { project_id: client.id, archive: true });
       const past = await of();
       check("not once the client is a past one", () => assert.deepEqual(past.coming, []));
