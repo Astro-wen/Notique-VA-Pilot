@@ -4389,6 +4389,41 @@ def desk_lists(browser, session):
     ctx.close()
     server["tickets"] = tickets
 
+    # Typed fast on a slow computer. What is typed is never replaced by what the address said some letters ago.
+    typed = "the lender about the inspection"
+    for what, view in (("ticket", "tasks"), ("client", "projects")):
+        ctx, page = opened(f"/va?view={view}&agent={UID}")
+        slow = ctx.new_cdp_session(page)
+        wrong = []
+        for rate in (4, 6):
+            slow.send("Emulation.setCPUThrottlingRate", {"rate": rate})
+            for pause in (0, 15, 30, 60):
+                for _ in range(3):
+                    field(page, what).fill("")
+                    page.wait_for_timeout(400)
+                    field(page, what).press_sequentially(typed, delay=pause)
+                    page.wait_for_timeout(800)
+                    now = field(page, what).input_value(), page.evaluate("new URLSearchParams(location.search).get('find')")
+                    if now != (typed, typed):
+                        wrong.append((rate, pause, *now))
+        check(f"R97: words typed fast on a slow computer stay as typed in Find a {what} and in the address", not wrong, f"{len(wrong)} of 24: {wrong[:3]}")
+        # Pressed right after the last letter, the row takes the whole words along. The section pressed again and Back on the same list are read from the address.
+        field(page, what).fill("")
+        page.wait_for_timeout(400)
+        word = "juniper" if what == "ticket" else "olga"
+        field(page, what).press_sequentially(word, delay=15)
+        (rows(page) if what == "ticket" else cards(page)).first.click()
+        page.get_by_label("Back to Tickets" if what == "ticket" else "All clients").wait_for()
+        page.wait_for_timeout(500)
+        ways = []
+        for step in (page.go_back, lambda: page.locator("nav[aria-label=Sections]").first.get_by_role("button", name="Tickets" if what == "ticket" else "Clients").click(), page.go_back, page.go_forward):
+            step()
+            field(page, what).wait_for()
+            page.wait_for_timeout(1500)
+            ways.append(field(page, what).input_value())
+        check(f"R97: on a slow computer Find a {what} has the words after Back, none when the section is pressed again, and the right ones for Back and Forward", ways == [word, "", word, ""], str(ways))
+        ctx.close()
+
     # The page of a client, with and without an open ticket.
     BOXES = """() => {
       const m = document.querySelector('main'), box = (e) => e.getBoundingClientRect(), title = [...m.querySelectorAll('h2')].find((h) => h.innerText.startsWith('Call about')), line = m.querySelector('[role=tablist]');

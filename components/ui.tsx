@@ -475,6 +475,17 @@ let loadedAt: string | null = null;
 /** An entry of a dialog that is not open any more: closed by its own buttons, or from before the page was loaded again. */
 const leftover = (state: Record<string, unknown> | null | undefined): boolean => !!state && (!!state.notiqueDead || (state.notiqueModal !== undefined && !backGuards.some((g) => g.id === state.notiqueModal)));
 let trackerInstalled = false;
+/** Who wants to know that the person went to another address, and how. */
+const travellers = new Set<(how: "push" | "back") => void>();
+/**
+ * Says when the address changed because the person went somewhere: "push" for a press inside the page, "back" for the
+ * Back and Forward of the browser. A page that rewrites its own address is not told, nor is a dialog that opens.
+ */
+export function onTravel(told: (how: "push" | "back") => void): () => void {
+  installTracker();
+  travellers.add(told);
+  return () => void travellers.delete(told);
+}
 function installTracker() {
   if (trackerInstalled || typeof window === "undefined") return;
   trackerInstalled = true;
@@ -484,9 +495,11 @@ function installTracker() {
   // handling Back, and counting that would make the entry just arrived at look like the one just left.
   const original = window.history.pushState.bind(window.history);
   window.history.pushState = function (data: unknown, unused: string, url?: string | URL | null) {
+    const left = window.location.href;
     original(data, unused, url);
     mirror = { state: window.history.state, href: window.location.href };
     if (window.location.href !== loadedAt) loadedAt = null;
+    if (window.location.href !== left) travellers.forEach((told) => told("push"));
   };
   // Capture, so this runs before the router's own Back handling.
   window.addEventListener("popstate", handlePopState, true);
@@ -495,6 +508,7 @@ function handlePopState() {
   const departed = mirror;
   mirror = { state: window.history.state, href: window.location.href };
   if (window.location.href !== loadedAt) loadedAt = null;
+  travellers.forEach((told) => told("back"));
   const top = backGuards[backGuards.length - 1];
   if (top) {
     chase = null;
