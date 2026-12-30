@@ -4706,6 +4706,16 @@ def repairs(pw, session):
     ctx.close()
     as_user()
 
+    # Search in a transcript.
+    as_va()
+    ctx, page = opened(f"/va?view=event&agent={UID}&id={EV2}")
+    page.get_by_label("Search transcript").fill("KITCHEN")
+    page.wait_for_selector("[id^=line-] mark")
+    look = page.evaluate("[...document.querySelectorAll('[id^=line-]')].map((e) => [getComputedStyle(e).opacity, [...e.querySelectorAll('mark')].map((m) => m.innerText)])")
+    check("R93: a search in a transcript marks the words and leaves the other lines as they are", look == [["1", []], ["1", ["kitchen", "kitchen"]], ["1", []]] and page.get_by_text("1 match").count() == 1, str(look))
+    ctx.close()
+    as_user()
+
     check("No script errors with the repairs", not errors, "; ".join(errors)[:300])
     browser.close()
     ME.clear()

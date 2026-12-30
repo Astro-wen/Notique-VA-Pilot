@@ -17,6 +17,7 @@
   --color-warn-soft: #fdf3dd;
   --color-bad: #b42318;
   --color-bad-soft: #fdecea;
+  --color-found: #ffe28a;
 }
 
 /* Noto Sans TC draws the curly marks an iPhone types as wide as a Chinese sign, and sets the line of a long vowel over

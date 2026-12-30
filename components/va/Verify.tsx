@@ -10,6 +10,7 @@ import { inNoNote, staleIn, stillSays } from "@/lib/client/summary";
 import { attends } from "@/lib/server/daykind";
 import { NOT_FINISHED } from "@/lib/server/log";
 import { SOURCE_LABEL, clock, dateTime, dayName, followUpText, inSentence, noteDay, remaining, toLocalInput } from "@/lib/client/format";
+import { foundIn } from "@/lib/client/found";
 import { SECTIONS, SECTION_TAGS, TASK_SECTIONS, TASK_CATEGORIES, type CheckKey, type EventChecks, type EventDetail, type EventSource, type Evidence, type Fact, type OpenItem, type Section, type SuggestedTask, type Verdict } from "@/lib/types";
 import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Kbd, Modal, Select, Spinner, Textarea, composing, cx, isTyping, motionMs, useBackGuard, useToast } from "../ui";
 import { useSession } from "../Session";
@@ -662,7 +663,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   const typedNote = !!event && isTyped(event.source);
   // The lines that hold what is searched. The first comes into view while it is typed, Enter goes on to the next.
   const needle = typedNote ? "" : search.trim().toLowerCase();
-  const hits = needle ? (detail?.lines ?? []).filter((l) => l.text.toLowerCase().includes(needle)).map((l) => l.id) : [];
+  const hits = needle ? (detail?.lines ?? []).filter((l) => foundIn(l.text, needle).some((p) => p.found)).map((l) => l.id) : [];
   const firstHit = hits[0];
   const atHit = useRef(0);
   useEffect(() => {
@@ -1710,14 +1711,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             {detail.lines.length === 0 && !preparing ? <p className="p-4 text-[13px] text-ink-3">This conversation has no transcript.</p> : null}
             {detail.lines.map((l) => {
               const isSelected = selected.includes(l.id);
-              const dim = needle && !hits.includes(l.id);
               // The lines the note in hand rests on carry the same blue as that note's frame.
               const proof = proofIds.includes(l.id);
               return (
                 <div
                   key={l.id}
                   id={`line-${l.id}`}
-                  className={cx("group flex gap-2 rounded-md px-2 py-1.5", hot === l.id && "flash", isSelected ? "bg-accent-soft" : proof && "bg-page", proof && "shadow-[inset_3px_0_0_var(--color-accent)]", dim && "opacity-35")}
+                  className={cx("group flex gap-2 rounded-md px-2 py-1.5", hot === l.id && "flash", isSelected ? "bg-accent-soft" : proof && "bg-page", proof && "shadow-[inset_3px_0_0_var(--color-accent)]")}
                 >
                   {!readOnly ? (
                     <input
@@ -1748,7 +1748,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
                         </button>
                       ) : null}
                     </div>
-                    <div className="text-ink">{l.text}</div>
+                    <div className="text-ink">{needle ? foundIn(l.text, needle).map((p, i) => (p.found ? <mark key={i} className="rounded-sm bg-found text-ink">{p.text}</mark> : p.text)) : l.text}</div>
                   </div>
                 </div>
               );

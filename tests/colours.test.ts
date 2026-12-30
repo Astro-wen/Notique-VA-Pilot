@@ -33,6 +33,7 @@ test("links can be read on the soft grounds they stand on, and white on the blue
   readable(token("accent"), token("accent-soft"), "accent on accent-soft");
   readable(token("accent"), token("warn-soft"), "accent on warn-soft");
   readable("#ffffff", token("accent"), "white on accent");
+  readable(token("ink"), token("found"), "a word found in a transcript");
 });
 
 test("the hint in an empty field can be read", () => {
