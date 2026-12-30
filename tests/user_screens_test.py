@@ -5372,6 +5372,11 @@ def desk_lists(browser, session):
                     if now != (typed, typed):
                         wrong.append((rate, pause, *now))
         check(f"R97: words typed fast on a slow computer stay as typed in Find a {what} and in the address", not wrong, f"{len(wrong)} of 24: {wrong[:3]}")
+        # Next.js can put an address back that is some letters old. The words of now are written there again.
+        page.evaluate("history.replaceState(null, '', location.search.replace(/find=[^&]*/, 'find=the'))")
+        page.wait_for_timeout(1500)
+        now = field(page, what).input_value(), page.evaluate("new URLSearchParams(location.search).get('find')")
+        check(f"R97: an older address put back changes nothing in Find a {what}, and the address says the words of now again", now == (typed, typed), str(now))
         # Pressed right after the last letter, the row takes the whole words along. The section pressed again and Back on the same list are read from the address.
         field(page, what).fill("")
         page.wait_for_timeout(400)
