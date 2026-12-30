@@ -497,6 +497,8 @@ function installTracker() {
   window.history.pushState = function (data: unknown, unused: string, url?: string | URL | null) {
     const left = window.location.href;
     original(data, unused, url);
+    // A new entry takes this over from the one before it, which can be the one under a dialog.
+    window.history.scrollRestoration = "auto";
     mirror = { state: window.history.state, href: window.location.href };
     if (window.location.href !== loadedAt) loadedAt = null;
     if (window.location.href !== left) travellers.forEach((told) => told("push"));
@@ -505,6 +507,10 @@ function installTracker() {
   window.addEventListener("popstate", handlePopState, true);
 }
 function handlePopState() {
+  // The entry arrived at may have been under a dialog. Once the browser is done with it, it is one like every other.
+  window.setTimeout(() => {
+    window.history.scrollRestoration = "auto";
+  }, 0);
   const departed = mirror;
   mirror = { state: window.history.state, href: window.location.href };
   if (window.location.href !== loadedAt) loadedAt = null;
@@ -543,7 +549,12 @@ function standOn(id: number) {
   const now = window.history.state as Record<string, unknown> | null;
   if (now?.notiqueModal === id) return;
   const next = { ...(now ?? {}), notiqueModal: id, notiqueDead: undefined };
-  if (!leftover(now)) return window.history.pushState(next, "", window.location.href);
+  if (!leftover(now)) {
+    // The browser keeps a scroll place for every entry. The one under a dialog is only passed on the way back to a page that
+    // stands where the person is now, so its old place must not come back.
+    window.history.scrollRestoration = "manual";
+    return window.history.pushState(next, "", window.location.href);
+  }
   window.history.replaceState(next, "", window.location.href);
   mirror = { state: window.history.state, href: window.location.href };
 }

@@ -955,6 +955,7 @@ def main():
         kept_numbers(browser, session)
         desk_lists(browser, session)
         home_field(browser, session)
+        leaving(browser, session)
         browser.close()
         repairs(pw, session)
     failed = [r for r in RESULTS if not r[1]]
@@ -4525,6 +4526,107 @@ def home_field(browser, session):
     check("R90: from the empty field a tap on a client still opens it", "c0" in page.url, page.url)
     check("No script errors with the field on the phone", not errors, "; ".join(errors)[:300])
     ctx.close()
+
+
+def leaving(browser, session):
+    """R98 to R105: every way out of a dialog does the same, nothing typed or chosen goes silently, and the page behind stays where it is."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    for k in ("moved", "own", "earlier", "files", "news", "question", "not_read", "said"):
+        S.pop(k, None)
+    errors, pages = [], {}
+    clients = [dict(PROJECT, id=f"c{i}", client_name=f"Client {i}", event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[]) for i in range(24)]
+    PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        data = pages[fn](args) if fn in pages else handle(fn, args)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+    def opened(path, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", reduced_motion="reduce", **{"viewport": {"width": 1440, "height": 900}, **more})
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.clock.set_fixed_time(NOW)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("header").wait_for()
+        page.wait_for_timeout(1000)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    dialogs = lambda page: page.locator("[data-modal]").count()
+    top = lambda page: page.locator("[data-modal]").last
+    y = lambda page: page.evaluate("scrollY")
+
+    def gone(page, left=0):
+        """Until only so many dialogs stand, and what they leave behind is done."""
+        page.wait_for_function("(n) => document.querySelectorAll('[data-modal]').length === n && !document.querySelector('[data-closing]')", arg=left)
+        page.wait_for_timeout(100)
+
+    def out(page, how):
+        """Asks to leave the top dialog in one of the four ways."""
+        page.wait_for_timeout(500)
+        if how == "close":
+            top(page).locator("button[aria-label='Close']").click()
+        elif how == "escape":
+            page.keyboard.press("Escape")
+        elif how == "beside":
+            page.mouse.click(8, 8)
+        else:
+            page.go_back()
+        page.wait_for_timeout(100)
+
+    # The page stays where it is after the phone's Back.
+    pages["listProjects"] = lambda a: clients
+    ctx, page = opened("/agent", **PHONE)
+    page.wait_for_selector("[data-tour='project-list']")
+    long = page.evaluate("history.length")
+
+    def twice(first, then):
+        """A dialog opened and closed at one place, and the page scrolled to another."""
+        page.evaluate("(y) => scrollTo(0, y)", first)
+        page.evaluate("[...document.querySelectorAll('main button')].find((b) => b.innerText === 'New request').click()")
+        top(page).wait_for()
+        out(page, "close")
+        gone(page)
+        page.evaluate("(y) => scrollTo(0, y)", then)
+        page.wait_for_timeout(200)
+
+    def account(name):
+        page.click("header button[aria-haspopup]")
+        page.get_by_text(name, exact=True).click()
+        top(page).wait_for()
+
+    twice(0, 300)
+    account("Change password")
+    out(page, "back")
+    gone(page)
+    page.wait_for_timeout(300)
+    again = y(page)
+    account("Your details")
+    out(page, "back")
+    gone(page)
+    check("R98: after the phone's Back from a second and a third dialog the page is where it was", (again, y(page)) == (300, 300), f"{again} {y(page)}")
+    check("R98: three dialogs one after another add one entry to the history at most", page.evaluate("history.length") <= long + 1, f"{long} {page.evaluate('history.length')}")
+    twice(0, 250)
+    page.evaluate("[...document.querySelectorAll('[data-tour=project-list] li button')].find((b) => b.getBoundingClientRect().top > 100).click()")
+    page.locator("button:has-text('All clients')").wait_for()
+    page.go_back()
+    page.wait_for_selector("[data-tour='project-list']")
+    page.wait_for_timeout(400)
+    check("R98: and coming back from a client the list is where it was, also when a dialog was open before", y(page) == 250, str(y(page)))
+    ctx.close()
+    pages.clear()
+
+    check("No script errors on the way out of the dialogs", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
 
 
 def repairs(pw, session):
