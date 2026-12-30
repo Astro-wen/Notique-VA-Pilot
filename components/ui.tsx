@@ -705,6 +705,20 @@ export function useBackGuard(active: boolean, onBlocked: () => void) {
   }, [active]);
 }
 
+/** The browser's Back closes something small that is open, such as a menu, and the page stays. Nothing in it can be lost. */
+export function useBackCloses(open: boolean, onClose: () => void) {
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const id = ++guardSeq;
+    addGuard({ id, hasText: () => false, onBack: () => close.current() });
+    return () => dropGuard(id);
+  }, [open]);
+}
+
 let held = 0;
 /** The page behind stands still while a dialog is open. Where the scrollbar takes room, that room stays (app/globals.css), so nothing moves sideways. */
 function holdPage(): () => void {

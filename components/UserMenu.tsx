@@ -9,7 +9,7 @@ import { YourDetails } from "./YourDetails";
 import { replayTours } from "./Coach";
 import { NoticesWindow } from "./agent/Notices";
 import { useNotices } from "@/lib/client/push";
-import { composing, motionMs, usePresence } from "./ui";
+import { composing, motionMs, useBackCloses, usePresence } from "./ui";
 import { usePressAway } from "./pressAway";
 import { firstName } from "@/lib/client/who";
 
@@ -36,6 +36,7 @@ export function UserMenu() {
     button.current?.focus({ preventScroll: true });
   };
   usePressAway(open, ref, close);
+  useBackCloses(open, close);
   useEffect(() => {
     if (!open) return;
     const items = () => Array.from(list.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);

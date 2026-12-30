@@ -4540,7 +4540,7 @@ requestAnimationFrame(each);
 
 
 def one_clock(browser, session):
-    """R106 to R116: Undo stands under the hand, and the call behind it goes once. Then Try again, the focus, the field of a message, the category of a ticket and the account menu."""
+    """R106 to R118: Undo stands under the hand, and the call behind it goes once. Then Try again, the focus, the field of a message, the category of a ticket, the account menu, and what a dialog leaves behind."""
     before = copy.deepcopy(ME)
     errors, seats = [], []
 
@@ -5127,6 +5127,32 @@ def one_clock(browser, session):
     drop.page.wait_for_timeout(500)
     held_by = drop.page.evaluate("document.activeElement === document.body")
     check("R117: and one whose row was answered in it gives the focus to what follows", not held_by and drop.sent("cancelTask") != [], drop.on())
+
+    # The phone's Back and the menu.
+    menu = Seat("/help", wait="header", **PHONE)
+    menu.page.goto(f"{BASE}/agent")
+    menu.page.wait_for_selector("[data-tour='project-list']")
+    menu.page.wait_for_timeout(500)
+    account = menu.page.get_by_role("button", name="Account menu")
+    menu.page.evaluate("scrollTo(0, 120)")
+    height = menu.page.evaluate("scrollY")
+    account.tap()
+    menu.page.wait_for_timeout(300)
+    was = is_open(menu)
+    menu.page.go_back()
+    menu.page.wait_for_timeout(400)
+    check("R118: the phone's Back closes the account menu, and the page stays where it is", was and height > 0 and menu.page.url.endswith("/agent") and not is_open(menu) and menu.on() == "Account menu" and menu.page.evaluate("scrollY") == height, f"{was} {menu.page.url} {menu.on()} {height} {menu.page.evaluate('scrollY')}")
+    if not menu.page.url.endswith("/agent"):
+        menu.page.goto(f"{BASE}/agent")
+        menu.page.wait_for_selector("[data-tour='project-list']")
+        menu.page.wait_for_timeout(500)
+    account.tap()
+    menu.page.wait_for_timeout(300)
+    menu.page.keyboard.press("Escape")
+    menu.page.wait_for_timeout(300)
+    menu.page.go_back()
+    menu.page.wait_for_timeout(600)
+    check("R118: closed another way, one Back leaves the page", menu.page.url.endswith("/help"), menu.page.url)
 
     typed[0].page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began) * 1000)))
     check("R106: an answer sent with Enter in a field goes by itself after eight seconds, at the desk and on a phone", where == ["Undo", "Undo"] and all(s.line("Sent to VA1.").count() == 0 for s in typed) and "BODY" not in [s.on() for s in typed], f"{where} {[s.line('Sent to VA1.').count() for s in typed]} {[s.on() for s in typed]}")
