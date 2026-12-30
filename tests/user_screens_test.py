@@ -4783,6 +4783,18 @@ def repairs(pw, session):
     areas["pencil"] = page.evaluate(AREA, ["button[aria-label='Edit client']", []])
     check("R93: Text, call and the pencil each take a tap on 44 by 44", all(all(a) for a in areas.values()), str(areas))
     ctx.close()
+    short = {}
+    for name in ("Al Wu", "Li", "Dana Whitfield", "Bartholomew Featherstone Lindqvist and Marguerite"):
+        pages["getProject"] = lambda a, name=name: (lambda d: dict(d, contacts=[], project=dict(d["project"], client_name=name)))(handle("getProject", a))
+        ctx, page = opened(f"/agent?project={PID}", **PHONE)
+        page.wait_for_selector("button[aria-label='Edit client']")
+        page.evaluate("[...document.querySelectorAll('main button')].find((b) => b.innerText.trim() === 'All clients').id = 'all-clients'")
+        both = page.evaluate(AREA, ["button[aria-label='Edit client']", ["#all-clients"]])
+        taken = page.evaluate("""() => { const all = document.getElementById('all-clients'), r = all.getBoundingClientRect(); let n = 0; for (let x = r.left + 1; x < r.right; x++) for (let y = r.top + 1; y < r.bottom; y++) if (!all.contains(document.elementFromPoint(x, y))) n++; return n; }""")
+        icon = page.evaluate("document.querySelector('button[aria-label=\"Edit client\"] svg').getBoundingClientRect().left - document.querySelector('main h1').getBoundingClientRect().right")
+        short[name] = both, taken, round(icon), page.evaluate("document.documentElement.scrollWidth")
+        ctx.close()
+    check("R97: also beside a very short name the pencil and All clients take a tap on 44 by 44, All clients loses nothing, and the pencil stands at the name", all(v == ([True, True], 0, 19, 390) for v in short.values()), str(short))
     S.pop("contact")
     pages.pop("getProject")
 

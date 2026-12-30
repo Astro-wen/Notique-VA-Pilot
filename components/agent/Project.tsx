@@ -528,7 +528,7 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
   const doubts = useAnswered<Doubt>((data?.tasks ?? []).filter((t) => t.maybe_dropped).map(({ id, title, status, maybe_dropped }) => ({ id, title, status, after: maybe_dropped })));
 
   const allClients = onBack ? (
-    <button className="btn -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-read-sm-up font-medium text-accent hover:underline" onClick={onBack}>
+    <button className="btn relative z-[1] -ml-1 inline-flex h-8 items-center rounded-md pr-2 text-read-sm-up font-medium text-accent hover:underline" onClick={onBack}>
       <ChevronLeft className="h-4 w-4" aria-hidden />
       All clients
     </button>
@@ -722,11 +722,12 @@ export function AgentProject({ projectId, preview, onBack, onDeleted, onMove, op
       {allClients}
       <div className="mt-1 flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
         <div className="min-w-0 grow basis-64">
-          <div className="flex items-start gap-1">
+          {/* Beside a short name the pencil takes a finger further to the right as well, past the end of "All clients", which lies over its corner. */}
+          <div className="flex items-start gap-1 pointer-coarse:w-fit pointer-coarse:min-w-35 pointer-coarse:max-w-full">
             <h1 className="min-w-0 text-title font-semibold [overflow-wrap:anywhere]">{data.project.client_name}</h1>
             {own || preview || !data.contacts ? null : (
               // For a finger it reaches up from the line of the name, not down, where the kind and the contacts begin.
-              <IconButton label="Edit client" className="-my-0.5 shrink-0 pointer-coarse:-mt-4 pointer-coarse:mb-0 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:pt-4" onClick={() => setContactsOpen(true)}>
+              <IconButton label="Edit client" className="-my-0.5 shrink-0 pointer-coarse:-mt-4 pointer-coarse:mb-0 pointer-coarse:h-11 pointer-coarse:w-auto pointer-coarse:grow pointer-coarse:basis-11 pointer-coarse:justify-start pointer-coarse:pl-[15px] pointer-coarse:pt-4" onClick={() => setContactsOpen(true)}>
                 <Pencil className="h-3.5 w-3.5" />
               </IconButton>
             )}
