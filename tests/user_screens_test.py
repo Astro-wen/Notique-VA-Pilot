@@ -4677,9 +4677,16 @@ def one_clock(browser, session):
     left.press(delete(left))
     left.line(ROOF).wait_for()
     left.page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+    left_at_once = until(lambda: left.sent("deleteEvent"), 1000)
     late = at_queue()
     late.press(delete(late))
     began = time.monotonic()
+    # The mouse is brought to Undo now and let go of by the window, so later only the press can hold the line.
+    undo(late, ROOF).wait_for()
+    late.page.wait_for_timeout(500)
+    box = undo(late, ROOF).bounding_box()
+    late.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    late.page.evaluate("window.dispatchEvent(new Event('blur'))")
 
     home = Seat("/agent", wait="button:has-text('Still need it')")
     home.press(home.page.locator("button:has-text('Still need it')"))
@@ -4690,9 +4697,7 @@ def one_clock(browser, session):
     began_still = time.monotonic()
 
     # A press that begins in the last moment.
-    until(lambda: time.monotonic() - began >= 7.6, 8000)
-    box = undo(late, ROOF).bounding_box()
-    late.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    until(lambda: time.monotonic() - began >= 7.4, 8000)
     late.page.mouse.down()
     late.page.wait_for_timeout(1300)
     late.page.mouse.up()
@@ -4707,7 +4712,7 @@ def one_clock(browser, session):
         send()
     still.page.wait_for_timeout(500)
     check("R109: and the question does not come back while its answer is on the way", gone == 0 and still.page.locator("button:has-text('Still need it')").count() == 0, str(gone))
-    check("R108: leaving the page sends the delete at once, and never a second time", len(left.sent("deleteEvent")) == 1, str(left.sent("deleteEvent")))
+    check("R108: leaving the page sends the delete at once, and never a second time", left_at_once and len(left.sent("deleteEvent")) == 1, f"{left_at_once} {left.sent('deleteEvent')}")
 
     # All of these have stood longer than eight seconds by now.
     hand.page.wait_for_timeout(max(0, int(9500 - (time.monotonic() - began_still) * 1000)))
