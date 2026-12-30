@@ -15,7 +15,7 @@ import { Dropped, sendFile, stopped, type Uploaded } from "@/lib/client/upload";
 import { useKeepOpen } from "@/lib/client/keepOpen";
 import { SEVERAL, SEVERAL_TITLE, severalWords } from "@/lib/several";
 import type { EventRow, EventSource, Project, Task } from "@/lib/types";
-import { Button, ErrorNote, Field, IconButton, Input, Modal, Select, Textarea, cx } from "./ui";
+import { Button, ErrorNote, Field, IconButton, Input, Modal, Restored, Select, Textarea, cx } from "./ui";
 import { NameTaken, takenBy, type Taken } from "./NameTaken";
 import { useSession } from "./Session";
 
@@ -810,19 +810,12 @@ export function AddEventDialog({ open, onClose, projects, agentId, defaultProjec
     ) : null;
 
   const kept = restored ? (
-    <p className="flex flex-wrap items-baseline gap-x-3 text-read-sm text-ink-2">
-      Restored from earlier.
-      <Button
-        size="sm"
-        variant="link"
-        onClick={() => {
-          setText(start);
-          setRestored(false);
-        }}
-      >
-        Clear text
-      </Button>
-    </p>
+    <Restored
+      onClear={() => {
+        setText(start);
+        setRestored(false);
+      }}
+    />
   ) : null;
   const sendTrouble =
     problem?.where === "send" ? (

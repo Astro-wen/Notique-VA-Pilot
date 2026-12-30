@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, X } from "lucide-react";
 import { ApiError } from "@/lib/client/api";
+import { WORDS_LOST } from "@/lib/client/asksToLeave";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -404,6 +405,18 @@ export function Select({ className, children, ...rest }: React.SelectHTMLAttribu
   );
 }
 
+/** First in a dialog whose words were kept from an earlier time: it says so, and one press takes them out again. */
+export function Restored({ onClear, label = "Clear text" }: { onClear: () => void; label?: "Clear text" | "Start over" }) {
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-3 text-read-sm text-ink-2">
+      Restored from earlier.
+      <Button size="sm" variant="link" onClick={onClear}>
+        {label}
+      </Button>
+    </p>
+  );
+}
+
 /* ---------- Tabs ---------- */
 
 export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: { key: T; label: string; count?: number }[]; value: T; onChange: (key: T) => void; className?: string }) {
@@ -453,6 +466,8 @@ const backGuards: { id: number; onBack: () => void; hasText: () => boolean }[] =
 function hasTypedText(root: HTMLElement | null, closing = false): boolean {
   if (!root) return false;
   return Array.from(root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")).some((el) => {
+    // The words in a dialog on top of this one are its own to ask about.
+    if (el.closest("[role=dialog]") !== root) return false;
     // A field that keeps its words on the device says so. Nothing in it is lost.
     // With "page" they are there again when the dialog opens again, and are lost with the page.
     if (el.dataset.kept !== undefined && (closing || el.dataset.kept !== "page")) return false;
@@ -651,23 +666,39 @@ function dialogExitMs(): number {
 export type Leaving = "close" | "escape" | "beside" | "back";
 
 /**
- * `losing` is what Back asks when something other than typed words would be lost. `atAddress` is a dialog that the address of
- * the page opened: Back goes to where the person came from, and that closes it.
+ * A dialog. The X, Escape, the grey beside it and the browser's Back all ask to leave, and all go the same way: where something
+ * would be lost it asks first, else `onClose` is called with the way it was. A Cancel button and a finished save close it
+ * themselves, and nothing is asked then.
+ *
+ * What was typed is kept for the next time, with `Restored` at the top, or it is asked about. Typed words, a typed day and
+ * chosen files count. A choice that one press makes again does not.
+ *
+ * `losing`: the question, from asksToLeave, when something would be lost now. False when nothing would be, also while it is
+ * being sent. Left out, the dialog looks into its own text fields. It cannot see a password, a day or a file, and it takes
+ * words that were there from the start for typed ones once anything is typed, so a dialog with those has to say it.
+ * `onDiscard`: Discard throws everything away for good and closes. Left out, it is `onClose`.
+ * `atAddress` is a dialog that the address of the page opened: Back goes to where the person came from, and that closes it.
  */
-export function Modal({ open, onClose, title, children, footer, wide, losing, atAddress }: { open: boolean; onClose: (how: Leaving) => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean; losing?: string; atAddress?: boolean }) {
+export function Modal({ open, onClose, title, children, footer, wide, losing, onDiscard, atAddress }: { open: boolean; onClose: (how: Leaving) => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean; losing?: string | false; onDiscard?: () => void; atAddress?: boolean }) {
   // The dialog stays on screen while it leaves. For everything else it is closed from the moment `open` turns false.
   const { mounted, closing } = usePresence(open, dialogExitMs);
   const shown = useKept(open, { title, children, footer, wide });
   // Every opening starts with fresh content, also one that comes before the last has finished leaving.
   const [opening, setOpening] = useState(0);
   const [wasOpen, setWasOpen] = useState(open);
+  // The question before something is lost. It stays as it is while the dialog leaves, so nothing moves then.
+  const [asked, setAsked] = useState<string | null>(null);
+  // The field the hand was in, for when the person goes on after the question.
+  const lastField = useRef<HTMLElement | null>(null);
   // What had the focus before a field in here takes it. It has it again once the dialog is closed.
   const opener = useRef(open && typeof document !== "undefined" ? document.activeElement : null);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
       setOpening((n) => n + 1);
+      setAsked(null);
       opener.current = document.activeElement;
+      lastField.current = null;
     }
   }
   const titleId = useId();
@@ -682,25 +713,48 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
   const openedAt = useRef(0);
   // Beside the dialog it closes only where a press began and ended there: marking words can end there, and a hand can change its mind.
   const pressed = useRef(false);
-  const [askDiscard, setAskDiscard] = useState(false);
+  const askedNow = useRef(asked);
+  askedNow.current = asked;
+  const keepButton = useRef<HTMLButtonElement>(null);
   const [backed, setBacked] = useState(0);
-  const loses = (byClosing = false) => !!about.current.losing || (dirty.current && hasTypedText(ref.current, byClosing));
+  /** What to ask, or "" when nothing is lost. byClosing: only the dialog goes, and the page stays. */
+  const loses = (byClosing = false): string => {
+    const says = about.current.losing;
+    if (says) return says;
+    if (byClosing && says === false) return "";
+    return dirty.current && hasTypedText(ref.current, byClosing) ? WORDS_LOST : "";
+  };
+  // On a phone the sheet grows by the question, and Discard stands where the X was. The second tap of a double tap must not answer.
+  const askedAt = useRef(-Infinity);
+  const leave = (how: Leaving) => {
+    const question = loses(true);
+    if (!question) return closeRef.current(how);
+    if (!askedNow.current && (how === "close" || how === "beside")) askedAt.current = performance.now();
+    setAsked(question);
+    // Asked already, the question stays and has the keyboard again.
+    keepButton.current?.focus({ preventScroll: true });
+  };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  const keepEditing = () => {
+    setAsked(null);
+    const field = lastField.current;
+    (field?.isConnected ? field : ref.current)?.focus({ preventScroll: true });
+  };
+  const keepEditingRef = useRef(keepEditing);
+  keepEditingRef.current = keepEditing;
   const guard = () => {
     if (guardId.current) return;
     const id = ++guardSeq;
     guardId.current = id;
     addGuard({
       id,
-      hasText: loses,
+      hasText: () => !!loses(),
       onBack: () => {
-        if (!loses(true)) {
-          closeRef.current("back");
-          setBacked((n) => n + 1);
-          return;
-        }
         // Back already left the dialog's entry. Put it back and ask, so nothing is lost by accident.
-        standOn(id);
-        setAskDiscard(true);
+        if (loses(true)) standOn(id);
+        else setBacked((n) => n + 1);
+        leaveRef.current("back");
       },
     });
   };
@@ -710,10 +764,15 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
   useEffect(() => {
     if (backed && guardId.current) standOn(guardId.current);
   }, [backed]);
-  // The file it asked about was taken out meanwhile.
+  // What it asked about was taken out meanwhile, or more came to it. On the way out the question stands as it was.
   useEffect(() => {
-    if (!losing) setAskDiscard(false);
-  }, [losing]);
+    if (open && losing !== undefined) setAsked((question) => (question ? losing || null : null));
+  }, [open, losing]);
+  // Asked, the keyboard is on the answer that loses nothing.
+  const asking = open && asked !== null;
+  useLayoutEffect(() => {
+    if (asking) keepButton.current?.focus({ preventScroll: true });
+  }, [asking]);
   // After a reload the page may stand on a leftover, and one Back has to step over it.
   useEffect(installTracker, []);
   const markDirty = (e: React.FormEvent) => {
@@ -739,7 +798,6 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
     if (!open) return;
     openedAt.current = performance.now();
     dirty.current = false;
-    setAskDiscard(false);
     if (!about.current.atAddress || loadedAt === window.location.href) guardRef.current();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Tab") {
@@ -754,7 +812,10 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       if (composing(e)) return;
       if (!onTop()) return;
       e.stopPropagation();
-      closeRef.current("escape");
+      // One long press asks. It does not answer as well.
+      if (e.repeat) return;
+      if (askedNow.current) keepEditingRef.current();
+      else leaveRef.current("escape");
     };
     window.addEventListener("keydown", onKey, true);
     // Focus once when the dialog opens. Never again while the user is typing.
@@ -794,34 +855,29 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, at
       onClick={(e) => {
         if (e.target !== e.currentTarget || !pressed.current) return;
         pressed.current = false;
-        if (!loses()) onClose("beside");
+        leave("beside");
       }}
     >
       {/* The browser walks through the dialog itself, also inside a day field. Only past an end it lands on an edge, which hands on. */}
       {closing ? null : <span data-edge tabIndex={0} aria-hidden onFocus={() => goTo("last")} />}
-      <div ref={ref} tabIndex={-1} onInput={markDirty} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
+      <div ref={ref} tabIndex={-1} onInput={markDirty} onFocus={(e) => isTyping(e.target) && e.target.closest("[role=dialog]") === ref.current && (lastField.current = e.target)} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 id={titleId} className="text-title-xs font-semibold">
             {shown.title}
           </h2>
-          <IconButton label="Close" onClick={() => onClose("close")}>
+          <IconButton label="Close" onClick={() => leave("close")}>
             <X className="h-4 w-4" />
           </IconButton>
         </div>
-        {askDiscard ? (
+        {asked ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-line bg-warn-soft px-5 py-2.5 text-read-sm text-warn">
-            <span className="flex-1">{losing ?? "Leave without saving? What you typed here will be lost."}</span>
-            <button type="button" className="btn rounded-sm font-semibold underline underline-offset-2" onClick={() => setAskDiscard(false)}>
+            <span role="alert" className="flex-1">
+              {asked}
+            </span>
+            <button ref={keepButton} type="button" className="btn rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onKeyDown={(e) => e.repeat && e.preventDefault()} onClick={keepEditing}>
               Keep editing
             </button>
-            <button
-              type="button"
-              className="btn ml-2 rounded-sm font-semibold underline underline-offset-2"
-              onClick={() => {
-                setAskDiscard(false);
-                onClose("close");
-              }}
-            >
+            <button type="button" className="btn ml-2 rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onClick={() => (performance.now() - askedAt.current < 400 ? undefined : onDiscard ? onDiscard() : onClose("close"))}>
               Discard
             </button>
           </div>

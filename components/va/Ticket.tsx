@@ -16,7 +16,7 @@ import { Amounts } from "../Amounts";
 import { ChangedAfter } from "../ChangedAfter";
 import { useSession } from "../Session";
 import { TaskThread, Linked } from "../TaskThread";
-import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
+import { Badge, Button, ErrorNote, Field, Fold, IconButton, Input, Modal, Restored, Select, Spinner, Textarea, cx, useLoad, useNow, useToast } from "../ui";
 import type { VaNav } from "./Console";
 import { DraftPanel, type DraftFile } from "./DraftPanel";
 import { commitHeld, useHeld } from "./live";
@@ -173,14 +173,7 @@ export function NewTicketDialog({ open, suggest = false, onClose, projectId, age
       }
     >
       <div className="space-y-4">
-        {restored ? (
-          <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-ink-2">
-            Restored from earlier.
-            <Button size="sm" variant="link" onClick={clear}>
-              Start over
-            </Button>
-          </p>
-        ) : null}
+        {restored ? <Restored label="Start over" onClear={clear} /> : null}
         {projects ? (
           <Field label="Client" error={checked && !pid ? "Choose the client." : null}>
             <Select value={pid} onChange={(e) => change({ pid: e.target.value })}>

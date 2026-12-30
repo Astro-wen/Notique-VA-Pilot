@@ -4648,6 +4648,9 @@ def leaving(browser, session):
         fresh_window()
     press(BESIDE, BESIDE)
     check("R99: a whole press beside it closes it, and the focus is on the button that opened it", dialogs(page) == 0 and page.evaluate("document.activeElement.innerText") == "New request", f"{dialogs(page)} {page.evaluate('document.activeElement.tagName')}")
+    if dialogs(page):
+        page.keyboard.press("Escape")
+        gone(page)
     # A double click on Send. The window is lower once the request is sent, so the second press lands beside it.
     held = []
     pages["createUpload"] = lambda a: {"path": "a/b/leak.png", "token": "made-up"}
@@ -4666,6 +4669,86 @@ def leaving(browser, session):
     check("R99: the second click on Send lands beside the lower window and does not stop the photo", beside and dialogs(page) == 1 and "Sending leak.png" in top(page).inner_text(), f"{beside} {dialogs(page)}")
     for r in held:
         r.fulfill(status=200, content_type="application/json", body="{}")
+    ctx.close()
+    pages.clear()
+    S.update(fresh_state())
+
+    # One way out, whichever it is.
+    def as_va():
+        ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+
+    def as_user():
+        ME.clear()
+        ME.update(copy.deepcopy(before))
+
+    asks = lambda page: next(iter(top(page).locator(":text('Leave without saving?')").all_inner_texts()), None)
+    on = lambda page: page.evaluate("(document.activeElement.innerText || document.activeElement.value || document.activeElement.tagName).slice(0, 40)")
+
+    def answer_it(page, how):
+        page.wait_for_timeout(450)
+        top(page).locator(f"button:text-is('{how}')").click()
+        page.wait_for_timeout(100)
+
+    WORDS, FILE, BOTH = "Leave without saving? What you typed here will be lost.", "Leave without saving? The file you chose will be lost.", "Leave without saving? What you typed and the file you chose will be lost."
+    as_va()
+    pages.update(listProjects=lambda a: clients, vaCounts=lambda a: {"queue": 0, "tasks": 0, "checkin": 0, "mail": 0}, vaMessages=lambda a: {"waiting": 0}, clientQuestions=lambda a: {"questions": []})
+    ctx, page = opened(f"/va?view=projects&agent={UID}")
+    new_client = page.locator("main button:text-is('New client')")
+    name = lambda: top(page).locator("input").first
+    new_client.click()
+    name().fill("Harriet Boon")
+    seen = {}
+    for how in ("close", "escape", "beside", "back"):
+        out(page, how)
+        seen[how] = (dialogs(page), dialogs(page) and asks(page), dialogs(page) and name().input_value(), on(page))
+        if not dialogs(page):
+            new_client.click()
+            name().fill("Harriet Boon")
+            continue
+        if asks(page):
+            answer_it(page, "Keep editing")
+        seen[how] += (asks(page), on(page))
+    check("R100: the X, Escape, a press beside and Back all ask before typed words are lost, and Keep editing leads back into the field", all(v == (1, WORDS, "Harriet Boon", "Keep editing", None, "Harriet Boon") for v in seen.values()), str(seen))
+    out(page, "escape")
+    page.keyboard.press("Escape")
+    check("R100: Escape on the question is Keep editing", dialogs(page) == 1 and asks(page) is None and on(page) == "Harriet Boon", f"{dialogs(page)} {on(page)}")
+    if dialogs(page):
+        out(page, "close")
+        answer_it(page, "Discard")
+        gone(page)
+    new_client.click()
+    page.wait_for_timeout(200)
+    check("R100: Discard closes it, and opened again it is empty", name().input_value() == "", name().input_value())
+    out(page, "escape")
+    gone(page)
+    ctx.close()
+    pages.clear()
+    as_user()
+    # A second tap where the X was, on a phone. The question has moved the sheet up by then.
+    ctx, page = opened(f"/agent?project={PID}", **PHONE)
+    fresh_window()
+    top(page).locator("textarea").first.fill("Look at the leak")
+    top(page).locator("input[type=file]").set_input_files({"name": "leak.png", "mimeType": "image/png", "buffer": b"photo"})
+    page.wait_for_timeout(500)
+    spot = top(page).locator("button[aria-label='Close']").bounding_box()
+    for _ in range(2):
+        page.touchscreen.tap(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2)
+        page.wait_for_timeout(60)
+    check("R100: a double tap on the X asks, and does not answer as well", dialogs(page) == 1 and asks(page) is not None, str(dialogs(page)))
+    ctx.close()
+    # A dialog on a dialog: only the upper one goes.
+    done = S["tasks"][1]
+    done.update(status="delivered", delivered_at=NOW)
+    pages["getTask"] = lambda a: dict(handle("getTask", a), files=[{"id": "file1", "project_id": PID, "task_id": done["id"], "event_id": None, "kind": "deliverable", "status": "delivered", "name": "List.pdf", "path": "a/b/list.pdf", "url": None, "size": 60, "mime": "application/pdf", "note": None, "uploaded_by": "va1", "uploaded_role": "va", "uploaded_by_name": "VA1 Reyes", "delivered_by": "VA1 Reyes", "created_at": NOW}])
+    ctx, page = opened(f"/agent?project={PID}&request={done['id']}")
+    page.click("[data-modal] button:text-is('Ask for changes')")
+    page.wait_for_function("document.querySelectorAll('[data-modal]').length === 2")
+    top(page).locator("textarea").fill("Shorter, please.")
+    out(page, "close")
+    first = dialogs(page), "Leave without" in page.inner_text("body")
+    out(page, "close")
+    gone(page)
+    check("R100: with a dialog on a dialog the X closes one after the other, and nobody asks about words that are kept", first == (1, False), str(first))
     ctx.close()
     pages.clear()
     S.update(fresh_state())

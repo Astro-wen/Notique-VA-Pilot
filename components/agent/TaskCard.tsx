@@ -26,7 +26,7 @@ import { Amounts } from "../Amounts";
 import { ChangedAfter } from "../ChangedAfter";
 import { TaskThread, keepUnsent, readUnsent, useGrow } from "../TaskThread";
 import { useSession } from "../Session";
-import { Badge, Button, ErrorNote, Field, Input, Modal, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
+import { Badge, Button, ErrorNote, Field, Input, Modal, Restored, Select, Spinner, Textarea, composing, cx, useLoad, useToast } from "../ui";
 
 /** What the assistant's console writes on the picture of a text or an email that asked for something. How it was filed is not for the User. */
 const FILING_NOTE = /^(Proof of request|Screenshot of the request)$/i;
@@ -387,23 +387,16 @@ export function TaskFormDialog({ open, onClose, projectId, task, start, details:
       <div className="space-y-4">
         {locked ? <p className="rounded-lg bg-warn-soft px-3 py-2 text-read-sm text-warn">{locked}</p> : null}
         {restored ? (
-          <p className="flex flex-wrap items-baseline gap-x-3 text-read-sm text-ink-2">
-            Restored from earlier.
-            <Button
-              size="sm"
-              variant="link"
-              onClick={() => {
-                setTitle("");
-                setDescription("");
-                setNeeded("");
-                setHour("");
-                setDated(false);
-                setRestored(false);
-              }}
-            >
-              Clear text
-            </Button>
-          </p>
+          <Restored
+            onClear={() => {
+              setTitle("");
+              setDescription("");
+              setNeeded("");
+              setHour("");
+              setDated(false);
+              setRestored(false);
+            }}
+          />
         ) : null}
         {/* Without a client there is nothing to choose, and it is about no client. */}
         {projects && !task && clients.length ? (
