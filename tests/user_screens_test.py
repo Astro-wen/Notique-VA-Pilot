@@ -4558,6 +4558,8 @@ def repairs(pw, session):
     page.get_by_text("Order yard sign 30", exact=True).wait_for()
     PLACES = "() => [innerWidth - document.documentElement.clientWidth, ...['header', 'h1', '[role=tablist]', 'header button:last-of-type'].flatMap((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.right]; })]"
     rest = page.evaluate(PLACES)
+    row = page.evaluate("(() => { const e = document.querySelector('[role=tablist]'); return [e.offsetWidth - e.clientWidth, e.offsetHeight]; })()")
+    check("R93: the row of tabs has no scrollbar of its own", row == [0, 40], str(row))
     page.click("button:has-text('Log a request')")
     page.wait_for_selector("[data-modal] textarea")
     page.wait_for_timeout(400)

@@ -407,7 +407,8 @@ export function Select({ className, children, ...rest }: React.SelectHTMLAttribu
 
 export function Tabs<T extends string>({ tabs, value, onChange, className }: { tabs: { key: T; label: string; count?: number }[]; value: T; onChange: (key: T) => void; className?: string }) {
   return (
-    <div role="tablist" className={cx("flex gap-5 overflow-x-auto border-b border-line", className)}>
+    // Only sideways: each tab lies 1 px over the line below, and for that the browser would draw a scrollbar of its own.
+    <div role="tablist" className={cx("flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line", className)}>
       {tabs.map((t) => {
         const active = t.key === value;
         return (
