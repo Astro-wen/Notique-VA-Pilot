@@ -98,11 +98,14 @@ export function useListAddress(view: "projects" | "tasks"): [Kept, (change: Part
 /**
  * Whether the search field stands there: from many rows on. Back on a list that was searched it stands there before the
  * rows do, and then it stays until they are there, also when its words are deleted, or the next letters would be lost.
- * It stays with words in it too, when the list gets shorter meanwhile.
+ * One that stands there stays while there are words in it, also when the list gets shorter meanwhile.
  */
 export function useFindField(rows: number | null, find: string): boolean {
   const [early, setEarly] = useState(false);
   const now = rows === null && (early || !!find.trim());
   if (now !== early) setEarly(now);
-  return rows === null ? now : rows >= MANY || !!find.trim();
+  const [stood, setStood] = useState(false);
+  const stands = rows === null ? stood : rows >= MANY || (stood && !!find.trim());
+  if (stands !== stood) setStood(stands);
+  return rows === null ? now : stands;
 }

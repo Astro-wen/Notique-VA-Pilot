@@ -5515,6 +5515,21 @@ def desk_lists(browser, session):
     check("R90: under ten tickets there is no field, and no words that nobody can see", field(page, "ticket").count() == 0 and rows(page).count() == 9 and chosen(page) == "Open", f"{rows(page).count()}")
     ctx.close()
     server["tickets"] = tickets
+    ctx, page = opened(f"/va?view=tasks&agent={UID}")
+    field(page, "ticket").type("juni")
+    server["tickets"] = tickets[:9]
+    with page.expect_response(lambda r: "vaTasks" in (r.request.post_data or "")):
+        page.evaluate("window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(300)
+    page.keyboard.type("per")
+    fewer = field(page, "ticket").count() and field(page, "ticket").input_value()
+    page.wait_for_timeout(300)
+    if fewer:
+        field(page, "ticket").fill("")
+        page.wait_for_timeout(300)
+    check("R157: the field stays under the hand when the list falls under ten rows, until its words are gone", (fewer, field(page, "ticket").count()) == ("juniper", 0), f"{fewer} {field(page, 'ticket').count()}")
+    ctx.close()
+    server["tickets"] = tickets
 
     # Typed fast on a slow computer. What is typed is never replaced by what the address said some letters ago.
     typed = "the lender about the inspection"
