@@ -103,10 +103,10 @@ export function UserMenu() {
           <div className="border-t border-line pt-1">
             {assistant && number ? (
               <>
-                <a role="menuitem" className={item} href={`sms:${number}`} onClick={() => setOpen(false)}>
+                <a role="menuitem" className={item} href={`sms:${number}`} onClick={close}>
                   <MessageSquareText className={icon} aria-hidden /> Text {assistant}
                 </a>
-                <a role="menuitem" className={item} href={`tel:${number}`} onClick={() => setOpen(false)}>
+                <a role="menuitem" className={item} href={`tel:${number}`} onClick={close}>
                   <Phone className={icon} aria-hidden /> Call {assistant}
                 </a>
               </>
@@ -132,7 +132,7 @@ export function UserMenu() {
                 role="menuitem"
                 className={item}
                 onClick={() => {
-                  setOpen(false);
+                  close();
                   replayTours(profile.id, "/va");
                 }}
               >

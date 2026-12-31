@@ -56,7 +56,10 @@ export default function LoginPage() {
     const empty = !address.trim() ? boxes[0] : !secret ? boxes[1] : null;
     if (empty) return empty.focus();
     setBusy(true);
-    const res = await supabase().auth.signInWithPassword({ email: address.trim(), password: secret });
+    const tryWith = (word: string) => supabase().auth.signInWithPassword({ email: address.trim(), password: word });
+    let res = await tryWith(secret);
+    // Copied out of a message, a password often brings a space along. As it was typed comes first.
+    if (res.error?.code === "invalid_credentials" && secret.trim() && secret.trim() !== secret) res = await tryWith(secret.trim());
     if (res.error) {
       setError(signInProblem(res.error));
       setBusy(false);
