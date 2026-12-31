@@ -9,7 +9,7 @@ then shows the right thing.
 Run:  npx next build && npx next start -p 3111 &   then   python3 tests/user_screens_test.py
 """
 import base64, copy, json, os, sys, time
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Locator, Page, sync_playwright
 
 BASE = os.environ.get("BASE", "http://localhost:3111")
 PID = "b608a951-0000-4000-8000-000000000001"
@@ -187,6 +187,37 @@ RESULTS = []
 def check(name, ok, detail=""):
     RESULTS.append((name, bool(ok), detail))
     print(("PASS " if ok else "FAIL ") + name + (f"  [{detail}]" if detail and not ok else ""))
+
+
+# Two presses within half a second at one place are a double press, and the second one does nothing to what moved there. A person
+# has to see the new button first, so these presses wait for that long. The checks of a double tap press by place, and do not wait.
+LAST = {"at": 0.0, "place": None}
+
+
+def paced(press, spot):
+    def run(self, *args, **kw):
+        target = spot(self, args)
+        try:
+            box = target.bounding_box(timeout=300)
+        except Exception:
+            box = None
+        place = box and (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        left = 0.55 - (time.monotonic() - LAST["at"])
+        # What stands lower now may still be on its way up.
+        near = not place or not LAST["place"] or (abs(place[0] - LAST["place"][0]) < 60 and abs(place[1] - LAST["place"][1]) < 240)
+        if left > 0 and near:
+            time.sleep(left)
+        try:
+            return press(self, *args, **kw)
+        finally:
+            LAST.update(at=time.monotonic(), place=place)
+
+    return run
+
+
+Page.click = paced(Page.click, lambda page, args: page.locator(args[0]).first)
+Locator.click = paced(Locator.click, lambda it, args: it.first)
+Locator.tap = paced(Locator.tap, lambda it, args: it.first)
 
 
 def main():
