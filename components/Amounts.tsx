@@ -1,6 +1,7 @@
 "use client";
 import { amountParts, type AmountPart, type Correction, type Hand } from "@/lib/client/amounts";
 import { dayNeededBy } from "@/lib/client/format";
+import { numbersHeld } from "@/lib/client/words";
 import type { ChangedSince } from "@/lib/types";
 import { Linked } from "./TaskThread";
 
@@ -27,7 +28,7 @@ export const Struck = ({ part }: { part: AmountPart }) => (
 
 /** The title of a request in a list, struck where the server found a new amount or day. */
 export function RowTitle({ title, parts }: { title: string; parts?: AmountPart[] }) {
-  return parts ? parts.map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : part.text)) : title;
+  return numbersHeld(parts ?? [{ text: title }]).map((part, i) => (part.now !== undefined ? <Struck key={i} part={part} /> : part.text));
 }
 
 /** The title in `After "...": ` leads to that conversation. */
