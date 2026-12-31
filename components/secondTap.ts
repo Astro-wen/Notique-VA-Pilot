@@ -25,7 +25,13 @@ export function useSecondTap() {
       e.preventDefault();
       e.stopImmediatePropagation();
     };
-    window.addEventListener("click", click, true);
-    return () => window.removeEventListener("click", click, true);
+    // A key, words or a chosen file in between, and the two presses have nothing to do with each other. Dictated words come without a key.
+    const between = (e: Event) => {
+      if (e.type === "keydown" || !(e.target instanceof Element && e.target.matches("select, [type=checkbox], [type=radio]"))) last = null;
+    };
+    const off = new AbortController();
+    window.addEventListener("click", click, { capture: true, signal: off.signal });
+    for (const kind of ["keydown", "input"]) window.addEventListener(kind, between, { capture: true, passive: true, signal: off.signal });
+    return () => off.abort();
   }, []);
 }
