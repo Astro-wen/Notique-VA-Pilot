@@ -809,7 +809,20 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
   };
   // On a phone the sheet grows by the question, and Discard stands where the X was. The second tap of a double tap must not answer.
   const askedAt = useRef(-Infinity);
+  // A link in the dialog that was pressed, for when the person leaves all the same.
+  const goingTo = useRef<HTMLAnchorElement | null>(null);
+  const followLink = (e: React.MouseEvent) => {
+    const link = (e.target as Element).closest<HTMLAnchorElement>("a[href]");
+    if (!link || !e.isTrusted || link.target || link.download || link.origin !== window.location.origin || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const question = loses();
+    if (!question) return;
+    e.preventDefault();
+    goingTo.current = link;
+    setAsked(question);
+    keepButton.current?.focus({ preventScroll: true });
+  };
   const leave = (how: Leaving) => {
+    goingTo.current = null;
     const question = loses(true);
     if (!question) return closeRef.current(how);
     if (!askedNow.current && (how === "close" || how === "beside")) askedAt.current = performance.now();
@@ -819,7 +832,15 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
   };
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
+  const discard = () => {
+    if (performance.now() - askedAt.current < 400) return;
+    goingTo.current?.click();
+    goingTo.current = null;
+    if (onDiscard) onDiscard();
+    else onClose("close");
+  };
   const keepEditing = () => {
+    goingTo.current = null;
     setAsked(null);
     const field = lastField.current;
     if (!field?.isConnected) return ref.current?.focus({ preventScroll: true });
@@ -953,7 +974,7 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
     >
       {/* The browser walks through the dialog itself, also inside a day field. Only past an end it lands on an edge, which hands on. */}
       {closing ? null : <span data-edge tabIndex={0} aria-hidden onFocus={() => goTo("last")} />}
-      <div ref={ref} tabIndex={-1} onInput={markDirty} onFocus={(e) => isTyping(e.target) && e.target.closest("[role=dialog]") === e.currentTarget && (lastField.current = e.target)} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
+      <div ref={ref} tabIndex={-1} onInput={markDirty} onClickCapture={followLink} onFocus={(e) => isTyping(e.target) && e.target.closest("[role=dialog]") === e.currentTarget && (lastField.current = e.target)} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("dialog-panel flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:rounded-xl", shown.wide ? "sm:max-w-2xl" : "sm:max-w-md")}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 id={titleId} className="text-title-xs font-semibold">
             {shown.title}
@@ -964,13 +985,13 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
         </div>
         {asked ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-line bg-warn-soft px-5 py-2.5 text-read-sm text-warn">
-            <span role="alert" className="flex-1">
+            <span role="alert" className="min-w-48 flex-1">
               {asked}
             </span>
-            <button ref={keepButton} type="button" className="btn rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onKeyDown={(e) => e.repeat && e.preventDefault()} onClick={keepEditing}>
+            <button ref={keepButton} type="button" className="btn ml-auto rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onKeyDown={(e) => e.repeat && e.preventDefault()} onClick={keepEditing}>
               Keep editing
             </button>
-            <button type="button" className="btn ml-2 rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onClick={() => (performance.now() - askedAt.current < 400 ? undefined : onDiscard ? onDiscard() : onClose("close"))}>
+            <button type="button" className="btn ml-2 rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onClick={discard}>
               Discard
             </button>
           </div>

@@ -846,8 +846,11 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
         </Card>
       ) : null}
 
-      <ProjectDialog open={dialog === "edit"} onClose={() => setDialog(null)} agent={nav.agent} project={project} empty={data.empty} onSaved={() => reload(true)} onDelete={() => setDialog("delete")} />
-      <DeleteClientDialog client={project} open={dialog === "delete"} onClose={() => setDialog(null)} onDeleted={() => nav.go("projects")} />
+      <ProjectDialog open={dialog === "edit" || dialog === "delete"} onClose={() => setDialog(null)} agent={nav.agent} project={project} empty={data.empty} onSaved={() => reload(true)} onDelete={() => setDialog("delete")} />
+      <DeleteClientDialog client={project} open={dialog === "delete"} onClose={() => setDialog("edit")} onDeleted={() => {
+          setDialog(null);
+          nav.go("projects");
+        }} />
       <ShareDialog open={dialog === "share"} onClose={() => setDialog(null)} projectId={projectId} link={data.shareLink} userFirst={first} tz={tz} onChanged={() => reload(true)} />
       {data.contacts ? <ContactsDialog open={dialog === "contacts"} onClose={() => setDialog(null)} projectId={projectId} client={project.client_name} contacts={data.contacts} onChanged={() => reload(true)} /> : null}
       <NewTicketDialog
