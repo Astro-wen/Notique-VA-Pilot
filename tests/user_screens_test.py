@@ -5884,7 +5884,7 @@ def second_tap(browser, session):
     page.keyboard.press("Enter")
     page.locator("[role=menuitem]:has-text('Show tips again')").focus()
     page.keyboard.press("Enter")
-    page.locator("[data-coach]").wait_for()
+    page.locator("[data-coach] button:text-is('Got it')").wait_for()
     page.wait_for_timeout(400)
     tips = page.locator("[data-coach]").count(), on(page)
     ctx.close()
