@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { ToastProvider } from "./ui";
 import { usePress } from "./press";
+import { useSecondTap } from "./secondTap";
 import { SessionProvider } from "./Session";
 import { UpdateNotice } from "./UpdateNotice";
 
@@ -26,6 +27,7 @@ function useStrayFiles() {
 export function Providers({ children }: { children: React.ReactNode }) {
   useStrayFiles();
   usePress();
+  useSecondTap();
   return (
     <ToastProvider>
       <SessionProvider>{children}</SessionProvider>
