@@ -5655,7 +5655,7 @@ def home_field(browser, session):
 
 
 def second_tap(browser, session):
-    """R147 to R153: the second tap of a double tap does nothing to what moved under it, "Still need it" is sent on the way out, and typed words outlive Delete client and a link."""
+    """R147 to R156: the second tap of a double tap does nothing to what moved under it, "Still need it" is sent on the way out, and typed words outlive Delete client and a link."""
     before = copy.deepcopy(ME)
     errors, pages = [], {}
     PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
@@ -5854,19 +5854,26 @@ def second_tap(browser, session):
     check("R153: after Show tips again and after Text the focus is not lost", tips[0] == 1 and len(tips[1]) < 30 and on(page) == "Account menu", f"{tips} {on(page)}")
     ctx.close()
 
-    # The question before words are lost, on a narrow phone. And a house number with its street.
-    fresh()
-    S["tasks"][0]["title"] = "Send the disclosure package to the lender for 11 Alder Way"
-    ctx, page = opened(f"/agent?project={PID}", "main button:text-is('New request')", **dict(PHONE, viewport={"width": 320, "height": 640}))
-    page.get_by_role("button", name="Account menu").tap()
-    page.locator("[role=menuitem]:has-text('Change password')").tap()
-    top(page).locator("input").nth(1).fill("something new")
-    page.wait_for_timeout(300)
-    top(page).locator("button[aria-label='Close']").tap()
-    page.wait_for_timeout(300)
-    words, buttons = page.locator("[data-modal] [role=alert]").bounding_box(), page.locator("[data-modal] button:text-is('Discard')").bounding_box()
-    check("R154: on a narrow phone the question stands over its answers and not in a thin column", words["width"] > 180 and words["height"] < 70 and buttons["y"] >= words["y"] + words["height"], f"{words} {buttons}")
-    ctx.close()
+    # The question before words are lost, on two phones. And a house number with its street.
+    asked = {}
+    for wide in (320, 390):
+        fresh()
+        S["tasks"][0]["title"] = "Send the disclosure package to the lender for 11 Alder Way"
+        ctx, page = opened(f"/agent?project={PID}", "main button:text-is('New request')", **dict(PHONE, viewport={"width": wide, "height": 640}))
+        page.locator("[role=tab]:has-text('Requests')").tap()
+        page.wait_for_timeout(300)
+        held = "for 11\u00a0Alder Way" in page.evaluate("document.querySelector('main').textContent")
+        page.get_by_role("button", name="Account menu").tap()
+        page.locator("[role=menuitem]:has-text('Change password')").tap()
+        top(page).locator("input").nth(1).fill("something new")
+        page.wait_for_timeout(300)
+        top(page).locator("button[aria-label='Close']").tap()
+        page.wait_for_timeout(300)
+        words, keep, leave = (page.locator(f"[data-modal] {what}").bounding_box() for what in ("[role=alert]", "button:text-is('Keep editing')", "button:text-is('Discard')"))
+        asked[wide] = words["width"] > 180 and words["height"] < 70 and keep["y"] == leave["y"] >= words["y"] + words["height"], held
+        ctx.close()
+    check("R154: on a phone the question stands over its two answers, and those stay side by side", all(v[0] for v in asked.values()), str(asked))
+    check("R156: a house number stays on the line of its street in the title of a request", all(v[1] for v in asked.values()), str(asked))
 
     # A password copied out of a message brings a space along.
     tried = []

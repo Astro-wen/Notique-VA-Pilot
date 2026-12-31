@@ -988,12 +988,15 @@ export function Modal({ open, onClose, title, children, footer, wide, losing, on
             <span role="alert" className="min-w-48 flex-1">
               {asked}
             </span>
-            <button ref={keepButton} type="button" className="btn ml-auto rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onKeyDown={(e) => e.repeat && e.preventDefault()} onClick={keepEditing}>
-              Keep editing
-            </button>
-            <button type="button" className="btn ml-2 rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onClick={discard}>
-              Discard
-            </button>
+            {/* The two answers stay side by side, also where the question has a line of its own. */}
+            <div className="ml-auto flex items-center gap-4">
+              <button ref={keepButton} type="button" className="btn rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onKeyDown={(e) => e.repeat && e.preventDefault()} onClick={keepEditing}>
+                Keep editing
+              </button>
+              <button type="button" className="btn rounded-sm font-semibold underline underline-offset-2 pointer-coarse:min-h-11" onClick={discard}>
+                Discard
+              </button>
+            </div>
           </div>
         ) : null}
         <div key={`body${opening}`} className="overflow-y-auto px-5 py-4 empty:hidden [&:empty+div]:border-t-0">
