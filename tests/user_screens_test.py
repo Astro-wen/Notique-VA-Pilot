@@ -958,6 +958,7 @@ def main():
         desk_lists(browser, session)
         home_field(browser, session)
         leaving(browser, session)
+        second_tap(browser, session)
         browser.close()
         repairs(pw, session)
     failed = [r for r in RESULTS if not r[1]]
@@ -5209,10 +5210,13 @@ def one_clock(browser, session):
             inner.page.keyboard.press("Escape")
         else:
             inner.page.locator("[data-modal] button:text-is('Keep client')").click()
+        inner.page.wait_for_timeout(500)
+        seen.append(inner.on())
+        inner.page.keyboard.press("Escape")
         inner.page.wait_for_selector("[data-modal]", state="detached")
         inner.page.wait_for_timeout(200)
         seen.append(inner.on())
-    check("R117: a dialog opened from another one gives the focus to the button that opened the first", seen == ["Edit client"] * 2, str(seen))
+    check("R117: a dialog opened from another one gives the focus back to its button, and the first one to the button that opened it", seen == ["Delete client", "Edit client"] * 2, str(seen))
 
     # A message over a dialog.
     over = Seat(f"/agent?project={PID}", dict(own), wait="button:text-is('New request')", **PHONE)
@@ -5648,6 +5652,256 @@ def home_field(browser, session):
     check("R90: from the empty field a tap on a client still opens it", "c0" in page.url, page.url)
     check("No script errors with the field on the phone", not errors, "; ".join(errors)[:300])
     ctx.close()
+
+
+def second_tap(browser, session):
+    """R147 to R153: the second tap of a double tap does nothing to what moved under it, "Still need it" is sent on the way out, and typed words outlive Delete client and a link."""
+    before = copy.deepcopy(ME)
+    errors, pages = [], {}
+    PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
+    people = [dict(PROJECT, id=f"c{i}", client_name=f"Client {i}", event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[]) for i in range(24)]
+
+    def fresh():
+        S.update(fresh_state())
+        for k in ("moved", "own", "earlier", "files", "news", "question", "not_read", "said"):
+            S.pop(k, None)
+
+    def opened(path, wait, **more):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", **{"viewport": {"width": 1440, "height": 900}, **more})
+        # Only where nothing is kept yet, so signing out lasts.
+        ctx.add_init_script(f"if (!sessionStorage.getItem('in')) {{ sessionStorage.setItem('in', '1'); localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))}); }}")
+        page = ctx.new_page()
+        page.clock.set_fixed_time(NOW)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+
+        def answer(route):
+            body = json.loads(route.request.post_data or "{}")
+            fn, args = body.get("fn"), body.get("args") or {}
+            if fn in pages:
+                S["calls"].append((fn, args))
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": pages[fn](args) if fn in pages else handle(fn, args)}))
+
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator(wait).first.wait_for()
+        page.wait_for_timeout(900)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    sent = lambda fn: [a for f, a in S["calls"] if f == fn]
+    middle = lambda spot: (lambda b: (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2))(spot.bounding_box())
+    top = lambda page: page.locator("[data-modal]").last
+    on = lambda page: page.evaluate("(document.activeElement.ariaLabel || document.activeElement.innerText || document.activeElement.tagName).trim().slice(0, 40)")
+
+    # The next note moves up to where Send answer was.
+    given = {}
+    for gap in (120, 250, 400):
+        fresh()
+        ctx, page = opened(f"/agent?project={PID}", "button:text-is('Send answer')", **PHONE)
+        page.locator("textarea[aria-label^='Your answer']").first.fill("Only in Irvine.")
+        send = page.locator("button:text-is('Send answer')").first
+        send.scroll_into_view_if_needed()
+        page.wait_for_timeout(200)
+        # Its upper part is where That is right of the next note comes to stand.
+        at = middle(send)[0], send.bounding_box()["y"] + 8
+        page.touchscreen.tap(*at)
+        page.wait_for_timeout(gap)
+        page.touchscreen.tap(*at)
+        page.wait_for_timeout(700)
+        given[gap] = len(sent("answerFact"))
+        if gap == 400:
+            for own in page.locator("button:text-is('That is right')").all()[:1]:
+                own.tap()
+            page.wait_for_timeout(500)
+            given["meant"] = len(sent("answerFact"))
+        ctx.close()
+    check("R147: a double tap on Send answer answers one note, and the next note waits for a tap of its own", given == {120: 1, 250: 1, 400: 1, "meant": 2}, str(given))
+
+    # The X of a sheet, with a row right behind it. The same button twice is two presses.
+    fresh()
+    pages["listProjects"] = lambda a: people
+    ctx, page = opened("/agent", "[data-tour='project-list']", **PHONE)
+    page.evaluate("window.scrollTo(0, 500)")
+    fell = {}
+    for gap in (60, 200, 350):
+        page.evaluate("[...document.querySelectorAll('main button')].find((b) => b.innerText === 'New request').click()")
+        top(page).wait_for()
+        page.wait_for_timeout(600)
+        at = middle(top(page).locator("button[aria-label='Close']"))
+        page.evaluate("(y) => { const r = [...document.querySelectorAll('[data-tour=project-list] li button')].map((b) => b.getBoundingClientRect()).find((r) => r.top < y && r.bottom > y); window.behind = !!r; }", at[1])
+        page.touchscreen.tap(*at)
+        page.wait_for_timeout(gap)
+        page.touchscreen.tap(*at)
+        page.wait_for_timeout(700)
+        fell[gap] = page.evaluate("window.behind"), page.url.split("/")[-1], page.locator("[data-modal]").count()
+        if "project=" in page.url:
+            page.go_back()
+            page.locator("[data-tour='project-list']").wait_for()
+            page.evaluate("window.scrollTo(0, 500)")
+    check("R148: a double tap on the X of a sheet closes it and opens nothing behind it", all(v == (True, "agent", 0) for v in fell.values()), str(fell))
+    ctx.close()
+    pages.clear()
+
+    # Still need it, and out at once. In the back, the line goes with the answer.
+    def doubt():
+        fresh()
+        S["tasks"][0]["maybe_dropped"] = "Dana called"
+        ctx, page = opened("/agent", "button:has-text('Still need it')", **PHONE)
+        page.locator("button:has-text('Still need it')").tap()
+        page.locator("[role=status]", has_text="Still with VA1.").wait_for()
+        return ctx, page
+
+    ctx, page = doubt()
+    page.wait_for_timeout(600)
+    order = []
+    page.on("request", lambda q: order.append(("keep" if q.headers.get("authorization") else "keep, too late") if "/api/rpc" in q.url and "keepTask" in (q.post_data or "") else "out" if "/logout" in q.url else ""))
+    page.get_by_role("button", name="Account menu").tap()
+    page.wait_for_timeout(300)
+    page.locator("[role=menuitem]:has-text('Sign out')").tap()
+    page.wait_for_url("**/login*")
+    page.wait_for_timeout(300)
+    check("R149: Still need it is sent before the sign out that follows it", [o for o in order if o] == ["keep", "out"], str([o for o in order if o]))
+    ctx.close()
+    ctx, page = doubt()
+    line = page.locator("[role=status]", has_text="Still with VA1.")
+    could = line.get_by_role("button", name="Undo").count()
+    page.evaluate("Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(900)
+    page.evaluate("Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true }); document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(600)
+    check("R150: once the page was in the back the answer is sent, and Undo is not on offer any more", (could, len(sent("keepTask")), line.count(), page.locator("button:has-text('Still need it')").count()) == (1, 1, 0, 0), f"{could} {sent('keepTask')} {line.count()}")
+    ctx.close()
+
+    # The desk: words typed about a client.
+    def as_staff(role):
+        ME.update(profile=dict(before["profile"], name="Patrick Reyes", role=role, onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+
+    fresh()
+    as_staff("va")
+    pages.update(vaCounts=lambda a: {"queue": 0, "tasks": 0, "checkin": 0, "mail": 0}, vaMessages=lambda a: {"waiting": 0}, clientQuestions=lambda a: {"questions": []}, getProject=lambda a: dict(handle("getProject", a), contacts=[], empty=True), listProjects=lambda a: people, deleteProject=lambda a: {"ok": True})
+    ctx, page = opened(f"/va?view=project&agent={UID}&id={PID}&tab=profile", "[aria-label='Edit client']")
+    kept = {}
+    page.get_by_role("button", name="Edit client").first.click()
+    top(page).get_by_label("Area").fill("Irvine, Tustin")
+    for how in ("Escape", "Close", "Keep client"):
+        top(page).locator("button:text-is('Delete client')").click()
+        top(page).locator("button:text-is('Keep client')").wait_for()
+        page.wait_for_timeout(550)
+        if how == "Escape":
+            page.keyboard.press("Escape")
+        elif how == "Close":
+            top(page).locator("button[aria-label='Close']").click()
+        else:
+            top(page).locator("button:text-is('Keep client')").click()
+        page.wait_for_timeout(550)
+        kept[how] = page.locator("[data-modal]").count() and top(page).get_by_label("Area").input_value(), on(page)
+        if not page.locator("[data-modal]").count():
+            page.get_by_role("button", name="Edit client").first.click()
+            top(page).get_by_label("Area").fill("Irvine, Tustin")
+    check("R151: Keep client leads back to Edit client with the words typed there", all(v == ("Irvine, Tustin", "Delete client") for v in kept.values()), str(kept))
+    top(page).locator("button:text-is('Delete client')").click()
+    top(page).locator("button:text-is('Delete')").click()
+    page.wait_for_url("**view=projects*")
+    page.wait_for_timeout(500)
+    check("R151: and Delete deletes it, closes both and shows the clients", sent("deleteProject") == [{"project_id": PID}] and page.locator("[data-modal]").count() == 0, f"{sent('deleteProject')} {page.locator('[data-modal]').count()}")
+    ctx.close()
+    as_staff("admin")
+    ctx, page = opened(f"/va?view=projects&agent={UID}", "main button:text-is('New client')")
+    page.locator("main button:text-is('New client')").click()
+    top(page).get_by_label("Client name").fill("Harriet Boon")
+    link = top(page).get_by_role("link", name="Add a User")
+    asks = lambda: page.locator("[data-modal] :text('Leave without saving?')").count()
+    link.click()
+    page.wait_for_timeout(500)
+    first = "/admin" in page.url, asks()
+    if not first[0]:
+        top(page).locator("button:text-is('Keep editing')").click()
+        stays = top(page).get_by_label("Client name").input_value(), asks()
+        for _ in range(2):
+            link.click()
+            page.wait_for_timeout(550)
+        again = "/admin" in page.url, asks()
+        top(page).locator("button:text-is('Discard')").click()
+        page.wait_for_url("**/admin*")
+    check("R152: a link in a dialog asks before typed words are lost, and Discard goes where it leads", first == (False, 1) and (stays, again) == (("Harriet Boon", 0), (False, 1)) and "add=user" in page.url, f"{first} {page.url}")
+    ctx.close()
+
+    # The account menu gives the focus back.
+    as_staff("va")
+    pages.clear()
+    pages.update(vaCounts=lambda a: {"queue": 0, "tasks": 0, "checkin": 0, "mail": 0}, vaMessages=lambda a: {"waiting": 0}, vaDone=lambda a: [], vaWorklist=lambda a: {"groups": [{"key": "tickets", "total": 1, "more": None, "items": [{"key": "ticket:1", "kind": "ticket", "user_id": UID, "user_name": "Jarvis Lin", "client": "Dana Whitfield", "title": "Get the HOA rules", "reason": "Due today", "tone": "today", "when": "5:00 PM PST", "open": {"to": "ticket", "project_id": PID, "task_id": "t1"}}]}]})
+    ctx, page = opened("/va?view=today", "main h1:has-text('Today')")
+    page.get_by_role("button", name="Account menu").focus()
+    page.keyboard.press("Enter")
+    page.locator("[role=menuitem]:has-text('Show tips again')").focus()
+    page.keyboard.press("Enter")
+    page.locator("[data-coach]").wait_for()
+    page.wait_for_timeout(400)
+    tips = page.locator("[data-coach]").count(), on(page)
+    ctx.close()
+    ME.clear()
+    ME.update(copy.deepcopy(before), assistant_phone="+13105550123")
+    pages.clear()
+    fresh()
+    ctx, page = opened("/agent", "[data-tour='project-list']")
+    page.evaluate("document.addEventListener('click', (e) => e.target.closest('a[href^=sms]') && e.preventDefault())")
+    page.get_by_role("button", name="Account menu").click()
+    page.locator("[role=menuitem][href^=sms]").click()
+    page.wait_for_timeout(500)
+    check("R153: after Show tips again and after Text the focus is not lost", tips[0] == 1 and len(tips[1]) < 30 and on(page) == "Account menu", f"{tips} {on(page)}")
+    ctx.close()
+
+    # The question before words are lost, on a narrow phone. And a house number with its street.
+    fresh()
+    S["tasks"][0]["title"] = "Send the disclosure package to the lender for 11 Alder Way"
+    ctx, page = opened(f"/agent?project={PID}", "main button:text-is('New request')", **dict(PHONE, viewport={"width": 320, "height": 640}))
+    page.get_by_role("button", name="Account menu").tap()
+    page.locator("[role=menuitem]:has-text('Change password')").tap()
+    top(page).locator("input").nth(1).fill("something new")
+    page.wait_for_timeout(300)
+    top(page).locator("button[aria-label='Close']").tap()
+    page.wait_for_timeout(300)
+    words, buttons = page.locator("[data-modal] [role=alert]").bounding_box(), page.locator("[data-modal] button:text-is('Discard')").bounding_box()
+    check("R154: on a narrow phone the question stands over its answers and not in a thin column", words["width"] > 180 and words["height"] < 70 and buttons["y"] >= words["y"] + words["height"], f"{words} {buttons}")
+    ctx.close()
+
+    # A password copied out of a message brings a space along.
+    tried = []
+    ctx = browser.new_context(timezone_id="America/Los_Angeles", **PHONE)
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/api/rpc", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps({"data": handle(json.loads(r.request.post_data)["fn"], {})})))
+
+    def service(route):
+        cors = {"access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-expose-headers": "*"}
+        if route.request.method == "OPTIONS":
+            return route.fulfill(status=200, headers=cors)
+        if "/token" not in route.request.url:
+            return route.abort()
+        word = json.loads(route.request.post_data)["password"]
+        tried.append(word)
+        right = word == "harborlight731"
+        route.fulfill(status=200 if right else 400, headers=cors, content_type="application/json", body=json.dumps(session if right else {"code": 400, "error_code": "invalid_credentials", "msg": "Invalid login credentials"}))
+
+    page.route("**://*.supabase.co/**", service)
+    page.goto(f"{BASE}/login")
+    page.get_by_label("Email").fill("jarvis@example.test ")
+    for word in ("harborlight730", " harborlight731 "):
+        page.locator("input[autocomplete=current-password]").fill(word)
+        page.locator("button:text-is('Sign in')").tap()
+        page.wait_for_timeout(700)
+        if word.endswith("0"):
+            wrong = page.locator("text=That email and password do not match.").count()
+    page.wait_for_url("**/agent*")
+    check("R155: a password with a space around it signs in, and a wrong one is tried once", (tried, wrong) == (["harborlight730", " harborlight731 ", "harborlight731"], 1), f"{tried} {wrong}")
+    ctx.close()
+    check("No script errors with double taps", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+    fresh()
 
 
 def leaving(browser, session):
