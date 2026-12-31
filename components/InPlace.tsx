@@ -45,6 +45,8 @@ export interface Answered<T extends { id: string }> {
   /** For AnswerRow. */
   of: (id: string) => Handled<T> | undefined;
   takeBack: (id: string) => void;
+  /** Undo ends now, before its time. */
+  finish: (id: string) => void;
   forget: (id: string) => void;
   cameBack: (id: string) => boolean;
   /** True while a row is unanswered or a line still shows. A card around the list closes when this turns false. */
@@ -95,7 +97,7 @@ export function useAnswered<T extends { id: string }>(rows: T[]): Answered<T> {
     timers.current[id] = window.setTimeout(() => forget(id), GONE_MS);
   };
   // Undo is no longer on offer, and the line folds away.
-  const clock = useUndoClocks((id) => {
+  const finish = (id: string) => {
     const sent = latest.current[id]?.over?.();
     patch(id, { phase: "leaving", over: undefined, sending: !!sent });
     if (!sent) return forgetLater(id);
@@ -104,7 +106,8 @@ export function useAnswered<T extends { id: string }>(rows: T[]): Answered<T> {
       forget(id);
     };
     sent.then(back, back);
-  });
+  };
+  const clock = useUndoClocks(finish);
 
   return {
     list,
@@ -138,6 +141,10 @@ export function useAnswered<T extends { id: string }>(rows: T[]): Answered<T> {
           clock(id).start();
         },
       );
+    },
+    finish: (id) => {
+      clock(id).stop();
+      finish(id);
     },
     forget,
     cameBack: (id) => back.current.has(id),

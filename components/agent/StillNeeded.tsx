@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, rpc } from "@/lib/client/api";
 import { AnswerRow, type Answered } from "../InPlace";
+import { alsoHeld } from "../va/live";
 import { Button, cx } from "../ui";
 import { CancelRequestDialog } from "./TaskCard";
 
@@ -40,19 +41,25 @@ export function StillNeeded({ answered, vaName, className, preview, onOpen, onCh
   // "Still need it" cannot be taken back once the assistant has it, so it leaves when Undo goes. Leaving the
   // page sends it at once.
   const waiting = useRef(new Set<string>());
+  const finish = useRef(answered.finish);
+  finish.current = answered.finish;
   useEffect(() => {
     const kept = waiting.current;
     const sendNow = () => {
-      for (const id of kept) void rpc("keepTask", { task_id: id }, { keepalive: true }).catch(() => {});
+      const calls = Array.from(kept, (id) => rpc("keepTask", { task_id: id }, { keepalive: true }));
       kept.clear();
+      return Promise.allSettled(calls);
     };
-    const hidden = () => document.visibilityState === "hidden" && sendNow();
+    // The page stays, so its line goes too: Undo would come too late.
+    const hidden = () => document.visibilityState === "hidden" && Array.from(kept).forEach((id) => finish.current(id));
+    const signedOut = alsoHeld(sendNow);
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pagehide", sendNow);
     return () => {
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("pagehide", sendNow);
-      sendNow();
+      signedOut();
+      void sendNow();
     };
   }, []);
 
@@ -62,9 +69,9 @@ export function StillNeeded({ answered, vaName, className, preview, onOpen, onCh
     answered.hold(doubt);
     waiting.current.add(doubt.id);
     const send = () => {
-      // Sent already, while the page was in the back.
+      // Sent already, on the way out.
       if (!waiting.current.delete(doubt.id)) return;
-      return rpc("keepTask", { task_id: doubt.id }).then(onChanged, (err: Error) => {
+      return rpc("keepTask", { task_id: doubt.id }, { keepalive: document.visibilityState === "hidden" }).then(onChanged, (err: Error) => {
         // The question stands again, with the reason under it.
         answered.release(doubt.id);
         setFailed({ id: doubt.id, message: err.message });

@@ -76,14 +76,22 @@ function watchHeld(listener: () => void) {
   };
 }
 
+/** Screens that hold a call of their own while Undo is on offer. Each sends it now and says when it arrived. */
+const others = new Set<() => Promise<unknown>>();
+export function alsoHeld(send: () => Promise<unknown>): () => void {
+  others.add(send);
+  return () => void others.delete(send);
+}
+
 /**
  * Sends what is held under keys that start with `prefix` now, and waits for it and for what was already on its way.
- * Rejects when one of them failed. For a step that must not run ahead of them.
+ * Rejects when one of them failed. For a step that must not run ahead of them. With "" it is everything, on every screen.
  */
 export async function commitHeld(prefix: string): Promise<void> {
   for (const [key, commit] of Array.from(held.entries())) if (key.startsWith(prefix)) void commit().catch(() => {});
-  const calls = Array.from(running.entries()).filter(([key]) => key.startsWith(prefix));
-  const failed = (await Promise.allSettled(calls.map(([, call]) => call))).find((r) => r.status === "rejected");
+  const calls: Promise<unknown>[] = Array.from(running.entries()).filter(([key]) => key.startsWith(prefix)).map(([, call]) => call);
+  if (!prefix) for (const send of others) calls.push(send());
+  const failed = (await Promise.allSettled(calls)).find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
 }
 
