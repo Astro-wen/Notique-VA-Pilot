@@ -990,6 +990,7 @@ def main():
         home_field(browser, session)
         leaving(browser, session)
         second_tap(browser, session)
+        way_back(browser, session)
         browser.close()
         repairs(pw, session)
     failed = [r for r in RESULTS if not r[1]]
@@ -5955,6 +5956,198 @@ def second_tap(browser, session):
     ME.clear()
     ME.update(before)
     fresh()
+
+
+def way_back(browser, session):
+    """R158 to R163: back on a long list the same row stands where it stood, what was opened is open, and the focus and Forward go where the person goes."""
+    before = copy.deepcopy(ME)
+    S.update(fresh_state())
+    for k in ("moved", "own", "earlier", "files", "news", "question", "not_read", "said"):
+        S.pop(k, None)
+    errors, pages = [], {}
+    PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
+    DESK = {"viewport": {"width": 1440, "height": 900}}
+
+    def answer(route):
+        body = json.loads(route.request.post_data or "{}")
+        fn, args = body.get("fn"), body.get("args") or {}
+        if fn in pages:
+            S["calls"].append((fn, args))
+        data = pages[fn](args) if fn in pages else handle(fn, args)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"data": data}))
+
+    def opened(path, size):
+        ctx = browser.new_context(timezone_id="America/Los_Angeles", reduced_motion="reduce", **size)
+        ctx.add_init_script(f"localStorage.setItem('sb-crrrdtqdkocgwrxvxqcd-auth-token', {json.dumps(json.dumps(session))});")
+        page = ctx.new_page()
+        page.clock.set_fixed_time(NOW)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/rpc", answer)
+        page.route("**://*.supabase.co/**", lambda r: r.abort())
+        page.goto(f"{BASE}{path}")
+        page.locator("header").wait_for()
+        page.wait_for_timeout(900)
+        while page.locator("button:text-is('Got it')").count():
+            page.locator("button:text-is('Got it')").first.click()
+            page.wait_for_timeout(300)
+        return ctx, page
+
+    def travel(page, way):
+        page.evaluate(f"void setTimeout(() => history.{way}(), 0)")
+        page.wait_for_timeout(900)
+
+    y = lambda page: page.evaluate("scrollY")
+    names = [f"{a} {b}" for a in ("Alma", "Bruno", "Carla", "Diego", "Elena") for b in ("Abbott", "Barnes", "Castro", "Dunlap", "Ellis", "Foster")]
+    WHO = names[20]
+    ids = [PID if n == WHO else f"c{i}" for i, n in enumerate(names)]
+    clients = [dict(PROJECT, id=ids[i], client_name=n, event_count=1, pending_events=0, open_tasks=0, waiting=[], with_assistant=[], failed_events=0, to_confirm=0, last_activity=NOW, coming=[], finished=[]) for i, n in enumerate(names)]
+    pages["listProjects"] = lambda a: clients
+
+    # The home of the User, with all clients shown and the card about notices above them.
+    ME.update(push_key="BPdj", notices={"phone": 0, "email": False, "text": False}, timezone_answered=True)
+    for size, at in ((PHONE, "on a phone"), (DESK, "at the desk")):
+        ctx, page = opened("/agent", size)
+        row = page.locator("[data-tour='project-list'] li button", has_text=WHO)
+        page.locator("main button", has_text="Show all").last.click()
+        row.scroll_into_view_if_needed()
+        page.evaluate("scrollBy(0, 90)")
+        page.wait_for_timeout(300)
+        was, seen = y(page), []
+        for way in ("back", "arrow", "help"):
+            if way == "help":
+                page.get_by_role("button", name="Account menu").click()
+                page.get_by_role("menuitem", name="Help").click()
+                page.wait_for_url("**/help")
+                page.wait_for_timeout(500)
+            else:
+                row.click()
+                page.wait_for_url("**project=**")
+                page.wait_for_timeout(500)
+            if way == "arrow":
+                page.locator("main button", has_text="All clients").first.click()
+                page.wait_for_timeout(900)
+            else:
+                travel(page, "back")
+            seen.append(y(page) if row.count() else None)
+            if seen[-1] != was:
+                break
+        check(f"R158: {at} home stands where it was left, with all clients shown, by Back, by All clients and after Help", was > 500 and seen == [was] * 3, f"{was} {seen}")
+        if row.count():
+            row.click()
+            page.wait_for_url("**project=**")
+            page.locator("header a[aria-label='All clients']").click()
+            page.wait_for_timeout(900)
+        check(f"R158: {at} the name of the product starts home at the top", y(page) == 0 and row.count() == 0, f"{y(page)} {row.count()}")
+        ctx.close()
+    for k in ("push_key", "notices"):
+        ME.pop(k, None)
+
+    # The three long lists of the assistant.
+    ME.update(profile=dict(ME["profile"], name="Patrick Reyes", role="va", onboarded_at="2026-01-05T00:00:00+00:00"), agents=[{"id": UID, "name": "Jarvis Lin", "company": None, "timezone": "America/Los_Angeles", "pending_events": 0}], assistant=None)
+    first = S["tasks"][0]
+    talk = lambda i, title, status="in_review", **more: dict(event(i, title, status), agent_id=UID, project_name="Dana Whitfield", error=None, escalation_note=None, no_retry=False, file_name=None, fact_count=3, resolved_count=0)
+    notes = [dict(S["facts"][0], id=f"n{i}", origin="va", verdict="approved", statement=w) for i, w in enumerate(("Dana likes a big kitchen.", "Dana has two dogs.", "Dana works from home."))]
+    talks = {"events": [talk(EV2 if n == WHO else f"e{i}", f"Call with {n}") for i, n in enumerate(names)], "processing": []}
+    pages.update(
+        vaTasks=lambda a: [dict(first, id=first["id"] if n == WHO else f"t{i}", title=f"Call {n}", project_name=n, status="in_progress") for i, n in enumerate(names)],
+        vaCounts=lambda a: {"queue": 30, "tasks": 30, "checkin": 0, "mail": 0}, vaMessages=lambda a: {"waiting": 0}, userNote=lambda a: None, clientQuestions=lambda a: {"questions": []},
+        vaQueue=lambda a: dict(talks, sources={"email": {"count_week": 0, "last_at": None}}, projects=[]),
+        getEvent=lambda a: {"event": dict(event(EV2, "Call with Dana", "in_review"), source="transcript_upload"), "project": PROJECT, "facts": notes, "audioUrl": None, "position": {"index": 1, "total": 1}, "verify_by": None, "canReopen": False, "openItems": [], "ticketed": [], "escalated_by": None, "lead_answer": None, "handed_over": [], "lines": []},
+        deleteFact=lambda a: {"ok": True})
+    for view, word in (("projects", "Clients"), ("tasks", "Tickets"), ("queue", "Conversations")):
+        ctx, page = opened(f"/va?view={view}&agent={UID}", DESK)
+        row = page.locator("main button", has_text=WHO).first
+        row.scroll_into_view_if_needed()
+        page.evaluate("scrollBy(0, 120)")
+        page.wait_for_timeout(300)
+        was, seen = y(page), []
+        for way in ("back", "arrow"):
+            row.click()
+            page.wait_for_url("**id=**")
+            page.wait_for_timeout(700)
+            if way == "arrow":
+                page.locator("main button[aria-label='All clients'], main button[aria-label^='Back to']").first.click()
+                page.wait_for_timeout(900)
+            else:
+                travel(page, "back")
+            seen.append(y(page))
+        check(f"R159: {word} stand where they were left, by Back and by the arrow", was > 300 and seen == [was] * 2, f"{was} {seen}")
+        if view != "queue":
+            row.click()
+            page.wait_for_url("**id=**")
+            page.wait_for_timeout(500)
+            page.locator("nav[aria-label=Sections] button:visible", has_text=word).first.click()
+            page.wait_for_timeout(900)
+            check(f"R159: {word} pressed in the sidebar start at the top", y(page) == 0, str(y(page)))
+        ctx.close()
+
+    # The focus after Undo of a note that was removed, and after a conversation was moved.
+    on = lambda page: page.evaluate("(() => { const e = document.activeElement; return [e.id, e.tagName, e.innerText?.trim().slice(0, 40)]; })()")
+    ctx, page = opened(f"/va?view=event&agent={UID}&id={EV2}", DESK)
+    page.locator("#fact-n1").click()
+    page.locator("#fact-n1 button:text-is('Remove')").focus()
+    page.keyboard.press("Enter")
+    undo = page.locator("[data-undo-line] button:text-is('Undo')")
+    undo.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    at = on(page)
+    check("R160: after Undo the keyboard is on the note that came back, and on none of its buttons", at[0] == "fact-n1" and page.locator("[data-undo-line]").count() == 0, str(at))
+    ctx.close()
+    talks.update(events=[], processing=[talk(f"e{i}", w, "failed") for i, w in enumerate(("Note about a roof", "Call about a fence", "Call about a pool"))])
+    pages.update(moveEvent=lambda a: (talks["processing"].pop(0), {"ok": True, "client_name": "Alma Barnes"})[1], retryEvent=lambda a: {"ok": True})
+    ctx, page = opened(f"/va?view=queue&agent={UID}", DESK)
+    page.get_by_role("button", name="Move Note about a roof to another client").focus()
+    page.keyboard.press("Enter")
+    page.locator("[data-modal] select").select_option(label="Alma Barnes")
+    page.locator("[data-modal] button:text-is('Move')").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("!document.querySelector('main').innerText.includes('Note about a roof')")
+    page.wait_for_timeout(500)
+    at = on(page)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    check("R161: after a conversation was moved the keyboard is at the next one and on no button, so Enter tries nothing again", at[1] not in ("BUTTON", "BODY") and not any(f == "retryEvent" for f, _ in S["calls"]), str(at))
+    ctx.close()
+
+    # Forward, with the page of a deleted client behind.
+    ME.clear()
+    ME.update(before)
+    gone = []
+    pages.update(listProjects=lambda a: [c for c in clients[18:23] if c["id"] not in gone], deleteProject=lambda a: (gone.append(a["project_id"]), {"ok": True})[1], getProject=lambda a: dict(handle("getProject", a), events=[], tasks=[], facts=[], contacts=[], empty=True))
+    for size, at in ((PHONE, "on a phone"), (DESK, "at the desk")):
+        gone.clear()
+        ctx, page = opened("/help", size)
+        page.goto(f"{BASE}/agent")
+        # A window that was closed leaves its entry on home, and the client comes after it.
+        page.locator("main button:text-is('New request')").first.click()
+        page.locator("[data-modal]").wait_for()
+        page.keyboard.press("Escape")
+        page.wait_for_selector("[data-modal]", state="detached")
+        page.wait_for_timeout(500)
+        page.locator("[data-tour='project-list'] li button", has_text=WHO).click()
+        page.locator("[aria-label='Edit client']").click()
+        page.locator("button:text-is('Delete client')").click()
+        page.locator("[data-modal] button:text-is('Delete')").last.click()
+        page.wait_for_selector("[data-tour='project-list']")
+        page.wait_for_timeout(900)
+        travel(page, "back")
+        seen = [page.url.removeprefix(BASE)]
+        for _ in range(2):
+            travel(page, "forward")
+            seen.append(page.url.removeprefix(BASE))
+        check(f"R162: {at} Forward never goes back, also where a deleted client was", seen == ["/agent"] * 3, str(seen))
+        page.wait_for_timeout(300)
+        for _ in range(3):
+            if page.url.endswith("/agent"):
+                travel(page, "back")
+        check(f"R162: {at} and Back still leaves", page.url.endswith("/help"), page.url)
+        ctx.close()
+    check("No script errors on the way back", not errors, "; ".join(errors)[:300])
+    ME.clear()
+    ME.update(before)
+    S.clear()
+    S.update(fresh_state())
 
 
 def leaving(browser, session):
