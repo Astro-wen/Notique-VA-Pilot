@@ -8,6 +8,7 @@ import { MANY, hasWords } from "@/lib/client/words";
 import type { ProjectListItem } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { Button, Card, Fold, Input, cx } from "../ui";
+import { useStays } from "../wayBack";
 
 /** Offers shown before "Show all". */
 const OFFERS = 3;
@@ -25,7 +26,7 @@ function Offer({ client: { offer, suggested = 1 }, va, user }: { client: Project
 
 /** What the assistant offers, by client, right under the heading that says nothing waits. Each opens the client at the offers. */
 export function Offers({ clients, va, user, onOpen }: { clients: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; /** The first name of the User. */ user?: string; onOpen: (id: string) => void }) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useStays("all offers", false);
   const shown = all || clients.length <= OFFERS + 1 ? clients : clients.slice(0, OFFERS);
   return (
     <Card className="mt-3 overflow-hidden" data-tour="home-offers">
@@ -89,9 +90,9 @@ export function NotRead({ clients, shown, alone, va, className, onAll, onOpen }:
 
 /** All clients of the User, the one spoken to last first, with the past ones folded at the end. A search looks through both. */
 export function Clients({ clients, offered = [], notRead = [], va, user, tz, onOpen }: { clients: ProjectListItem[]; /** Those whose offers stand at the top of home already. */ offered?: ProjectListItem[]; /** Those whose conversation that could not be read stands there. */ notRead?: ProjectListItem[]; /** Her assistant's first name. */ va: string | null; /** The first name of the User. */ user?: string; tz?: string; onOpen: (id: string, at?: { show: string }) => void }) {
-  const [find, setFind] = useState("");
-  const [all, setAll] = useState(false);
-  const [showPast, setShowPast] = useState(false);
+  const [find, setFind] = useStays("find a client", "");
+  const [all, setAll] = useStays("all clients", false);
+  const [showPast, setShowPast] = useStays("past clients", false);
   // On a phone the keyboard covers the lower half, where the results would be. So a touch brings the field up under the header.
   const field = useRef<HTMLInputElement>(null);
   const [touched, setTouched] = useState(0);

@@ -24,6 +24,7 @@ import { AnswerRow, useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Fold, IconButton, Input, Modal, PageHeader, SectionTitle, Select, Spinner, Tabs, composing, cx, useLoad, useToast, type Tone } from "../ui";
 import { SettleAnswer } from "./SettleAnswer";
+import { byArrow, useListPlace, useStays } from "../wayBack";
 import { useFindField, useListAddress } from "./listAddress";
 import type { VaNav } from "./Console";
 import { NewTicketDialog, Ticket } from "./Ticket";
@@ -185,11 +186,12 @@ const withoutTalk = (p: ProjectListItem, tz: string) => (p.failed_events ? `Coul
 export function ProjectList({ nav }: { nav: VaNav }) {
   const { data, error, loading, reload } = useLoad(() => rpc<ProjectListItem[]>("listProjects", { agent_id: nav.agent.id }), [nav.agent.id]);
   const [create, setCreate] = useState(false);
-  const [showPast, setShowPast] = useState(false);
+  const [showPast, setShowPast] = useStays("past clients of a User", false);
   const [{ find }, keep] = useListAddress("projects");
   const clients = currentClients(data ?? []).sort(bySpoken);
   const past = clientsOnly(data ?? []).filter((p) => p.archived_at);
   const many = useFindField(data && clients.length + past.length, find);
+  useListPlace(`clients ${nav.agent.id}`, !!data);
   const words = many ? find.trim() : "";
   // A search looks through the past ones too.
   const found = words ? [...clients, ...past].filter((p) => hasWords(p.client_name, words)) : [];
@@ -555,7 +557,13 @@ export function ProjectView({ nav, projectId, tab, taskId, note }: { nav: VaNav;
   return (
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-start gap-3">
-        <IconButton label={back.label} onClick={() => nav.go(back.to, back.to === "tasks" || back.to === "projects" ? { find: at.get("find") ?? undefined, list: at.get("list") ?? undefined } : undefined)}>
+        <IconButton
+          label={back.label}
+          onClick={() => {
+            byArrow();
+            nav.go(back.to, back.to === "tasks" || back.to === "projects" ? { find: at.get("find") ?? undefined, list: at.get("list") ?? undefined } : undefined);
+          }}
+        >
           <ArrowLeft className="h-4 w-4" />
         </IconButton>
         <div className="min-w-0 grow basis-60 lg:flex lg:flex-wrap lg:items-center lg:gap-x-3 lg:gap-y-0.5 lg:pointer-coarse:gap-y-0">

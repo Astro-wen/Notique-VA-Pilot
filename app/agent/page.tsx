@@ -13,6 +13,7 @@ import { Authed, useSession } from "@/components/Session";
 import { UserMenu } from "@/components/UserMenu";
 import { NameTaken, takenBy, type Taken } from "@/components/NameTaken";
 import { Home, useHome } from "@/components/agent/Home";
+import { byArrow, useListPlace } from "@/components/wayBack";
 import { AgentProject } from "@/components/agent/Project";
 import { TaskFormDialog } from "@/components/agent/TaskCard";
 import { zoneToAsk } from "@/components/agent/ZoneCard";
@@ -187,6 +188,7 @@ function AgentApp() {
   const va = firstName(me?.assistant);
   const clients = clientsOnly(data ?? []);
   const home = useHome(data, tz, sent);
+  useListPlace("home", !projectId && !!data);
 
   return (
     <div className="min-h-screen">
@@ -204,7 +206,8 @@ function AgentApp() {
             openRequest={params.get("request")}
             show={params.get("show")}
             onBack={() => {
-              router.push("/agent");
+              byArrow();
+              router.push("/agent", { scroll: false });
               reload(true);
             }}
             onMove={(past) => showMove(projectId, past)}

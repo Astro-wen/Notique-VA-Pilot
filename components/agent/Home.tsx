@@ -1,5 +1,4 @@
 "use client";
-import { useState } from "react";
 import { ChevronRight, Plus } from "lucide-react";
 import { notStarted, withBack } from "@/lib/client/back";
 import { untold } from "@/lib/client/filesLeft";
@@ -11,6 +10,7 @@ import { RowTitle } from "../Amounts";
 import { useAnswered } from "../InPlace";
 import { useSession } from "../Session";
 import { Button, Card, Fold, SectionTitle, cx } from "../ui";
+import { useStays } from "../wayBack";
 import { Clients, NotRead, Offers, notReadShown, offering, withNotRead } from "./Clients";
 import { ComingUp } from "./ComingUp";
 import { Finished } from "./Finished";
@@ -30,7 +30,7 @@ const row = "btn row-press flex w-full items-center gap-3 px-4 py-3 text-left";
 /** What home shows of these clients. The page holds it, so what was answered or opened there stays so after a look at a client. */
 export function useHome(projects: ProjectListItem[] | null, tz: string | undefined, /** Requests sent on this visit, newest first. */ sent: string[] = []) {
   const { me } = useSession();
-  const [allWith, setAllWith] = useState(false);
+  const [allWith, setAllWith] = useStays("all requests", false);
   const waiting = waitingClients(projects ?? []);
   const place = (id: string) => (sent.includes(id) ? sent.indexOf(id) : sent.length);
   const requests = (projects ?? []).flatMap((p) => (p.with_assistant ?? []).map((t) => ({ ...t, project_id: p.id, client: p.is_own ? "" : p.client_name }))).sort((a, b) => place(a.id) - place(b.id) || dueOrder(a, tz).localeCompare(dueOrder(b, tz)));
@@ -80,7 +80,7 @@ export function Home({
   // With nothing waiting, what the assistant offers is the next thing to read, so it stands up here and not on the rows of the clients.
   const offered = calm ? offering(projects) : [];
   const notRead = withNotRead(projects);
-  const [allNotRead, setAllNotRead] = useState(false);
+  const [allNotRead, setAllNotRead] = useStays("all not read", false);
   const notReadTold = notReadShown(notRead, allNotRead);
   // A heading with nothing under it is not drawn.
   const nothingWith = !!va && !withVa.length && !own && !projects.some((p) => p.finished?.length);

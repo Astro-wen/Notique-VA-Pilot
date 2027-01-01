@@ -1,14 +1,14 @@
 "use client";
-import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { dateOnly, inSentence } from "@/lib/client/format";
 import type { ProjectListItem } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { Card, Fold, cx } from "../ui";
+import { useStays } from "../wayBack";
 
 /** The requests of the User that were finished lately, on one row that opens. Nothing when there is none. */
 export function Finished({ projects, tz, onOpen }: { projects: ProjectListItem[]; tz?: string; onOpen: (projectId: string, requestId: string) => void }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useStays("finished", false);
   const done = projects.flatMap((p) => (p.finished ?? []).map((t) => ({ ...t, project_id: p.id, client: p.is_own ? "" : p.client_name }))).sort((a, b) => Date.parse(b.delivered_at) - Date.parse(a.delivered_at));
   if (done.length === 0) return null;
   return (

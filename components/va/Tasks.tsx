@@ -10,6 +10,7 @@ import type { ProjectListItem, Task } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, Input, PageHeader, SectionTitle, Spinner, Tabs, cx, useLoad } from "../ui";
 import { NewTicketDialog } from "./Ticket";
 import type { VaNav } from "./Console";
+import { useListPlace } from "../wayBack";
 import { useFindField, useListAddress } from "./listAddress";
 import { TicketList, TicketRow } from "./Projects";
 import { DUE_ORDER, byDue, soonLabel, ticketDue, type DueGroup } from "./ticketBits";
@@ -36,6 +37,7 @@ export function TasksView({ nav }: { nav: VaNav }) {
     all,
   };
   const many = useFindField(data && all.length, find);
+  useListPlace(`tickets ${nav.agent.id}`, !!data);
   const words = many ? find.trim() : "";
   // A search looks through all of them, whichever tab was open: what can still be worked on first.
   const found = words ? [...sets.open, ...sets.suggested, ...all.filter((t) => FINISHED.includes(t.status)).sort(byFinished)].filter((t) => hasWords(`${titleWords(t)} ${t.project_name ?? ""} ${taskNo(t.number)}`, words)) : [];

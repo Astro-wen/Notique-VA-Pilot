@@ -1,5 +1,4 @@
 "use client";
-import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { expectedOpen } from "@/lib/client/format";
 import { asThing, expectedWork } from "@/lib/client/finished";
@@ -8,6 +7,7 @@ import type { ProjectListItem, WaitingRow } from "@/lib/types";
 import { RowTitle } from "../Amounts";
 import { CHANGED_AFTER } from "../ChangedAfter";
 import { Button, cx } from "../ui";
+import { useStays } from "../wayBack";
 
 /** Finished work of one client shown before "Show all". */
 const SHOWN = 3;
@@ -23,7 +23,7 @@ export function waitingClients(projects: ProjectListItem[]): ProjectListItem[] {
 
 /** What waits on the User at one client, on her home page. Each line opens the thing itself: a request, or the notes on the client page. */
 export function Waiting({ project, vaName, tz, onRequest, onNotes }: { project: ProjectListItem; /** Her assistant's first name. */ vaName: string | null; tz?: string | null; onRequest: (id: string) => void; /** With the question she tapped, or without one. */ onNotes: (id?: string) => void }) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useStays(`all ready ${project.id}`, false);
   const rows = project.waiting ?? [];
   const ready = rows.filter((r) => r.kind === "ready");
   const shown = all ? ready : ready.slice(0, SHOWN);

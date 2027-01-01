@@ -1,16 +1,16 @@
 "use client";
-import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { dayText, toLocalInput } from "@/lib/client/format";
 import type { ProjectListItem } from "@/lib/types";
 import { Button, Card, SectionTitle } from "../ui";
+import { useStays } from "../wayBack";
 
 /** Notes shown before "Show all". */
 const SHOWN = 5;
 
 /** What the notes of her clients say about today and the next seven days, on the User's home. Nothing when there is none. */
 export function ComingUp({ projects, tz, onOpen }: { projects: ProjectListItem[]; tz?: string; onOpen: (projectId: string, noteId: string) => void }) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useStays("all coming up", false);
   const notes = projects.flatMap((p) => (p.coming ?? []).map((n) => ({ ...n, project_id: p.id, client: p.client_name }))).sort((a, b) => a.day.localeCompare(b.day));
   if (notes.length === 0) return null;
   const today = toLocalInput(null, tz).slice(0, 10);

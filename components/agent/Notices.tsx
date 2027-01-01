@@ -7,6 +7,7 @@ import type { MeResult } from "@/lib/types";
 import { AskContact, useContact } from "../AskContact";
 import { useSession } from "../Session";
 import { Button, Card, Fold, Modal } from "../ui";
+import { useStays } from "../wayBack";
 import { zoneToAsk } from "./ZoneCard";
 
 /** Runs one press at a time, and keeps what went wrong for the place where it was pressed. */
@@ -61,6 +62,10 @@ function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
   // One question at a time: where the times have just been asked about, this waits for the next visit.
   const [open, setOpen] = useState(() => toOffer(me.profile.id) && !zoneToAsk(me) && (here === "off" || here === "add"));
   const { busy, press, failed } = usePress(refresh);
+  // It opens into its place once. On the way back from a client it stands there at once, so what is below it does not move.
+  const [met, meet] = useStays("notices offered", false);
+  const [opens] = useState(!met);
+  useEffect(() => meet(true), [meet]);
   // Turned on, it has done its work, also when she turns them off again in the window. After a no to the phone's own question it has nothing left to ask.
   const answered = here === "on" || here === "blocked";
   if (open && answered) setOpen(false);
@@ -70,7 +75,7 @@ function Offer({ me, assistant }: { me: MeResult; assistant: string }) {
   if (shown) kept.current = here;
   const state = kept.current;
   return (
-    <Fold open={shown} enter>
+    <Fold open={shown} enter={opens}>
       <div className="pt-5">
         <Card className="p-4" data-tour="notices">
           <h2 className="text-read-lg font-semibold">Know when {assistant} needs you</h2>
