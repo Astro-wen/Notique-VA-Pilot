@@ -554,8 +554,11 @@ let guardSeq = 0;
  * steps over them, so one press still leaves the page. The next dialog opened there takes the leftover, so
  * a page has at most one.
  */
-let mirror: { state: Record<string, unknown> | null; href: string } | null = null;
-let chase: { mode: "leave"; href: string } | { mode: "skipDead" } | { mode: "own"; then: () => void } | null = null;
+let mirror: { state: Record<string, unknown> | null; href: string; /** Its number in the history, in a browser that tells. */ at?: number } | null = null;
+/** The history as the browser itself knows it. Older ones do not say. */
+const entries = () => (window as unknown as { navigation?: { currentEntry: { index: number } | null; canGoForward: boolean } }).navigation;
+const entryNow = () => ({ state: window.history.state, href: window.location.href, at: entries()?.currentEntry?.index });
+let chase: { mode: "leave"; href: string } | { mode: "skipDead" } | { mode: "ahead" } | { mode: "own"; then: () => void } | null = null;
 /** The address the page was loaded at, until the person goes to another one. */
 let loadedAt: string | null = null;
 /** An entry of a dialog that is not open any more: closed by its own buttons, or from before the page was loaded again. */
@@ -575,7 +578,7 @@ export function onTravel(told: (how: "push" | "back") => void): () => void {
 function installTracker() {
   if (trackerInstalled || typeof window === "undefined") return;
   trackerInstalled = true;
-  mirror = { state: window.history.state, href: window.location.href };
+  mirror = entryNow();
   loadedAt = window.location.href;
   // Only real navigations move the mirror. Next.js rewrites the landed entry with replaceState while
   // handling Back, and counting that would make the entry just arrived at look like the one just left.
@@ -585,12 +588,18 @@ function installTracker() {
     original(data, unused, url);
     // A new entry takes this over from the one before it, which can be the one under a dialog.
     window.history.scrollRestoration = "auto";
-    mirror = { state: window.history.state, href: window.location.href };
+    mirror = entryNow();
     if (window.location.href !== loadedAt) loadedAt = null;
     if (window.location.href !== left) travellers.forEach((told) => told("push"));
   };
   // Capture, so this runs before the router's own Back handling.
   window.addEventListener("popstate", handlePopState, true);
+}
+/** On from an entry of a closed dialog, to the page ahead. With none ahead the person stays, on the same page. */
+function goAhead() {
+  if (!entries()?.canGoForward) return;
+  chase = { mode: "ahead" };
+  window.history.forward();
 }
 function handlePopState() {
   // The entry arrived at may have been under a dialog. Once the browser is done with it, it is one like every other.
@@ -598,7 +607,7 @@ function handlePopState() {
     window.history.scrollRestoration = "auto";
   }, 0);
   const departed = mirror;
-  mirror = { state: window.history.state, href: window.location.href };
+  mirror = entryNow();
   if (window.location.href !== loadedAt) loadedAt = null;
   travellers.forEach((told) => told("back"));
   const top = backGuards[backGuards.length - 1];
@@ -619,14 +628,24 @@ function handlePopState() {
     chase = null;
     return;
   }
+  if (chase?.mode === "ahead") {
+    chase = null;
+    // The entry ahead can have the address of this page again, as after a client was deleted. It is ahead all the same.
+    return leftover(window.history.state) ? goAhead() : undefined;
+  }
   // Back pressed while sitting on a leftover entry means "leave this page": keep going past this page.
   if (leftover(departed?.state) && departed && window.location.href === departed.href) {
     chase = { mode: "leave", href: departed.href };
     return window.history.back();
   }
   if (leftover(window.history.state)) {
-    // From the entry under it: Forward goes on to the page ahead. With none ahead the person stays, on the same page.
-    if (departed && window.location.href === departed.href) return window.history.forward();
+    if (departed && window.location.href === departed.href) {
+      // From the entry under it, Forward goes on to the page ahead. From one over it, Back leaves the page.
+      if (departed.at === undefined || mirror.at === undefined) return window.history.forward();
+      if (mirror.at > departed.at) return goAhead();
+      chase = { mode: "leave", href: departed.href };
+      return window.history.back();
+    }
     // Coming back from another page onto a leftover entry: step over it to the real one.
     chase = { mode: "skipDead" };
     window.history.back();
@@ -644,7 +663,7 @@ function standOn(id: number) {
     return window.history.pushState(next, "", window.location.href);
   }
   window.history.replaceState(next, "", window.location.href);
-  mirror = { state: window.history.state, href: window.location.href };
+  mirror = entryNow();
 }
 function addGuard(guard: (typeof backGuards)[number]) {
   installTracker();
@@ -665,8 +684,10 @@ export function onOwnEntry(then: () => void) {
   // By then the dialog is closed.
   window.setTimeout(() => {
     if (!leftover(window.history.state)) return then();
+    // Come to by Forward, it is being stepped off already. A second step would leave the page.
+    const stepping = chase?.mode === "skipDead";
     chase = { mode: "own", then };
-    window.history.back();
+    if (!stepping) window.history.back();
   }, 0);
 }
 /** Turns this dialog's entry, if it is still the current one, into a leftover that Back steps over. */
@@ -675,7 +696,7 @@ function retireEntry(id: number) {
   const rest = { ...window.history.state, notiqueDead: true };
   delete rest.notiqueModal;
   window.history.replaceState(rest, "", window.location.href);
-  mirror = { state: window.history.state, href: window.location.href };
+  mirror = entryNow();
 }
 function handleBeforeUnload(e: BeforeUnloadEvent) {
   if (!backGuards.some((g) => g.hasText())) return;
