@@ -7,6 +7,8 @@ import type { EventRow, QueueEvent, QueueResult, VerifyBy } from "@/lib/types";
 import { AddEventDialog } from "../AddEventDialog";
 import { useSession } from "../Session";
 import { Badge, Button, Card, Empty, ErrorNote, Fold, IconButton, PageHeader, SectionTitle, Spinner, cx, useLoad, useToast } from "../ui";
+import { stand } from "../focus";
+import { useListPlace } from "../wayBack";
 import { WrongClientDialog } from "../WrongClient";
 import type { VaNav } from "./Console";
 import { HeldRow } from "./HeldRow";
@@ -136,6 +138,15 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
   const [problem, setProblem] = useState<Record<string, string>>({});
   const [retried, setRetried] = useState<Record<string, boolean>>({});
   const [misfiled, setMisfiled] = useState<QueueEvent | null>(null);
+  // The row that was moved leaves. The dialog has just given the focus back to its button, and it goes on to the next row from
+  // here as a place, not to a button of that row: the next Enter would try that one again.
+  const moved = useRef(false);
+  useEffect(() => {
+    if (misfiled || !moved.current) return;
+    moved.current = false;
+    const row = document.activeElement?.closest<HTMLElement>("main li");
+    if (row) stand(row);
+  }, [misfiled]);
   const toast = useToast();
   const admin = useSession().me?.profile.role === "admin";
   if (list.length === 0) return null;
@@ -211,6 +222,7 @@ function NotReady({ group, rows, nav, reload, deletes, className }: { group: Gro
           event={misfiled}
           onClose={() => setMisfiled(null)}
           onMoved={(_, client) => {
+            moved.current = true;
             setMisfiled(null);
             toast(`Moved to ${client}.`);
             nav.refreshCounts();
@@ -350,6 +362,7 @@ export function Queue({ nav }: { nav: VaNav }) {
   const [add, setAdd] = useState(false);
   const tz = nav.agent.timezone;
   const notReady = { rows: data?.processing ?? [], nav, reload: quietReload, deletes };
+  useListPlace(`conversations ${nav.agent.id}`, !!data);
 
   return (
     <div className="mx-auto max-w-6xl">

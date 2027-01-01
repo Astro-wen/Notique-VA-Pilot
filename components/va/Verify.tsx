@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, CircleHelp, Flag, Loader2, MessageSquare, Pencil, Plus, Quote, RotateCcw, Search, Timer, Trash2, X } from "lucide-react";
 import { rpc } from "@/lib/client/api";
@@ -19,6 +20,7 @@ import { inUsersWords } from "../criterion";
 import { AnswerButton, useAnswers } from "./LeadAnswer";
 import type { VaNav } from "./Console";
 import { commitHeld, guardLeaving, useHeld } from "./live";
+import { byArrow } from "../wayBack";
 import { WrongClientDialog } from "../WrongClient";
 import { dropEdit, dropForm, keepEdit, keepForm, readEdit, readForm } from "./unsavedEdit";
 import { stand } from "../focus";
@@ -1149,8 +1151,13 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
   }
 
   function putBack(fact: Fact) {
-    undo(`fact:${fact.id}`);
-    setFocusId(fact.id);
+    // On the page before the line with Undo is gone, so the keyboard goes to the note itself and not to its first button.
+    flushSync(() => {
+      undo(`fact:${fact.id}`);
+      setFocusId(fact.id);
+    });
+    const card = document.getElementById(`fact-${fact.id}`);
+    if (card) stand(card);
   }
 
   async function submit() {
@@ -1502,6 +1509,7 @@ export function Verify({ nav, eventId }: { nav: VaNav; eventId: string }) {
             label={backLabel}
             onClick={() => {
               if (!quiet) return openEdit();
+              byArrow();
               nav.go("queue");
             }}
           >
